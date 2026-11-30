@@ -21,6 +21,10 @@ blockExoticSubdeps: true
 
 engineStrict: true
 
+# pnpm 12 otherwise writes a second YAML document into pnpm-lock.yaml,
+# which GitHub's dependency graph and Dependabot read as zero dependencies.
+pmOnFail: ignore
+
 catalog:
   '@codemirror/commands': 6.11.1
   '@codemirror/lang-markdown': 6.5.2

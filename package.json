@@ -4,9 +4,10 @@
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.5.2",
+  "packageManager": "pnpm@12.23.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "pnpm": ">=12.23.0"
   },
   "scripts": {
     "format": "prettier --write .",
