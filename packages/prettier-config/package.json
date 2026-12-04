@@ -17,5 +17,8 @@
     "prettier": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@cteic/prettier-config": "catalog:"
   }
 }

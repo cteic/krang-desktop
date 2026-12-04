@@ -18,12 +18,14 @@
     "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@testing-library/dom": "catalog:",
-    "@testing-library/react": "catalog:",
+    "@cteic/vitest-config": "catalog:",
     "@krang-desktop/eslint-config": "workspace:*",
     "@krang-desktop/tsconfig-config": "workspace:*",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
     "eslint": "catalog:",
     "jsdom": "catalog:",
     "typescript": "catalog:",

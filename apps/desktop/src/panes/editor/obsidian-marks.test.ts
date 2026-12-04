@@ -176,7 +176,7 @@ describe('transformObsidianMarks', () => {
     };
     transformObsidianMarks(quote);
     expect((quote.children ?? []).map(textOf)).toEqual(['Warning', 'body']);
-    expect(quote.data?.hProperties?.['dataCallout']).toBe('warning');
+    expect(quote.data?.hProperties?.dataCallout).toBe('warning');
   });
 
   it('leaves an ordinary quote alone', () => {
