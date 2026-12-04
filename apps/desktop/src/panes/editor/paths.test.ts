@@ -93,7 +93,7 @@ describe('localFileUrl', () => {
 
   it('escapes each segment but keeps the slashes', () => {
     expect(localFileUrl('/my notes/a#1?.png')).toBe(
-      'localfile://localhost/my%20notes/a%231%3F.png',
+      'localfile://localhost/my%20notes/a%231%3F.png'
     );
   });
 });

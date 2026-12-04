@@ -4,9 +4,9 @@ import { act, useReducer } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { PaneActions } from './panes/pane-props';
+import { WorkspaceView } from './workspace-view';
 import { createWorkspace, workspaceReducer } from './workspace/reducer';
 import type { TabDraft } from './workspace/reducer';
-import { WorkspaceView } from './workspace-view';
 
 const captured: { actions: PaneActions | null } = { actions: null };
 

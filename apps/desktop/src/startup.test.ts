@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { leavesOf } from './workspace/model';
 import { toSession } from './startup';
+import { leavesOf } from './workspace/model';
 import { serializeWorkspace } from './workspace/persist';
 import { createWorkspace, createWorkspaceWithTabs, defaultDraft } from './workspace/reducer';
 

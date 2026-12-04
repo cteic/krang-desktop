@@ -1,16 +1,17 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 import type { EditorContent, PaneContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import type { PaneProps } from '../pane-props';
-
 import { candidateText, nodeText } from './capture';
 import { CapturePopover } from './capture-popover';
 import { CodeEditor, type EditorApi } from './code-editor';
 import { debugText } from './debug-text';
+
 import './editor-pane.css';
+
 import type { EditorSelection } from './editor-setup';
-import { type CaptureState, type CreatedNotice, EditorToolbar } from './editor-toolbar';
+import { EditorToolbar, type CaptureState, type CreatedNotice } from './editor-toolbar';
 import { createEmbedResolver } from './embeds';
 import { effectiveView, isMarkdownPath, type ViewMode } from './file-kind';
 import {
@@ -24,7 +25,7 @@ import {
 } from './fs-api';
 import { MarkdownPreview } from './markdown-preview';
 import { basename, dirname, isAbsolutePath, isHomePath } from './paths';
-import { createNode, type NodeType, readNodeTypes, vaultRootOf } from './vault-api';
+import { createNode, readNodeTypes, vaultRootOf, type NodeType } from './vault-api';
 
 interface LoadingBuffer {
   status: 'loading';
@@ -173,7 +174,7 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
           },
           () => {
             // A file that cannot be read right now keeps what is shown.
-          },
+          }
         )
         .finally(() => {
           busy = false;
@@ -233,14 +234,14 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
   // A reload builds a new lookup, so an image added since is found.
   const resolveEmbed = useMemo(
     () => createEmbedResolver(vault, baseDir, listDirectory),
-    [vault, baseDir, reloadCount],
+    [vault, baseDir, reloadCount]
   );
 
   const openBeside = useCallback(
     (next: PaneContent) => {
       actions.openPane(next);
     },
-    [actions],
+    [actions]
   );
 
   async function writeTo(target: string): Promise<boolean> {
@@ -294,7 +295,7 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
     actions.replaceContent(
       content.mode === undefined
         ? { type: 'editor', path: target }
-        : { type: 'editor', path: target, mode: content.mode },
+        : { type: 'editor', path: target, mode: content.mode }
     );
   }
 
@@ -329,7 +330,7 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
       .catch((error: unknown) => {
         if (captureRunRef.current === run) {
           setCapture((current) =>
-            current === null ? null : { ...current, types: [], error: errorText(error) },
+            current === null ? null : { ...current, types: [], error: errorText(error) }
           );
         }
       });
@@ -368,7 +369,7 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
     } catch (error) {
       if (captureRunRef.current === run) {
         setCapture((current) =>
-          current === null ? null : { ...current, error: errorText(error), busy: false },
+          current === null ? null : { ...current, error: errorText(error), busy: false }
         );
       }
     }
@@ -380,7 +381,7 @@ export function EditorPane({ name, content, active, debug, actions }: PaneProps<
     }
     const marked = editorRef.current?.replaceRange(
       capture.range,
-      candidateText(capture.range.text, type),
+      candidateText(capture.range.text, type)
     );
     if (marked === true) {
       closeCapture();

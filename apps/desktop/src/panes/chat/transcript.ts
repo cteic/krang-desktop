@@ -123,7 +123,7 @@ function closeRun(state: Transcript): Transcript {
   }
   return append(
     { ...state, openRun: null },
-    { key: state.nextKey, kind: 'cost', costUsd: state.openRun.costUsd },
+    { key: state.nextKey, kind: 'cost', costUsd: state.openRun.costUsd }
   );
 }
 
@@ -147,7 +147,7 @@ function settle(state: Transcript): Transcript {
   return {
     ...state,
     items: state.items.map((item) =>
-      item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+      item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item
     ),
   };
 }
@@ -179,7 +179,7 @@ function applyText(state: Transcript, text: string): Transcript {
       at >= start &&
       item.kind === 'assistant' &&
       item.unconfirmed &&
-      text.trim().startsWith(item.text.trim()),
+      text.trim().startsWith(item.text.trim())
   );
   const streamed = state.items[index];
   if (streamed !== undefined && streamed.kind === 'assistant') {
@@ -200,14 +200,14 @@ function applyTool(
   state: Transcript,
   id: string | null,
   name: string,
-  summary: string,
+  summary: string
 ): Transcript {
   const start = turnStart(state.items);
   const index =
     id === null
       ? -1
       : state.items.findIndex(
-          (item, at) => at >= start && item.kind === 'tool' && item.toolId === id,
+          (item, at) => at >= start && item.kind === 'tool' && item.toolId === id
         );
   const known = state.items[index];
   if (known !== undefined && known.kind === 'tool') {
@@ -292,7 +292,7 @@ export function transcriptReducer(state: Transcript, action: TranscriptAction): 
       const closed = closeRun(settle(state));
       return append(
         { ...closed, status: 'running', openRun: { costUsd: null } },
-        { key: closed.nextKey, kind: 'user', text: action.text },
+        { key: closed.nextKey, kind: 'user', text: action.text }
       );
     }
     case 'event':

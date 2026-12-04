@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from './agent-event';
 import {
   EMPTY_TRANSCRIPT,
-  type Transcript,
-  type TranscriptAction,
   stderrTail,
   transcriptReducer,
   transcriptText,
+  type Transcript,
+  type TranscriptAction,
 } from './transcript';
 
 function run(actions: TranscriptAction[], from: Transcript = EMPTY_TRANSCRIPT): Transcript {
@@ -305,7 +305,7 @@ describe('transcriptReducer', () => {
         ev({ type: 'error', message: 'e' }),
         send('again'),
       ],
-      first,
+      first
     );
     expect(first).toEqual(frozen);
     const keys = state.items.map((item) => item.key);
@@ -398,7 +398,7 @@ describe('the cost of a run', () => {
 describe('transcriptText', () => {
   it('starts with the agent, mode, status and session', () => {
     expect(transcriptText('claude', 'read-only', EMPTY_TRANSCRIPT)).toBe(
-      'agent=claude mode=read-only status=idle session=none',
+      'agent=claude mode=read-only status=idle session=none'
     );
     const state = run([
       send('hi'),
@@ -407,7 +407,7 @@ describe('transcriptText', () => {
       ev({ type: 'text', text: 'Hello' }),
     ]);
     expect(transcriptText('codex', 'edit', state)).toBe(
-      'agent=codex mode=edit status=running session=s-1\nyou: hi\ntool: Read a.ts\nagent: Hello',
+      'agent=codex mode=edit status=running session=s-1\nyou: hi\ntool: Read a.ts\nagent: Hello'
     );
   });
 });

@@ -129,10 +129,10 @@ function mapTree(tree: PaneTree, change: (node: PaneTree) => PaneTree): PaneTree
 function updateLeaf(
   tree: PaneTree,
   paneId: string,
-  change: (leaf: LeafNode) => LeafNode,
+  change: (leaf: LeafNode) => LeafNode
 ): PaneTree {
   return mapTree(tree, (node) =>
-    node.kind === 'leaf' && node.id === paneId ? change(node) : node,
+    node.kind === 'leaf' && node.id === paneId ? change(node) : node
   );
 }
 
@@ -145,7 +145,7 @@ function splitLeaf(
   paneId: string,
   direction: Direction,
   added: LeafNode,
-  splitId: string,
+  splitId: string
 ): PaneTree {
   if (tree.kind === 'leaf') {
     if (tree.id !== paneId) {
@@ -244,7 +244,7 @@ function closePane(workspace: Workspace, paneId: string): Workspace {
 function withLeaf(
   workspace: Workspace,
   paneId: string,
-  change: (leaf: LeafNode) => LeafNode,
+  change: (leaf: LeafNode) => LeafNode
 ): Workspace {
   const tab = tabOfPane(workspace, paneId);
   if (tab === null) {

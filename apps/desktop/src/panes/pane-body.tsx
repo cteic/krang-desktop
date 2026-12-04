@@ -1,5 +1,4 @@
 import type { PaneContent } from '../workspace/model';
-
 import { ChatPane } from './chat/chat-pane';
 import { EditorPane } from './editor/editor-pane';
 import { FilesPane } from './files/files-pane';

@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ProjectsContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import type { PaneProps } from '../pane-props';
-
 import { errorText, fetchIssues } from './issues';
 import type { Issue } from './issues';
+
 import './projects-pane.css';
+
 import { stageOf, STAGES, summariseProjects, totalsOf } from './summary';
 import type { ProjectSummary, Stage } from './summary';
 
@@ -52,7 +53,7 @@ function StageBar({ counts, total }: StageBarProps) {
             className={`projects-bar-${stage}`}
             style={{ flexGrow: counts[stage] / Math.max(total, 1) }}
           />
-        ),
+        )
       )}
     </div>
   );
@@ -151,7 +152,7 @@ export function ProjectsPane({ name, debug, actions }: PaneProps<ProjectsContent
           message: errorText(error),
           issues: previous.kind === 'loading' ? null : previous.issues,
         }));
-      },
+      }
     );
   }, []);
 
@@ -186,7 +187,7 @@ export function ProjectsPane({ name, debug, actions }: PaneProps<ProjectsContent
     (id: string) => {
       actions.openPane({ type: 'editor', path: `${ISSUE_DIR}/${id}.md`, mode: 'preview' });
     },
-    [actions],
+    [actions]
   );
 
   useDebugSnapshot(name, debug, () =>
@@ -194,7 +195,7 @@ export function ProjectsPane({ name, debug, actions }: PaneProps<ProjectsContent
       `load: ${load.kind}`,
       `projects: ${String(projects.length)} (${String(shown.length)} shown)`,
       ...STAGES.map((stage) => `${stage}: ${String(totals[stage])}`),
-    ].join('\n'),
+    ].join('\n')
   );
 
   return (

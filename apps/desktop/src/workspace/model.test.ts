@@ -14,7 +14,7 @@ describe('paneTitle', () => {
 
   it('names a web pane after its host', () => {
     expect(paneTitle(leaf({ type: 'web', url: 'http://127.0.0.1:4747/issues' }))).toBe(
-      '127.0.0.1:4747',
+      '127.0.0.1:4747'
     );
   });
 
@@ -30,12 +30,12 @@ describe('paneTitle', () => {
 
   it('names a graph pane after its vault folder', () => {
     expect(paneTitle(leaf({ type: 'graph', directory: '~/notes/lab vault/', view: null }))).toBe(
-      'lab vault',
+      'lab vault'
     );
     expect(paneTitle(leaf({ type: 'graph', directory: '/vault', view: 'Overview' }))).toBe('vault');
     expect(paneTitle(leaf({ type: 'graph', directory: null, view: null }))).toBe('graph');
     expect(paneTitle(leaf({ type: 'graph', directory: '/vault', view: null }, 'claims'))).toBe(
-      'claims',
+      'claims'
     );
   });
 

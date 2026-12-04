@@ -49,7 +49,7 @@ describe('summariseProjects', () => {
 
   it('shows at most a few next issues', () => {
     const many = Array.from({ length: NEXT_LIMIT + 3 }, (_, index) =>
-      issue({ id: `CTE-${String(index + 1)}` }),
+      issue({ id: `CTE-${String(index + 1)}` })
     );
     expect(summariseProjects(many)[0]?.next).toHaveLength(NEXT_LIMIT);
   });

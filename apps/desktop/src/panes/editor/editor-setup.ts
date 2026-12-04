@@ -1,7 +1,7 @@
 import { indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { Compartment, EditorState, type Extension, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, keymap } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
@@ -38,8 +38,8 @@ const APP_THEME = Prec.highest(
       '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line)' },
       '.cm-tooltip': { backgroundColor: 'var(--panel)', border: '1px solid var(--line)' },
     },
-    { dark: true },
-  ),
+    { dark: true }
+  )
 );
 
 // The standard setup always adds a gutter. Prose hides it and gets side padding.

@@ -48,7 +48,7 @@ describe('parseIssues', () => {
 describe('errorText', () => {
   it('names the problem without the parser detail', () => {
     expect(errorText(new SyntaxError('Unexpected token'))).toBe(
-      'krang printed something that is not JSON',
+      'krang printed something that is not JSON'
     );
   });
 

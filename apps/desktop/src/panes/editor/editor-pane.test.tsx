@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { EditorContent } from '../../workspace/model';
 import type { PaneActions } from '../pane-props';
-
 import type { CodeEditorProps } from './code-editor';
 import { EditorPane } from './editor-pane';
 
@@ -285,7 +284,7 @@ describe('following the file', () => {
       async () => {
         expect((await editor()).value).toBe('second, written elsewhere');
       },
-      { timeout: 6000 },
+      { timeout: 6000 }
     );
     expect(screen.queryByLabelText('Unsaved changes')).toBeNull();
   }, 10_000);
@@ -436,7 +435,7 @@ describe('a new buffer', () => {
     await editor();
 
     expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Reload from disk' }).disabled,
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Reload from disk' }).disabled
     ).toBe(true);
   });
 });
@@ -594,7 +593,7 @@ describe('focus and debug', () => {
           text: 'path=/notes/a.md dirty=true view=split\n# Edited',
         });
       },
-      { timeout: 2500 },
+      { timeout: 2500 }
     );
   });
 });
@@ -606,7 +605,7 @@ describe('view mode', () => {
 
     expect(await screen.findByRole('heading', { name: 'Title' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Preview' }).getAttribute('aria-pressed')).toBe(
-      'true',
+      'true'
     );
   });
 
@@ -815,7 +814,7 @@ describe('making a node from the selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create node' }));
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'a note named "CLM - Citations" already exists',
+      'a note named "CLM - Citations" already exists'
     );
     expect(area.value).toBe(TEXT);
     expect(screen.queryByLabelText('Unsaved changes')).toBeNull();
@@ -843,7 +842,7 @@ describe('making a node from the selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark as candidate' }));
 
     expect(area.value).toBe(
-      'Intro. ==Citations reward the already famous.== #clm-candidate Outro.',
+      'Intro. ==Citations reward the already famous.== #clm-candidate Outro.'
     );
     expect(callsTo('graph_create_node')).toHaveLength(0);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -869,7 +868,7 @@ describe('making a node from the selection', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create node' }).disabled).toBe(
-      true,
+      true
     );
   });
 });

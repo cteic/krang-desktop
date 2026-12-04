@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChatHistory, ChatHistoryItem } from '../../workspace/model';
-
 import {
+  fromHistory,
   HISTORY_MAX_CHARS,
   HISTORY_MAX_ITEMS,
-  fromHistory,
   sameHistory,
   toHistory,
 } from './history';
 import {
   EMPTY_TRANSCRIPT,
-  type Transcript,
-  type TranscriptAction,
   transcriptReducer,
   transcriptText,
+  type Transcript,
+  type TranscriptAction,
 } from './transcript';
 
 function run(actions: TranscriptAction[], from: Transcript = EMPTY_TRANSCRIPT): Transcript {
@@ -32,7 +31,7 @@ function history(items: ChatHistoryItem[], rest: Partial<ChatHistory> = {}): Cha
 function charsIn(saved: ChatHistory | undefined): number {
   return (saved?.items ?? []).reduce(
     (sum, item) => sum + ('text' in item ? item.text.length : 0),
-    0,
+    0
   );
 }
 
@@ -67,7 +66,7 @@ describe('toHistory', () => {
 
   it('keeps only the newest items once there are too many', () => {
     const sends = Array.from({ length: HISTORY_MAX_ITEMS + 5 }, (_, index) =>
-      history([{ kind: 'user', text: `message ${String(index)}` }]),
+      history([{ kind: 'user', text: `message ${String(index)}` }])
     ).flatMap((one) => one.items);
     const saved = toHistory(fromHistory(history(sends)));
 
@@ -168,16 +167,16 @@ describe('fromHistory', () => {
     'drops a saved session id that is not a plain id: %j',
     (sessionId) => {
       expect(fromHistory(history([{ kind: 'user', text: 'hi' }], { sessionId })).sessionId).toBe(
-        null,
+        null
       );
-    },
+    }
   );
 
   it.each(['0b6f1c1e-4a55-4c1f-9d3e-2a4f5b6c7d8e', 'th-9', 's-1'])(
     'keeps a plain session id: %s',
     (sessionId) => {
       expect(fromHistory(history([], { sessionId })).sessionId).toBe(sessionId);
-    },
+    }
   );
 });
 

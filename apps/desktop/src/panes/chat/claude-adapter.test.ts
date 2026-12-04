@@ -5,7 +5,7 @@ import { claudeArgs, parseClaudeLine, summariseToolInput } from './claude-adapte
 describe('claudeArgs', () => {
   it('builds a first message in read-only mode', () => {
     expect(
-      claudeArgs({ mode: 'read-only', directory: '~/src', sessionId: null, trusted: true }),
+      claudeArgs({ mode: 'read-only', directory: '~/src', sessionId: null, trusted: true })
     ).toEqual([
       '-p',
       '--output-format',
@@ -22,7 +22,7 @@ describe('claudeArgs', () => {
 
   it('resumes the session for a follow-up', () => {
     expect(
-      claudeArgs({ mode: 'edit', directory: null, sessionId: 'abc-123', trusted: true }),
+      claudeArgs({ mode: 'edit', directory: null, sessionId: 'abc-123', trusted: true })
     ).toEqual([
       '-p',
       '--output-format',
@@ -76,7 +76,7 @@ describe('claudeArgs', () => {
       const trusted = claudeArgs({ mode, directory: '/v', sessionId: null, trusted: true });
       expect(trusted).not.toContain('--setting-sources');
       expect(untrusted.filter((arg) => arg !== '--setting-sources' && arg !== 'user')).toEqual(
-        trusted,
+        trusted
       );
     }
   });

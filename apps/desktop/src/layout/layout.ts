@@ -2,8 +2,8 @@ import { parse } from 'smol-toml';
 import { z } from 'zod';
 
 import type { PaneContent, PaneTree } from '../workspace/model';
-import type { TabDraft } from '../workspace/reducer';
 import { CHAT_MODES, EDITOR_MODES } from '../workspace/model';
+import type { TabDraft } from '../workspace/reducer';
 import { equalShares, sharesFromSizes } from '../workspace/split-sizes';
 
 /**
@@ -66,7 +66,7 @@ export function parseLayout(text: string): TabDraft {
     raw = parse(text);
   } catch (error) {
     throw new LayoutError(
-      `not valid TOML: ${error instanceof Error ? error.message : String(error)}`,
+      `not valid TOML: ${error instanceof Error ? error.message : String(error)}`
     );
   }
 
@@ -110,7 +110,7 @@ export function parseLayout(text: string): TabDraft {
   }
 
   const focused = file.panes.find(
-    (pane) => pane.is_focused === true && pane.children === undefined,
+    (pane) => pane.is_focused === true && pane.children === undefined
   );
 
   return {
@@ -160,7 +160,7 @@ function contentOf(entry: PaneEntry): PaneContent {
 function modeOf<Mode extends string>(
   entry: PaneEntry,
   modes: readonly Mode[],
-  kind: string,
+  kind: string
 ): Mode | undefined {
   if (entry.mode === undefined) {
     return undefined;
@@ -169,7 +169,7 @@ function modeOf<Mode extends string>(
   if (mode === undefined) {
     const known = modes.map((each) => `"${each}"`).join(', ');
     throw new LayoutError(
-      `pane "${entry.id}" has mode "${entry.mode}", and ${kind} pane takes one of ${known}`,
+      `pane "${entry.id}" has mode "${entry.mode}", and ${kind} pane takes one of ${known}`
     );
   }
   return mode;
@@ -228,7 +228,7 @@ function sharesOf(entry: PaneEntry, count: number): number[] {
   }
   if (entry.sizes.length !== count) {
     throw new LayoutError(
-      `pane "${entry.id}" has ${String(entry.sizes.length)} sizes for ${String(count)} children. Give one size per child`,
+      `pane "${entry.id}" has ${String(entry.sizes.length)} sizes for ${String(count)} children. Give one size per child`
     );
   }
   const shares = sharesFromSizes(entry.sizes);

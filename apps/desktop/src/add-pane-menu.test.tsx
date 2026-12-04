@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type AddPaneChoice, AddPaneMenu } from './add-pane-menu';
+import { AddPaneMenu, type AddPaneChoice } from './add-pane-menu';
 
 const CHOICES: AddPaneChoice[] = [
   { label: 'Terminal', content: { type: 'terminal', directory: null, commands: [] } },

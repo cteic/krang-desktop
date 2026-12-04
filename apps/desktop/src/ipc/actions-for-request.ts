@@ -3,7 +3,6 @@ import { leavesOf, paneTitle } from '../workspace/model';
 import type { PaneContent, PaneType, Workspace } from '../workspace/model';
 import { hasPane } from '../workspace/reducer';
 import type { WorkspaceAction } from '../workspace/reducer';
-
 import { requestSchema } from './request';
 import type { IpcCommand, IpcRequest } from './request';
 
@@ -96,7 +95,7 @@ function outcomeFor(request: IpcRequest, command: IpcCommand, workspace: Workspa
         command.direction,
         command.kind === 'directory'
           ? { type: 'files', directory: command.path }
-          : { type: 'editor', path: command.path },
+          : { type: 'editor', path: command.path }
       );
     case 'web':
       return split(request, command.direction, {

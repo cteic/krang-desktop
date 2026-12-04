@@ -245,7 +245,7 @@ function pull(points: readonly Point[], moves: readonly Point[], links: [number,
 function pullGently(
   points: readonly Point[],
   moves: readonly Point[],
-  links: [number, number][],
+  links: [number, number][]
 ): void {
   for (const [a, b] of links) {
     const pa = points[a];
@@ -366,7 +366,7 @@ function simulateNear(count: number, links: [number, number][]): Point[] {
   });
   const rounds = Math.min(
     ITERATIONS,
-    Math.max(MIN_ITERATIONS, Math.round(STEP_BUDGET / Math.max(count, 1))),
+    Math.max(MIN_ITERATIONS, Math.round(STEP_BUDGET / Math.max(count, 1)))
   );
   const reach = SPACING * 2;
   for (let round = 0; round < rounds; round += 1) {
@@ -417,7 +417,7 @@ function simulate(
   links: [number, number][],
   options: LayoutOptions,
   aspect: number,
-  gaps: Gaps,
+  gaps: Gaps
 ): Point[] {
   const points =
     members.length <= EXACT_LIMIT
@@ -683,7 +683,7 @@ function clusterBlock(
   members: string[],
   edges: readonly LayoutEdge[],
   options: LayoutOptions,
-  aspect: number,
+  aspect: number
 ): Block {
   const links = linksOf(members, edges);
   const gaps = gapsOf(members, edges);
@@ -787,7 +787,7 @@ function aspectStepOf(options: LayoutOptions): number {
 function placeLoose(
   placed: Map<string, Rect>,
   loose: readonly string[],
-  options: LayoutOptions,
+  options: LayoutOptions
 ): void {
   if (loose.length === 0) {
     return;
@@ -823,7 +823,7 @@ function placeLoose(
 function arrange(
   blocks: readonly Block[],
   loose: readonly string[],
-  options: LayoutOptions,
+  options: LayoutOptions
 ): Map<string, Rect> {
   const packing = pack(blocks, aspectOf(options));
   const placed = new Map<string, Rect>();
@@ -859,13 +859,13 @@ function read(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]): Input
   // digits of the result, and the picture must not depend on input order.
   const real = edges
     .filter(
-      (edge) => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target,
+      (edge) => known.has(edge.source) && known.has(edge.target) && edge.source !== edge.target
     )
     .sort((a, b) => compareText(a.source, b.source) || compareText(a.target, b.target));
   const linked = new Set(real.flatMap((edge) => [edge.source, edge.target]));
   const sorted = [...nodes].sort(
     (a, b) =>
-      compareText(a.group, b.group) || compareText(a.label, b.label) || compareText(a.id, b.id),
+      compareText(a.group, b.group) || compareText(a.label, b.label) || compareText(a.id, b.id)
   );
   const loose = sorted.filter((node) => !linked.has(node.id)).map((node) => node.id);
   const key = [
@@ -914,7 +914,7 @@ function fresh(input: Input, options: LayoutOptions): KeptLayout {
   ) {
     const corrected = Math.min(
       Math.max((aspect * pane) / got, MIN_RETRY_ASPECT),
-      MAX_CLUSTER_ASPECT,
+      MAX_CLUSTER_ASPECT
     );
     const again = groups.map((members) => clusterBlock(members, input.real, options, corrected));
     if (scaleOf(pack(again, pane), pane) > scaleOf(packing, pane)) {
@@ -1017,7 +1017,7 @@ function searchSteps(options: LayoutOptions): Point[] {
     }
   }
   return steps.sort(
-    (a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || a.y - b.y || a.x - b.x,
+    (a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || a.y - b.y || a.x - b.x
   );
 }
 
@@ -1152,7 +1152,7 @@ export function nextLayout(
   previous: KeptLayout | null,
   nodes: readonly LayoutNode[],
   edges: readonly LayoutEdge[],
-  options: LayoutOptions = DEFAULT_LAYOUT,
+  options: LayoutOptions = DEFAULT_LAYOUT
 ): KeptLayout {
   const input = read(nodes, edges);
   if (previous === null) {
@@ -1174,7 +1174,7 @@ export function nextLayout(
 export function layoutGraph(
   nodes: readonly LayoutNode[],
   edges: readonly LayoutEdge[],
-  options: LayoutOptions = DEFAULT_LAYOUT,
+  options: LayoutOptions = DEFAULT_LAYOUT
 ): Map<string, Rect> {
   return nextLayout(null, nodes, edges, options).rects;
 }

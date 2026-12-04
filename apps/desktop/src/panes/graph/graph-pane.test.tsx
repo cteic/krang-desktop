@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GraphContent } from '../../workspace/model';
 import type { PaneActions } from '../pane-props';
-
 import { GRAPH, VAULT } from './fixtures';
 import { GraphPane } from './graph-pane';
 import type { VaultGraph } from './vault-graph';
@@ -107,7 +106,7 @@ function selectedTitle(): string | null {
 
 function edgeIds(): string[] {
   return [...surface().querySelectorAll('[data-edge-id]')].map(
-    (edge) => edge.getAttribute('data-edge-id') ?? '',
+    (edge) => edge.getAttribute('data-edge-id') ?? ''
   );
 }
 
@@ -179,7 +178,7 @@ describe('showing a vault', () => {
     expect(
       within(select)
         .getAllByRole('option')
-        .map((option) => option.textContent),
+        .map((option) => option.textContent)
     ).toEqual(['All nodes', 'Overview']);
     expect(screen.queryByRole('combobox', { name: 'Page' })).toBeNull();
   });
@@ -331,7 +330,7 @@ describe('selecting', () => {
     // It supports the question, and the evidence supports it.
     expect(dimmedTitles()).toEqual(['CLM - It does not']);
     const dimmedEdges = [...surface().querySelectorAll('[data-edge-id][data-dimmed="true"]')].map(
-      (edge) => edge.getAttribute('data-edge-id'),
+      (edge) => edge.getAttribute('data-edge-id')
     );
     expect(dimmedEdges).toEqual(['r2']);
   });
@@ -389,7 +388,7 @@ describe('selecting', () => {
         active={false}
         debug={false}
         actions={actions}
-      />,
+      />
     );
     await findGraph();
 
@@ -412,7 +411,7 @@ describe('selecting', () => {
     // The drawing moved, and the selection survived.
     expect(surface().querySelector('svg > g')?.getAttribute('transform')).not.toBe(transformBefore);
     expect(surface().querySelector('svg > g')?.getAttribute('transform')).toBe(
-      'translate(50 30) scale(1)',
+      'translate(50 30) scale(1)'
     );
     expect(selectedTitle()).toBe('QUE - Does it scale');
   });
@@ -428,7 +427,7 @@ describe('selecting', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fit' }));
     // The test DOM has no layout, so a pane has no size and fit is the plain view.
     expect(surface().querySelector('svg > g')?.getAttribute('transform')).toBe(
-      'translate(0 0) scale(1)',
+      'translate(0 0) scale(1)'
     );
   });
 });
@@ -442,7 +441,7 @@ describe('the legend', () => {
     expect(
       within(legend)
         .getAllByRole('button')
-        .map((button) => button.textContent),
+        .map((button) => button.textContent)
     ).toEqual(['Question1', 'Claim2', 'Evidence1']);
   });
 
@@ -473,7 +472,7 @@ describe('the legend', () => {
     fireEvent.click(
       within(screen.getByRole('group', { name: 'Node types' })).getByRole('button', {
         name: /Claim/,
-      }),
+      })
     );
     expect(selectedTitle()).toBeNull();
     expect(dimmedTitles()).toEqual([]);
@@ -523,7 +522,7 @@ describe('switching view', () => {
     expect(
       within(pages)
         .getAllByRole('option')
-        .map((option) => option.textContent),
+        .map((option) => option.textContent)
     ).toEqual(['Notes', 'Main', 'Detail']);
     expect(pages).toHaveProperty('value', 'page:main');
 
@@ -774,7 +773,7 @@ describe('reading a node', () => {
         {
           ...canvas,
           nodes: canvas.nodes.map((item) =>
-            item.id === 'shape:q' ? { ...item, x: 220, y: 300, w: 200, h: 100 } : item,
+            item.id === 'shape:q' ? { ...item, x: 220, y: 300, w: 200, h: 100 } : item
           ),
         },
       ],
@@ -825,7 +824,7 @@ describe('reading a node', () => {
           {
             ...canvas,
             nodes: canvas.nodes.map((item) =>
-              item.id === 'shape:c' ? { ...item, title, path: null, size: 'm', h: 60 } : item,
+              item.id === 'shape:c' ? { ...item, title, path: null, size: 'm', h: 60 } : item
             ),
           },
         ],
@@ -871,7 +870,7 @@ describe('reading a node', () => {
     renderPane({ view: 'Overview' });
     await findGraph();
     const drawn = [...surface().querySelectorAll('.graph-node, .graph-text')].map((item) =>
-      item.getAttribute('class'),
+      item.getAttribute('class')
     );
     // The text comes after the boxes in the drawing, so it is on top of them.
     expect(drawn).toEqual(['graph-node', 'graph-node', 'graph-text']);
@@ -890,7 +889,7 @@ describe('reading a node', () => {
     const label = surface().querySelector('[data-label-for="r1"]');
     expect(label?.querySelector('rect')).not.toBeNull();
     const order = [...surface().querySelectorAll('.graph-node, .graph-edge-label')].map((item) =>
-      item.getAttribute('class'),
+      item.getAttribute('class')
     );
     expect(order.indexOf('graph-edge-label')).toBeGreaterThan(order.lastIndexOf('graph-node'));
   });
@@ -934,7 +933,7 @@ describe('fitting the pane', () => {
     pane = { w: 690, h: 220 };
     resized = [];
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function width(
-      this: HTMLElement,
+      this: HTMLElement
     ) {
       return this.classList.contains('graph-surface') ? drawingWidth() : pane.w;
     });
@@ -952,7 +951,7 @@ describe('fitting the pane', () => {
         disconnect() {
           resized = resized.filter((item) => item !== this.notify);
         }
-      },
+      }
     );
   });
 
@@ -1055,7 +1054,7 @@ describe('the issues list', () => {
     expect(
       within(list)
         .getAllByRole('heading')
-        .map((heading) => heading.textContent),
+        .map((heading) => heading.textContent)
     ).toEqual([
       'Relations left out2',
       'Relations that may be drawn to the wrong note1',
@@ -1063,7 +1062,7 @@ describe('the issues list', () => {
       'Canvas shapes not drawn2',
     ]);
     expect(
-      within(list).getByText('Relation r8: supports, from "CLM - It scales" to unknown id id-gone'),
+      within(list).getByText('Relation r8: supports, from "CLM - It scales" to unknown id id-gone')
     ).toBeTruthy();
     expect(within(list).getByText('"CLM - Deleted since" on Overview / Detail')).toBeTruthy();
 
@@ -1082,7 +1081,7 @@ describe('the issues list', () => {
     fireEvent.click(
       within(list).getByRole('button', {
         name: 'supports: "EVD - Benchmark run" to "CLM - It scales"',
-      }),
+      })
     );
     expect(actions.openPane).toHaveBeenCalledWith({
       type: 'editor',
@@ -1123,13 +1122,13 @@ describe('the claims list', () => {
     fireEvent.click(toggle(/^Claims/));
     expect(
       within(claims()).getByText(
-        '3 claims by evidence: 2 unsupported, 0 opposed, 0 contested, 1 supported',
-      ),
+        '3 claims by evidence: 2 unsupported, 0 opposed, 0 contested, 1 supported'
+      )
     ).toBeTruthy();
     expect(
       within(claims())
         .getAllByRole('button', { name: /supporting/ })
-        .map((row) => row.getAttribute('aria-label')),
+        .map((row) => row.getAttribute('aria-label'))
     ).toEqual([
       'CLM - Alone, unsupported, 0 supporting, 0 opposing',
       'CLM - It does not, unsupported, 0 supporting, 0 opposing',
@@ -1179,12 +1178,12 @@ describe('the claims list', () => {
     expect(node('CLM - It scales').getAttribute('data-lens')).toBe('opposed');
     expect(node('CLM - It does not').getAttribute('data-lens')).toBe('unsupported');
     expect(claimRow('CLM - It scales').getAttribute('aria-label')).toBe(
-      'CLM - It scales, opposed, 0 supporting, 1 opposing',
+      'CLM - It scales, opposed, 0 supporting, 1 opposing'
     );
     expect(
       within(claims()).getByText(
-        '3 claims by evidence: 2 unsupported, 1 opposed, 0 contested, 0 supported',
-      ),
+        '3 claims by evidence: 2 unsupported, 1 opposed, 0 contested, 0 supported'
+      )
     ).toBeTruthy();
   });
 
@@ -1215,7 +1214,7 @@ describe('the claims list', () => {
 
     fireEvent.click(toggle(/^Claims/));
     expect(claimRow('CLM - It scales').getAttribute('aria-label')).toBe(
-      'CLM - It scales, unsupported, 0 supporting, 0 opposing',
+      'CLM - It scales, unsupported, 0 supporting, 0 opposing'
     );
     expect(node('CLM - It scales').getAttribute('data-lens')).toBe('unsupported');
 
@@ -1223,12 +1222,11 @@ describe('the claims list', () => {
     expect(within(claims()).getByText('Tentative, not counted')).toBeTruthy();
     expect(
       within(claims()).getByRole('list', { name: 'Tentative evidence for CLM - It scales' })
-        .textContent,
+        .textContent
     ).toBe('opposes: EVD - Benchmark run');
     expect(within(claims()).getByText('Related claims, not counted')).toBeTruthy();
     expect(
-      within(claims()).getByRole('list', { name: 'Related claims for CLM - It scales' })
-        .textContent,
+      within(claims()).getByRole('list', { name: 'Related claims for CLM - It scales' }).textContent
     ).toBe('supports: CLM - It does not');
   });
 
@@ -1243,14 +1241,14 @@ describe('the claims list', () => {
     fireEvent.click(toggle(/^Claims/));
     expect(
       within(claims()).getByText(
-        '3 claims. Support is not counted: no relation type here is labelled supports or opposes.',
-      ),
+        '3 claims. Support is not counted: no relation type here is labelled supports or opposes.'
+      )
     ).toBeTruthy();
     // No claim is drawn or read out as unsupported.
     expect(node('CLM - It scales').getAttribute('data-lens')).toBeNull();
     expect(node('CLM - It does not').getAttribute('data-lens')).toBeNull();
     expect(claimRow('CLM - It does not').getAttribute('aria-label')).toBe(
-      'CLM - It does not, not counted, 0 supporting, 0 opposing',
+      'CLM - It does not, not counted, 0 supporting, 0 opposing'
     );
   });
 
@@ -1279,8 +1277,8 @@ describe('the claims list', () => {
     expect(contested.querySelector('.graph-lens-against')).not.toBeNull();
     expect(
       within(claims()).getByText(
-        '3 claims by evidence: 2 unsupported, 0 opposed, 1 contested, 0 supported',
-      ),
+        '3 claims by evidence: 2 unsupported, 0 opposed, 1 contested, 0 supported'
+      )
     ).toBeTruthy();
   });
 
@@ -1313,7 +1311,7 @@ describe('the claims list', () => {
     fireEvent.click(
       within(screen.getByRole('group', { name: 'Node types' })).getByRole('button', {
         name: /Claim/,
-      }),
+      })
     );
     expect(nodeTitles()).not.toContain('CLM - It scales');
 
@@ -1333,7 +1331,7 @@ describe('the claims list', () => {
     expect(within(claims()).queryByText('EVD - Benchmark run')).toBeNull();
     // A claim with nothing for or against it has nothing to open.
     expect(
-      within(claims()).getByRole('button', { name: 'Evidence for CLM - Alone' }),
+      within(claims()).getByRole('button', { name: 'Evidence for CLM - Alone' })
     ).toHaveProperty('disabled', true);
 
     fireEvent.click(more);
@@ -1390,7 +1388,7 @@ describe('the candidates list', () => {
     expect(
       within(list)
         .getAllByRole('heading')
-        .map((heading) => heading.textContent),
+        .map((heading) => heading.textContent)
     ).toEqual(['Question1#que-candidate', 'Claim1#clm-candidate']);
     expect(within(list).getByText('Monday, line 3')).toBeTruthy();
 
@@ -1560,7 +1558,7 @@ describe('a vault that changes while it is on show', () => {
 
     expect(node('CLM - It does not').getAttribute('data-lens')).toBe('supported');
     expect(
-      screen.getByText('3 claims by evidence: 1 unsupported, 0 opposed, 0 contested, 2 supported'),
+      screen.getByText('3 claims by evidence: 1 unsupported, 0 opposed, 0 contested, 2 supported')
     ).toBeTruthy();
   });
 });
@@ -1644,7 +1642,7 @@ describe('keeping up with the vault', () => {
     expect(edgeIds()).toEqual(['r1', 'r2', 'r3']);
     expect(nodeTitles().length).toBe(4);
     expect(status()).toBe(
-      'Showing the last graph that read cleanly. relations.json is not valid JSON (line 3, column 1)',
+      'Showing the last graph that read cleanly. relations.json is not valid JSON (line 3, column 1)'
     );
 
     // The fingerprint has not moved, and the pane still asks again.

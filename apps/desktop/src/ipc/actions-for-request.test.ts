@@ -4,7 +4,6 @@ import { activeTab, leavesOf } from '../workspace/model';
 import type { Workspace } from '../workspace/model';
 import { createWorkspace, workspaceReducer } from '../workspace/reducer';
 import type { WorkspaceAction } from '../workspace/reducer';
-
 import { actionsForRequest, localFileUrl, replyFor } from './actions-for-request';
 import { requestIdOf } from './request';
 
@@ -108,7 +107,7 @@ describe('actionsForRequest', () => {
 
   it('opens a file in an editor beside the calling pane', () => {
     expect(
-      actionsOf({ name: 'view', path: '/work/readme.md', kind: 'file', direction: 'row' }),
+      actionsOf({ name: 'view', path: '/work/readme.md', kind: 'file', direction: 'row' })
     ).toEqual([
       {
         type: 'split',
@@ -121,7 +120,7 @@ describe('actionsForRequest', () => {
 
   it('opens a directory in a files pane, below when asked', () => {
     expect(
-      actionsOf({ name: 'view', path: '/work/src', kind: 'directory', direction: 'column' }, NOTES),
+      actionsOf({ name: 'view', path: '/work/src', kind: 'directory', direction: 'column' }, NOTES)
     ).toEqual([
       {
         type: 'split',
@@ -134,7 +133,7 @@ describe('actionsForRequest', () => {
 
   it('opens a web address as given', () => {
     expect(
-      actionsOf({ name: 'web', target: { url: 'http://localhost:3000/a b' }, direction: 'row' }),
+      actionsOf({ name: 'web', target: { url: 'http://localhost:3000/a b' }, direction: 'row' })
     ).toEqual([
       {
         type: 'split',
@@ -151,7 +150,7 @@ describe('actionsForRequest', () => {
         name: 'web',
         target: { path: '/work/site out/index#1.html' },
         direction: 'column',
-      }),
+      })
     ).toEqual([
       {
         type: 'split',
@@ -252,11 +251,11 @@ describe('actionsForRequest', () => {
 
   it('reports a layout that does not parse, naming the file', () => {
     const error = errorOf(
-      request({ name: 'layout', path: '/layouts/broken.toml', text: 'name = ' }),
+      request({ name: 'layout', path: '/layouts/broken.toml', text: 'name = ' })
     );
     expect(error).toContain('could not load /layouts/broken.toml: not valid TOML');
     expect(
-      errorOf(request({ name: 'layout', path: '/layouts/empty.toml', text: 'name = "x"' })),
+      errorOf(request({ name: 'layout', path: '/layouts/empty.toml', text: 'name = "x"' }))
     ).toContain('could not load /layouts/empty.toml: layout does not match the expected shape');
   });
 
@@ -289,7 +288,7 @@ describe('actionsForRequest', () => {
 
   it('refuses a pane id that is not in the workspace', () => {
     expect(errorOf(request({ name: 'title', title: 'x' }, 'p999'))).toBe(
-      'no pane with id p999 in this window',
+      'no pane with id p999 in this window'
     );
     expect(errorOf(request({ name: 'panes' }, 'p999'))).toBe('no pane with id p999 in this window');
   });
@@ -333,7 +332,7 @@ describe('localFileUrl', () => {
   it('keeps slashes and escapes everything else that needs it', () => {
     expect(localFileUrl('/work/index.html')).toBe('localfile://localhost/work/index.html');
     expect(localFileUrl('/a b/c?d/e%f/ü.html')).toBe(
-      'localfile://localhost/a%20b/c%3Fd/e%25f/%C3%BC.html',
+      'localfile://localhost/a%20b/c%3Fd/e%25f/%C3%BC.html'
     );
   });
 });

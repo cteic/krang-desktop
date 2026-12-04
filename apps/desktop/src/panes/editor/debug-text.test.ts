@@ -10,7 +10,7 @@ describe('debugText', () => {
 
   it('writes null for a buffer with no path', () => {
     expect(debugText({ path: null, dirty: false, view: 'edit', text: '' })).toBe(
-      'path=null dirty=false view=edit\n',
+      'path=null dirty=false view=edit\n'
     );
   });
 });

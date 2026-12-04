@@ -54,7 +54,7 @@ describe('parseFingerprint', () => {
 describe('fetchGraph and fetchFingerprint', () => {
   it('ask the Rust side by path and check the answer', async () => {
     vi.mocked(invoke).mockImplementation((command: string) =>
-      Promise.resolve(command === 'graph_read' ? structuredClone(GRAPH) : '5-00ff'),
+      Promise.resolve(command === 'graph_read' ? structuredClone(GRAPH) : '5-00ff')
     );
     await expect(fetchGraph('~/vault')).resolves.toEqual(GRAPH);
     await expect(fetchFingerprint('~/vault')).resolves.toBe('5-00ff');

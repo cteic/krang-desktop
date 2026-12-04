@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { type AgentEvent, oneLine, parseJsonLine } from './agent-event';
+import { oneLine, parseJsonLine, type AgentEvent } from './agent-event';
 import { CODEX_SANDBOX_MODES } from './modes';
 import type { RunRequest } from './run-request';
 

@@ -12,8 +12,8 @@ import {
   defaultPageId,
   drawablePages,
   fitCap,
-  legendOf,
   layoutInput,
+  legendOf,
   resolveViewKey,
   splitTitle,
   viewBounds,
@@ -315,7 +315,7 @@ describe('lines and labels among the boxes of the all nodes view', () => {
   /** The question, one claim and the evidence in a row, the rest out of the way. */
   function row(middle: { x: number; y: number }): Map<string, Rect> {
     const placed = new Map(
-      GRAPH.nodes.map((node, index) => [node.id, { x: 5000, y: index * 200, ...BOX }]),
+      GRAPH.nodes.map((node, index) => [node.id, { x: 5000, y: index * 200, ...BOX }])
     );
     placed.set('id-c1', { x: 0, y: 0, ...BOX });
     placed.set('id-c2', { ...middle, ...BOX });
@@ -478,7 +478,7 @@ describe('the text of a canvas box', () => {
     const graph = canvasWith('s', { w: 400, h: 121 });
     const node = nodeOf(
       buildView(graph, 'Overview', null, null, canvasTextFloor(0.35)),
-      'shape:long',
+      'shape:long'
     );
     expect(node.fontSize).toBe(16);
     expect(node.lines.at(-1)?.endsWith('…')).toBe(false);
@@ -489,7 +489,7 @@ describe('the text of a canvas box', () => {
     const graph = canvasWith('s', { w: 120, h: 60 });
     const node = nodeOf(
       buildView(graph, 'Overview', null, null, canvasTextFloor(0.1)),
-      'shape:long',
+      'shape:long'
     );
     expect(node.fontSize).toBe(16);
     expect(node.lines.at(-1)?.endsWith('…')).toBe(true);

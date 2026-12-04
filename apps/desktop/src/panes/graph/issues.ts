@@ -60,7 +60,7 @@ export function buildIssues(graph: VaultGraph): IssueGroup[] {
     add(
       'ambiguous',
       `${labels.get(relation.typeId) ?? 'relation'}: "${source?.title ?? relation.source}" to "${destination?.title ?? relation.destination}"`,
-      shared?.path ?? null,
+      shared?.path ?? null
     );
   }
 
@@ -76,14 +76,14 @@ export function buildIssues(graph: VaultGraph): IssueGroup[] {
       add(
         'canvas',
         `${canvas.name}: ${plural(canvas.unboundRelations, 'arrow is', 'arrows are')} not attached to a box at both ends`,
-        null,
+        null
       );
     }
     if (canvas.otherShapes > 0) {
       add(
         'canvas',
         `${canvas.name}: ${plural(canvas.otherShapes, 'other shape is', 'other shapes are')} not drawn`,
-        null,
+        null
       );
     }
   }

@@ -1,5 +1,4 @@
 import type { ChatHistory, ChatHistoryItem } from '../../workspace/model';
-
 import { EMPTY_TRANSCRIPT, type Transcript, type TranscriptItem } from './transcript';
 
 /**

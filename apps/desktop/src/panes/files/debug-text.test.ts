@@ -12,7 +12,7 @@ const entries: FileEntry[] = [
 describe('debugText', () => {
   it('puts the path first, then one line per entry', () => {
     expect(debugText('/work', entries)).toBe(
-      '/work\nd src/\nf notes.md 12B\nf big file.bin 1.5K\n',
+      '/work\nd src/\nf notes.md 12B\nf big file.bin 1.5K\n'
     );
   });
 
@@ -22,7 +22,7 @@ describe('debugText', () => {
 
   it('reports a failed load after the path', () => {
     expect(debugText('/locked', [], '/locked: Permission denied (os error 13)')).toBe(
-      '/locked\n! /locked: Permission denied (os error 13)\n',
+      '/locked\n! /locked: Permission denied (os error 13)\n'
     );
   });
 });

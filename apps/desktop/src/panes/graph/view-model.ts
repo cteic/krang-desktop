@@ -3,9 +3,9 @@ import { boundsOf, curveHitsRect, curvePoint, edgeShape } from './geometry';
 import type { EdgeShape, Point, Rect, Size } from './geometry';
 import { DEFAULT_LAYOUT, layoutGraph } from './layout';
 import type { LayoutEdge, LayoutNode } from './layout';
-import { RectIndex } from './rect-index';
 import { relationSense, relationTypeSense } from './lens';
 import type { RelationKind } from './lens';
+import { RectIndex } from './rect-index';
 import type { Canvas, NodeType, VaultGraph } from './vault-graph';
 import { wrapText } from './wrap-text';
 
@@ -272,7 +272,7 @@ function fitAt(
   rect: Rect,
   fontSize: number,
   padding: Size,
-  maxLines: number,
+  maxLines: number
 ): TextFit {
   const chipWidth = chipWidthOf(parts.chip, fontSize);
   const charWidth = fontSize * CHAR_WIDTH;
@@ -284,7 +284,7 @@ function fitAt(
     parts.text,
     maxChars,
     Math.min(Math.max(fits, 1), maxLines),
-    Math.floor(beside / charWidth),
+    Math.floor(beside / charWidth)
   );
   return { chipWidth, lines, fontSize };
 }
@@ -362,7 +362,7 @@ function around(point: Point, size: Size, margin: number): Rect {
 function routeEdges(
   drafts: readonly EdgeDraft[],
   rects: ReadonlyMap<string, Rect>,
-  labelSize: number,
+  labelSize: number
 ): ViewEdge[] {
   const groups = new Map<string, EdgeDraft[]>();
   const ends = new Set<string>();
@@ -409,7 +409,7 @@ function routeEdges(
       return (
         curve !== null &&
         inTheWay.some(
-          ([id, rect]) => id !== draft.source && id !== draft.target && curveHitsRect(curve, rect),
+          ([id, rect]) => id !== draft.source && id !== draft.target && curveHitsRect(curve, rect)
         )
       );
     };
@@ -445,7 +445,7 @@ function routeEdges(
 function shapeEdges(
   drafts: readonly EdgeDraft[],
   rects: ReadonlyMap<string, Rect>,
-  labelSize: number,
+  labelSize: number
 ): ViewEdge[] {
   const groups = new Map<string, EdgeDraft[]>();
   for (const draft of drafts) {
@@ -491,7 +491,7 @@ interface RelationLook {
 function relationLooks(graph: VaultGraph): Map<string, RelationLook> {
   const senses = graph.relationTypes.map((type) => ({ type, sense: relationTypeSense(type) }));
   const colors = relationColors(
-    senses.map(({ type, sense }) => ({ id: type.id, color: type.color, kind: sense.kind })),
+    senses.map(({ type, sense }) => ({ id: type.id, color: type.color, kind: sense.kind }))
   );
   return new Map(
     senses.map(({ type, sense }) => [
@@ -502,7 +502,7 @@ function relationLooks(graph: VaultGraph): Map<string, RelationLook> {
         kind: sense.kind,
         inverse: sense.inverse,
       },
-    ]),
+    ])
   );
 }
 
@@ -607,7 +607,7 @@ function viewNode(
   rect: Rect,
   type: NodeType | undefined,
   size: string | null,
-  floor: number,
+  floor: number
 ): ViewNode {
   const fill = nodeColor(type?.color ?? null);
   const parts = splitTitle(node.title, type?.format ?? '');
@@ -666,7 +666,7 @@ function canvasView(
   graph: VaultGraph,
   canvas: Canvas,
   wantedPage: string | null,
-  floor: number,
+  floor: number
 ): GraphView {
   const types = new Map(graph.nodeTypes.map((type) => [type.id, type]));
   const looks = relationLooks(graph);
@@ -682,8 +682,8 @@ function canvasView(
         { x: node.x, y: node.y, w: node.w, h: node.h },
         types.get(node.typeId),
         node.size,
-        floor,
-      ),
+        floor
+      )
     );
   const rects = new Map(nodes.map((node) => [node.id, node.rect]));
 
@@ -738,7 +738,7 @@ export function buildView(
   key: string,
   pageId: string | null = null,
   placed: ReadonlyMap<string, Rect> | null = null,
-  textFloor: number = MIN_CANVAS_FONT_SIZE,
+  textFloor: number = MIN_CANVAS_FONT_SIZE
 ): GraphView {
   const canvas = graph.canvases.find((item) => item.name === key);
   return canvas === undefined

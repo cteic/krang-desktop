@@ -9,7 +9,7 @@ import type { FileEntry } from './listing';
 export function debugText(
   path: string,
   entries: readonly FileEntry[],
-  error: string | null = null,
+  error: string | null = null
 ): string {
   const lines = [path];
   if (error !== null) {

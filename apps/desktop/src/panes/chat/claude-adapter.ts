@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { type AgentEvent, oneLine, parseJsonLine } from './agent-event';
+import { oneLine, parseJsonLine, type AgentEvent } from './agent-event';
 import {
   CLAUDE_ALLOWED_TOOLS,
   CLAUDE_DENIED_TOOLS,
@@ -105,7 +105,7 @@ export function summariseToolInput(input: unknown): string {
     }
   }
   const firstText = Object.values(record).find(
-    (value) => typeof value === 'string' && value.trim() !== '',
+    (value) => typeof value === 'string' && value.trim() !== ''
   );
   if (typeof firstText === 'string') {
     return oneLine(firstText);
