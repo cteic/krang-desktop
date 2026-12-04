@@ -5,4 +5,4 @@ on:
 permissions: { contents: read }
 jobs:
   pr-clean:
-    uses: cteic/foundry/.github/workflows/pr-clean.yml@cb3a5c53d71e9da1a475601155fa80bcf5c5c47f
+    uses: cteic/foundry/.github/workflows/pr-clean.yml@2e2913a83533c2fa8b37152e56c447b97196cb16
