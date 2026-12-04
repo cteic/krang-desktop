@@ -3,8 +3,8 @@ name: spike iced shell
 on:
   pull_request:
     paths:
-      - "spikes/iced-shell/**"
-      - ".github/workflows/spike-iced-shell.yml"
+      - 'spikes/iced-shell/**'
+      - '.github/workflows/spike-iced-shell.yml'
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         continue-on-error: true
         env:
           KRANG_SELFTEST: first-frame
-          KRANG_QUIET: "1"
+          KRANG_QUIET: '1'
           KRANG_STATE_DIR: ${{ runner.temp }}/krang-state
         run: |
           perl -e 'alarm 60; exec @ARGV' "target/release/Krang Shell.app/Contents/MacOS/krang-shell" --fresh | tee selftest.txt

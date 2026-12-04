@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   checks:
-    uses: cteic/foundry/.github/workflows/checks.yml@1f324a05218985ac647967993faba59e39e29102
+    uses: cteic/foundry/.github/workflows/checks.yml@2e2913a83533c2fa8b37152e56c447b97196cb16
     with:
       node-version: '24'
       format-command: pnpm format:check

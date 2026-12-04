@@ -105,6 +105,7 @@ describe('adding a pane', () => {
       'Web',
       'Chat',
       'Graph',
+      'Projects',
     ]);
   });
 });
