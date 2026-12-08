@@ -10,8 +10,8 @@
     "pnpm": ">=12.23.0"
   },
   "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write . --ignore-path node_modules/@cteic/prettier-config/prettierignore --ignore-path .prettierignore --ignore-path .gitignore",
+    "format:check": "prettier --check . --ignore-path node_modules/@cteic/prettier-config/prettierignore --ignore-path .prettierignore --ignore-path .gitignore",
     "lint": "turbo run lint //#lint:root",
     "lint:root": "eslint 'packages/*-config/**' '*.js' --max-warnings 0",
     "typecheck": "turbo run typecheck //#typecheck:root",
@@ -22,8 +22,8 @@
     "check": "turbo run //#format:check lint //#lint:root typecheck //#typecheck:root test"
   },
   "devDependencies": {
+    "@cteic/prettier-config": "^1.1.1",
     "@krang-desktop/eslint-config": "workspace:*",
-    "@krang-desktop/prettier-config": "workspace:*",
     "@krang-desktop/tsconfig-config": "workspace:*",
     "@types/node": "catalog:",
     "dependency-cruiser": "catalog:",
