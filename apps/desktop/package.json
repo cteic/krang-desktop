@@ -1,7 +1,7 @@
 {
   "name": "@krang-desktop/desktop",
   "version": "0.0.0",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
