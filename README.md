@@ -6,6 +6,12 @@ vault, side by side in tiling panes.
 
 Built with Tauri 2 (a Rust core) and React. macOS only for now.
 
+A native version in Rust on [iced](https://github.com/iced-rs/iced) is in
+[`spikes/iced-shell`](spikes/iced-shell). It started as a test of whether to
+move off Tauri and React, and its [results](spikes/iced-shell/RESULTS.md) say
+yes for the terminal and the shell. It also runs Qwen Code and local models as
+chat agents.
+
 ## See it
 
 **Research.** An agent reads a lab notebook note and turns it into questions,
@@ -245,6 +251,7 @@ packages/core         domain logic, not built yet
 packages/db           storage, not built yet
 packages/ui           shared components, not built yet
 packages/*-config     shared TypeScript, ESLint and Prettier settings
+spikes/iced-shell     the native version in Rust on iced
 ```
 
 ## Checks
