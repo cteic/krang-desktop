@@ -18,7 +18,7 @@ describe('relationsText', () => {
     const other = {
       ...GRAPH,
       relations: GRAPH.relations.map((relation) =>
-        relation.id === 'r1' ? { ...relation, typeId: 'rel_p' } : relation,
+        relation.id === 'r1' ? { ...relation, typeId: 'rel_p' } : relation
       ),
     };
     expect(relationsText(buildView(other, ALL_VIEW), 'id-q')).toBe('opposed by 1 · 1 other');

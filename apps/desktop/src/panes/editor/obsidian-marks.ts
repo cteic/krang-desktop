@@ -91,10 +91,10 @@ function embedNode(inner: string): MarkNode {
   const embed = parseEmbed(inner);
   const hProperties: Record<string, number> = {};
   if (embed.width !== null) {
-    hProperties['width'] = embed.width;
+    hProperties.width = embed.width;
   }
   if (embed.height !== null) {
-    hProperties['height'] = embed.height;
+    hProperties.height = embed.height;
   }
   return {
     type: 'image',

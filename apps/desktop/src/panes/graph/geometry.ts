@@ -242,7 +242,7 @@ export function fitTransform(
   bounds: Rect | null,
   viewport: Size,
   padding = 32,
-  maxScale = 1,
+  maxScale = 1
 ): Transform {
   if (bounds === null || viewport.w <= 0 || viewport.h <= 0) {
     return IDENTITY;
@@ -294,7 +294,7 @@ export function revealRect(
   transform: Transform,
   rect: Rect,
   viewport: Size,
-  margin = 24,
+  margin = 24
 ): Transform {
   if (viewport.w <= 0 || viewport.h <= 0) {
     return transform;

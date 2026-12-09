@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PaneActions } from '../pane-props';
-
 import { ISSUES } from './fixtures';
 import { ProjectsPane } from './projects-pane';
 
@@ -31,7 +30,7 @@ function renderPane(actions: PaneActions = makeActions()) {
       active
       debug={false}
       actions={actions}
-    />,
+    />
   );
   return actions;
 }

@@ -1,9 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import {
-  type ChangeEvent,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
   memo,
   useCallback,
   useEffect,
@@ -12,6 +8,10 @@ import {
   useReducer,
   useRef,
   useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
 } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -21,17 +21,18 @@ import type { Badge, ChatContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import { homeDirectory } from '../editor/fs-api';
 import type { PaneActions, PaneProps } from '../pane-props';
+import { ADAPTERS, AGENT_IDS, isAgentId, toAgentId, type AgentId } from './adapters';
 
-import { ADAPTERS, AGENT_IDS, type AgentId, isAgentId, toAgentId } from './adapters';
 import './chat-pane.css';
+
 import { fromHistory, sameHistory, toHistory } from './history';
-import { DEFAULT_MODE, MODE_IDS, MODE_LABELS, type ModeId, isModeId } from './modes';
+import { DEFAULT_MODE, isModeId, MODE_IDS, MODE_LABELS, type ModeId } from './modes';
 import {
-  INTERRUPTED_TEXT,
-  type TranscriptItem,
   costText,
+  INTERRUPTED_TEXT,
   transcriptReducer,
   transcriptText,
+  type TranscriptItem,
 } from './transcript';
 import { folderKey, isHomeDirectory, isTrustedFolder, needsHome, trustFolder } from './trust';
 

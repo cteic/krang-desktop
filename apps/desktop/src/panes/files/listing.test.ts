@@ -78,7 +78,7 @@ describe('fetchListing', () => {
 
   it('asks for the home directory when given none', async () => {
     vi.mocked(invoke).mockImplementation((command) =>
-      Promise.resolve(command === 'fs_home' ? '/Users/pete' : reply),
+      Promise.resolve(command === 'fs_home' ? '/Users/pete' : reply)
     );
 
     await fetchListing(null);
@@ -91,7 +91,7 @@ describe('fetchListing', () => {
     vi.mocked(invoke).mockRejectedValue('/nope: No such file or directory (os error 2)');
 
     await expect(fetchListing('/nope')).rejects.toBe(
-      '/nope: No such file or directory (os error 2)',
+      '/nope: No such file or directory (os error 2)'
     );
   });
 

@@ -62,7 +62,7 @@ export function readingOrder<T extends Placed>(nodes: readonly T[]): T[] {
 export function stepSelection(
   nodes: readonly Placed[],
   selectedId: string | null,
-  offset: 1 | -1,
+  offset: 1 | -1
 ): string | null {
   const ordered = readingOrder(nodes);
   const index = ordered.findIndex((node) => node.id === selectedId);
@@ -81,7 +81,7 @@ export function stepSelection(
 export function moveSelection(
   nodes: readonly Placed[],
   selectedId: string | null,
-  direction: MoveDirection,
+  direction: MoveDirection
 ): string | null {
   const current = nodes.find((node) => node.id === selectedId);
   if (current === undefined) {

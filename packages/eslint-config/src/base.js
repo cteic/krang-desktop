@@ -1,23 +1,17 @@
 import { defineConfig } from 'eslint/config';
-import tseslint from 'typescript-eslint';
 
-import { kebabCaseFilename } from './kebab-case-filename.js';
+import { createConfig } from '@cteic/eslint-config';
 
 export const LINTED_FILES = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
 
-export const DEFAULT_IGNORES = ['**/node_modules/**', '**/dist/**', '**/.turbo/**', '**/target/**'];
+export const TYPESCRIPT_FILES = ['**/*.{ts,tsx,mts,cts}'];
+
+export const DEFAULT_IGNORES = ['**/target/**'];
 
 export const ENUM_MESSAGE = 'Do not use enum. Use a const object or a union type.';
 
 export const TOP_LEVEL_ARROW_MESSAGE =
   'Use a function declaration for a top-level function. Arrow functions are for callbacks only.';
-
-/** @type {import('eslint').ESLint.Plugin} */
-export const filenamesPlugin = {
-  rules: {
-    'kebab-case': kebabCaseFilename,
-  },
-};
 
 /** @type {import('eslint').Linter.RulesRecord} */
 export const banRules = {
@@ -38,18 +32,18 @@ export const banRules = {
       message: TOP_LEVEL_ARROW_MESSAGE,
     },
   ],
-  '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
-  '@typescript-eslint/no-non-null-assertion': 'error',
-  '@typescript-eslint/no-explicit-any': 'error',
+};
+
+/** @type {import('eslint').Linter.RulesRecord} */
+export const typeScriptBanRules = {
   '@typescript-eslint/consistent-type-definitions': ['error', 'interface'],
-  'filenames/kebab-case': 'error',
-  'prefer-const': 'error',
-  'no-nested-ternary': 'error',
 };
 
 /**
  * @typedef {object} EslintConfigOptions
+ * @property {string} [tsconfigRootDir] Directory that holds the consuming package's tsconfig.json.
  * @property {string[]} [ignores] Extra ignore globs, relative to the consuming package.
+ * @property {string[]} [oversized] Files exempt from the size rules only.
  */
 
 /**
@@ -57,16 +51,16 @@ export const banRules = {
  * @returns {import('eslint').Linter.Config[]}
  */
 export function createEslintConfig(options = {}) {
-  const { ignores = [] } = options;
+  const { tsconfigRootDir, ignores = [], oversized = [] } = options;
+  const presetOptions = {
+    ignores: [...DEFAULT_IGNORES, ...ignores],
+    oversized,
+    ...(tsconfigRootDir === undefined ? {} : { tsconfigRootDir }),
+  };
 
   return defineConfig(
-    { ignores: [...DEFAULT_IGNORES, ...ignores] },
-    {
-      files: LINTED_FILES,
-      extends: [tseslint.configs.recommended],
-      plugins: { filenames: filenamesPlugin },
-      linterOptions: { reportUnusedDisableDirectives: 'error' },
-      rules: banRules,
-    },
+    ...createConfig(presetOptions),
+    { files: LINTED_FILES, rules: banRules },
+    { files: TYPESCRIPT_FILES, rules: typeScriptBanRules }
   );
 }

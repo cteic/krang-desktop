@@ -26,6 +26,10 @@ engineStrict: true
 pmOnFail: ignore
 
 catalog:
+  '@cteic/eslint-config': 3.0.1
+  '@cteic/prettier-config': 1.1.1
+  '@cteic/tsconfig': 1.0.2
+  '@cteic/vitest-config': 1.0.2
   '@codemirror/commands': 6.11.1
   '@codemirror/lang-markdown': 6.5.2
   '@codemirror/language': 6.13.1
@@ -43,6 +47,7 @@ catalog:
   '@types/node': 24.19.2
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
+  '@vitest/coverage-v8': 5.1.0
   '@vitejs/plugin-react': 6.3.0
   '@xterm/addon-fit': 0.11.0
   '@xterm/addon-webgl': 0.19.0

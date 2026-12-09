@@ -32,7 +32,7 @@ function keyOf(name: string): string {
 async function indexImages(
   root: string,
   deep: boolean,
-  list: ListDirectory,
+  list: ListDirectory
 ): Promise<Map<string, string>> {
   const images = new Map<string, string>();
   let level = [root];
@@ -68,7 +68,7 @@ async function indexImages(
 export function createEmbedResolver(
   vault: string | null,
   baseDir: string | null,
-  list: ListDirectory,
+  list: ListDirectory
 ): EmbedResolver {
   const root = vault ?? baseDir;
   let index: Promise<Map<string, string>> | null = null;

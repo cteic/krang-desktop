@@ -1,9 +1,8 @@
-import { type MouseEvent, useMemo } from 'react';
-import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
+import { useMemo, type MouseEvent } from 'react';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import type { PaneContent } from '../../workspace/model';
-
 import { EmbedImage } from './embed-image';
 import type { EmbedResolver } from './embeds';
 import { splitFrontmatter } from './frontmatter';
@@ -105,7 +104,7 @@ export function MarkdownPreview({ text, baseDir, onOpen, resolveEmbed }: Markdow
         );
       },
     }),
-    [baseDir, onOpen, resolveEmbed],
+    [baseDir, onOpen, resolveEmbed]
   );
 
   const rendered = useMemo(
@@ -118,7 +117,7 @@ export function MarkdownPreview({ text, baseDir, onOpen, resolveEmbed }: Markdow
         {note.body}
       </ReactMarkdown>
     ),
-    [note.body, components],
+    [note.body, components]
   );
 
   return (

@@ -4,13 +4,14 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import type { FilesContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import type { PaneProps } from '../pane-props';
-
 import { columnsFor, isNarrowHeader } from './columns';
 import type { Columns } from './columns';
 import { debugText } from './debug-text';
 import { DEFAULT_SORT, emptyMessage, nextSort, summaryText, visibleEntries } from './entries';
 import type { SortKey, SortState } from './entries';
+
 import './files-pane.css';
+
 import { formatModified, formatSize } from './format';
 import { keyAction } from './keys';
 import type { KeyAction, KeySource } from './keys';
@@ -225,10 +226,10 @@ export function FilesPane({ name, content, active, debug, actions }: PaneProps<F
           setListing(null);
           setFailure({ message: errorText(reason), path: target });
           setLoading(false);
-        },
+        }
       );
     },
-    [actions],
+    [actions]
   );
 
   useEffect(() => {
@@ -251,7 +252,7 @@ export function FilesPane({ name, content, active, debug, actions }: PaneProps<F
   const entries = listing?.entries;
   const visible = useMemo(
     () => visibleEntries(entries ?? [], { showHidden, filter, sort }),
-    [entries, showHidden, filter, sort],
+    [entries, showHidden, filter, sort]
   );
   const foundIndex = visible.findIndex((entry) => entry.path === selectedPath);
   const selectedIndex = visible.length === 0 ? -1 : Math.max(foundIndex, 0);
@@ -358,7 +359,7 @@ export function FilesPane({ name, content, active, debug, actions }: PaneProps<F
   function openTerminal(entry: FileEntry) {
     actions.openPane(
       { type: 'terminal', directory: entry.path, commands: [] },
-      { direction: 'column' },
+      { direction: 'column' }
     );
   }
 

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  START_SHORTCUTS,
   displayAddress,
   localFileUrl,
   mayRefuseFraming,
   needsHome,
   resolveAddress,
+  START_SHORTCUTS,
 } from './address';
 
 function urlOf(input: string, home: string | null = null): string | null {
@@ -29,14 +29,14 @@ describe('resolveAddress', () => {
   it('turns an absolute path into a localfile URL, keeping slashes', () => {
     expect(urlOf('/Users/x/site/index.html')).toBe('localfile://localhost/Users/x/site/index.html');
     expect(urlOf('/Users/x/my site/café #1?.html')).toBe(
-      'localfile://localhost/Users/x/my%20site/caf%C3%A9%20%231%3F.html',
+      'localfile://localhost/Users/x/my%20site/caf%C3%A9%20%231%3F.html'
     );
     expect(urlOf('/Users/x/site/')).toBe('localfile://localhost/Users/x/site/');
   });
 
   it('turns a file URL into a localfile URL', () => {
     expect(urlOf('file:///Users/x/my%20site/index.html')).toBe(
-      'localfile://localhost/Users/x/my%20site/index.html',
+      'localfile://localhost/Users/x/my%20site/index.html'
     );
     expect(urlOf('file://localhost/Users/x/a.html')).toBe('localfile://localhost/Users/x/a.html');
     expect(messageOf('file://server/share/a.html')).toMatch(/another machine/);
@@ -44,14 +44,14 @@ describe('resolveAddress', () => {
 
   it('accepts a localfile URL as it is', () => {
     expect(urlOf('localfile://localhost/Users/x/a%20b.html')).toBe(
-      'localfile://localhost/Users/x/a%20b.html',
+      'localfile://localhost/Users/x/a%20b.html'
     );
     expect(urlOf('localfile://elsewhere/Users/x')).toBeNull();
   });
 
   it('expands a home path with the home folder', () => {
     expect(urlOf('~/site/index.html', '/Users/x')).toBe(
-      'localfile://localhost/Users/x/site/index.html',
+      'localfile://localhost/Users/x/site/index.html'
     );
     expect(urlOf('~', '/Users/x/')).toBe('localfile://localhost/Users/x');
     expect(messageOf('~/site')).toMatch(/home folder/);
@@ -110,7 +110,7 @@ describe('resolveAddress', () => {
 describe('displayAddress', () => {
   it('shows a localfile URL as its plain path', () => {
     expect(displayAddress('localfile://localhost/Users/x/my%20site/caf%C3%A9.html')).toBe(
-      '/Users/x/my site/café.html',
+      '/Users/x/my site/café.html'
     );
     expect(displayAddress('localfile://localhost/Users/x/a.html#top')).toBe('/Users/x/a.html#top');
   });

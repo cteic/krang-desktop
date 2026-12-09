@@ -20,7 +20,7 @@ function relation(
   typeId: string,
   source: string,
   destination: string,
-  tentative: boolean | null = null,
+  tentative: boolean | null = null
 ) {
   return { id, typeId, source, destination, ambiguous: false, tentative };
 }
@@ -49,7 +49,7 @@ describe('isEvidenceType', () => {
   it('takes evidence and results, whatever their capitals, and nothing else', () => {
     expect(['Evidence', ' RESULT ', 'result'].map(isEvidenceType)).toEqual([true, true, true]);
     expect(
-      ['Claim', 'Hypothesis', 'Question', 'Source', 'Results', ''].map(isEvidenceType),
+      ['Claim', 'Hypothesis', 'Question', 'Source', 'Results', ''].map(isEvidenceType)
     ).toEqual([false, false, false, false, false, false]);
   });
 });
@@ -122,7 +122,7 @@ describe('buildLens', () => {
     // A question is not a claim, so what backs it is not counted.
     expect(lens.rows.some((row) => row.title.startsWith('QUE'))).toBe(false);
     expect(lensSummary(lens)).toBe(
-      '3 claims by evidence: 2 unsupported, 0 opposed, 0 contested, 1 supported',
+      '3 claims by evidence: 2 unsupported, 0 opposed, 0 contested, 1 supported'
     );
   });
 
@@ -181,7 +181,7 @@ describe('buildLens', () => {
       ['HYP- Turned', 'supported'],
     ]);
     expect(lensSummary(lens)).toBe(
-      '5 claims by evidence: 1 unsupported, 1 opposed, 1 contested, 2 supported',
+      '5 claims by evidence: 1 unsupported, 1 opposed, 1 contested, 2 supported'
     );
   });
 
@@ -263,7 +263,7 @@ describe('buildLens', () => {
       expect(unreadable.rows.map((row) => row.status)).toEqual([null, null, null, null, null]);
       expect(unreadable.unsupported).toBe(0);
       expect(lensSummary(unreadable)).toBe(
-        '5 claims. Support is not counted: no relation type here is labelled supports or opposes.',
+        '5 claims. Support is not counted: no relation type here is labelled supports or opposes.'
       );
     });
 
@@ -276,7 +276,7 @@ describe('buildLens', () => {
         [{ sourceTypeId: 'node_h', destinationTypeId: 'node_c', relationTypeId: 'rel_s' }],
       ];
       const results = rules.map((allowedRelations) =>
-        buildLens({ ...base, allowedRelations, relations: stored }),
+        buildLens({ ...base, allowedRelations, relations: stored })
       );
       for (const lens of results) {
         const rows = new Map(lens.rows.map((row) => [row.id, row]));
@@ -364,7 +364,7 @@ describe('buildLens', () => {
     expect(lens.rows).toEqual([]);
     expect(lensSummary(lens)).toBe('No claims, hypotheses or conclusions in this vault.');
     expect(
-      lensSummary(buildLens({ ...GRAPH, nodes: GRAPH.nodes.slice(1, 2), relations: [] })),
+      lensSummary(buildLens({ ...GRAPH, nodes: GRAPH.nodes.slice(1, 2), relations: [] }))
     ).toBe('1 claim by evidence: 1 unsupported, 0 opposed, 0 contested, 0 supported');
   });
 });

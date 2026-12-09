@@ -1,12 +1,17 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
-
 import { ESLint } from 'eslint';
 import type { Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 
-import { banRules, createEslintConfig, ENUM_MESSAGE, TOP_LEVEL_ARROW_MESSAGE } from './base.js';
+import {
+  banRules,
+  createEslintConfig,
+  ENUM_MESSAGE,
+  TOP_LEVEL_ARROW_MESSAGE,
+  typeScriptBanRules,
+} from './base.js';
 
 const packageDir = path.join(import.meta.dirname, '..');
 const fixturesDir = path.join(packageDir, 'fixtures');
@@ -17,7 +22,7 @@ function lintFixture(fileName: string): Promise<ESLint.LintResult[]> {
   const eslint = new ESLint({
     cwd: packageDir,
     overrideConfigFile: true,
-    overrideConfig: createEslintConfig(),
+    overrideConfig: createEslintConfig({ tsconfigRootDir: fixturesDir }),
   });
   return eslint.lintFiles([path.join(fixturesDir, fileName)]);
 }
@@ -69,7 +74,7 @@ describe('bans', () => {
     {
       ban: 'a non-kebab-case file name',
       file: 'NotKebabCase.ts',
-      ruleId: 'filenames/kebab-case',
+      ruleId: 'cteic/filename-case',
     },
   ])('fails at error level on $ban', async ({ file, ruleId, message }) => {
     const messages = await lintMessages(file);
@@ -102,9 +107,24 @@ describe('shared config', () => {
     expect(warned).toEqual([]);
   });
 
+  it('builds on the foundry preset size limits', () => {
+    const ruleIds = createEslintConfig().flatMap((config) => Object.keys(config.rules ?? {}));
+
+    expect(ruleIds).toContain('max-lines');
+    expect(ruleIds).toContain('complexity');
+    expect(ruleIds).toContain('cteic/filename-case');
+  });
+
+  it('repeats the enum ban, because a local no-restricted-syntax replaces the preset one', () => {
+    expect(banRules['no-restricted-syntax']).toContainEqual({
+      selector: 'TSEnumDeclaration',
+      message: ENUM_MESSAGE,
+    });
+  });
+
   it('sets every ban to error', () => {
-    const severities = Object.values(banRules).map((entry) =>
-      entry === undefined ? undefined : severityOf(entry),
+    const severities = Object.values({ ...banRules, ...typeScriptBanRules }).map((entry) =>
+      severityOf(entry)
     );
 
     expect(severities).toEqual(severities.map(() => 'error'));
@@ -128,7 +148,7 @@ describe('installed typescript-eslint', () => {
 
   it('ships every @typescript-eslint rule the bans name', () => {
     const prefix = '@typescript-eslint/';
-    const named = Object.keys(banRules)
+    const named = Object.keys(typeScriptBanRules)
       .filter((ruleId) => ruleId.startsWith(prefix))
       .map((ruleId) => ruleId.slice(prefix.length));
     const plugin: unknown = tseslint.plugin;
@@ -137,7 +157,7 @@ describe('installed typescript-eslint', () => {
         ? Object.keys(plugin.rules ?? {})
         : [];
 
-    expect(named).toHaveLength(4);
+    expect(named).toHaveLength(1);
     expect(shipped).toEqual(expect.arrayContaining(named));
   });
 
@@ -145,10 +165,10 @@ describe('installed typescript-eslint', () => {
     const eslint = new ESLint({
       cwd: packageDir,
       overrideConfigFile: true,
-      overrideConfig: createEslintConfig(),
+      overrideConfig: createEslintConfig({ tsconfigRootDir: fixturesDir }),
     });
     const config: unknown = await eslint.calculateConfigForFile(
-      path.join(fixturesDir, 'allowed-patterns.ts'),
+      path.join(fixturesDir, 'allowed-patterns.ts')
     );
 
     expect(config).toMatchObject({

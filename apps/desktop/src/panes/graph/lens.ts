@@ -175,7 +175,7 @@ export function buildLens(graph: VaultGraph): Lens {
   const senses = new Map(graph.relationTypes.map((type) => [type.id, relationTypeSense(type)]));
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const counted = [...senses.values()].some(
-    (sense) => sense.kind === 'supports' || sense.kind === 'opposes',
+    (sense) => sense.kind === 'supports' || sense.kind === 'opposes'
   );
 
   const rows = new Map<string, ClaimRow>();
@@ -259,7 +259,7 @@ export function buildLens(graph: VaultGraph): Lens {
         (b.status === null ? 0 : STATUS_ORDER[b.status]) ||
       b.opposes.length - a.opposes.length ||
       compareText(a.title, b.title) ||
-      compareText(a.id, b.id),
+      compareText(a.id, b.id)
   );
   return lens;
 }

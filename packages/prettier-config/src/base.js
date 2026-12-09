@@ -1,9 +1,7 @@
+import cteicPrettierConfig from '@cteic/prettier-config';
+
 /** @type {import('prettier').Config} */
-export const prettierConfig = {
-  printWidth: 100,
-  singleQuote: true,
-  trailingComma: 'all',
-};
+export const prettierConfig = cteicPrettierConfig;
 
 /**
  * @param {import('prettier').Config} [overrides]

@@ -5,7 +5,7 @@ import { codexArgs, parseCodexLine } from './codex-adapter';
 describe('codexArgs', () => {
   it('builds a first message in read-only mode', () => {
     expect(
-      codexArgs({ mode: 'read-only', directory: '/Users/x/src', sessionId: null, trusted: true }),
+      codexArgs({ mode: 'read-only', directory: '/Users/x/src', sessionId: null, trusted: true })
     ).toEqual([
       'exec',
       '--json',
@@ -21,16 +21,16 @@ describe('codexArgs', () => {
   it('leaves out -C for home and for a path that starts with a tilde', () => {
     const expected = ['exec', '--json', '--skip-git-repo-check', '-s', 'workspace-write', '-'];
     expect(codexArgs({ mode: 'edit', directory: null, sessionId: null, trusted: true })).toEqual(
-      expected,
+      expected
     );
     expect(codexArgs({ mode: 'edit', directory: '~/src', sessionId: null, trusted: true })).toEqual(
-      expected,
+      expected
     );
   });
 
   it('resumes the thread for a follow-up, with flags resume accepts', () => {
     expect(
-      codexArgs({ mode: 'read-only', directory: '/Users/x/src', sessionId: 'th-1', trusted: true }),
+      codexArgs({ mode: 'read-only', directory: '/Users/x/src', sessionId: 'th-1', trusted: true })
     ).toEqual([
       'exec',
       'resume',
@@ -42,7 +42,7 @@ describe('codexArgs', () => {
       '-',
     ]);
     expect(
-      codexArgs({ mode: 'edit', directory: null, sessionId: 'th-1', trusted: true }),
+      codexArgs({ mode: 'edit', directory: null, sessionId: 'th-1', trusted: true })
     ).toContain('sandbox_mode="workspace-write"');
   });
 
@@ -98,39 +98,39 @@ describe('parseCodexLine', () => {
   it('reads the other tool-like items', () => {
     expect(
       parseCodexLine(
-        '{"type":"item.completed","item":{"id":"i1","type":"file_change","changes":[{"path":"a.ts","kind":"update"},{"path":"b.ts","kind":"add"},{"kind":"odd"}]}}',
-      ),
+        '{"type":"item.completed","item":{"id":"i1","type":"file_change","changes":[{"path":"a.ts","kind":"update"},{"path":"b.ts","kind":"add"},{"kind":"odd"}]}}'
+      )
     ).toEqual([{ type: 'tool', id: 'i1', name: 'Edit', summary: 'a.ts, b.ts' }]);
     expect(
       parseCodexLine(
-        '{"type":"item.started","item":{"id":"i2","type":"mcp_tool_call","server":"docs","tool":"search"}}',
-      ),
+        '{"type":"item.started","item":{"id":"i2","type":"mcp_tool_call","server":"docs","tool":"search"}}'
+      )
     ).toEqual([{ type: 'tool', id: 'i2', name: 'docs.search', summary: '' }]);
     expect(
       parseCodexLine(
-        '{"type":"item.completed","item":{"id":"i3","type":"web_search","query":"tauri channel"}}',
-      ),
+        '{"type":"item.completed","item":{"id":"i3","type":"web_search","query":"tauri channel"}}'
+      )
     ).toEqual([{ type: 'tool', id: 'i3', name: 'Search', summary: 'tauri channel' }]);
     expect(
       parseCodexLine(
-        '{"type":"item.started","item":{"id":"i4","type":"todo_list","items":[{},{}]}}',
-      ),
+        '{"type":"item.started","item":{"id":"i4","type":"todo_list","items":[{},{}]}}'
+      )
     ).toEqual([{ type: 'tool', id: 'i4', name: 'Plan', summary: '2 steps' }]);
   });
 
   it('keeps reasoning out of the transcript', () => {
     expect(
       parseCodexLine(
-        '{"type":"item.completed","item":{"id":"i5","type":"reasoning","text":"thinking"}}',
-      ),
+        '{"type":"item.completed","item":{"id":"i5","type":"reasoning","text":"thinking"}}'
+      )
     ).toEqual([]);
   });
 
   it('keeps an error item as a note, since the turn carries on', () => {
     expect(
       parseCodexLine(
-        '{"type":"item.completed","item":{"id":"i6","type":"error","message":"slow down"}}',
-      ),
+        '{"type":"item.completed","item":{"id":"i6","type":"error","message":"slow down"}}'
+      )
     ).toEqual([{ type: 'note', text: 'slow down' }]);
   });
 

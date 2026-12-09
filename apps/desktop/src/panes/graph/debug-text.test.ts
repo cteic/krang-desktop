@@ -19,14 +19,14 @@ describe('debugText', () => {
         '- EVD - Benchmark run',
         '- CLM - Alone',
         '',
-      ].join('\n'),
+      ].join('\n')
     );
   });
 
   it('lists only what is on show', () => {
     const view = withoutTypes(buildView(GRAPH, 'Overview'), new Set(['node_c']));
     expect(debugText('/vault', view)).toBe(
-      '/vault\nview: Overview / Main\nnodes: 1\nrelations: 0\nskipped: 1\n- QUE - Does it scale\n',
+      '/vault\nview: Overview / Main\nnodes: 1\nrelations: 0\nskipped: 1\n- QUE - Does it scale\n'
     );
   });
 
@@ -68,7 +68,7 @@ describe('debugText', () => {
 
   it('reports a problem after the path', () => {
     expect(debugText('/nope', null, '/nope: No such file or directory (os error 2)')).toBe(
-      '/nope\n! /nope: No such file or directory (os error 2)\n',
+      '/nope\n! /nope: No such file or directory (os error 2)\n'
     );
   });
 });

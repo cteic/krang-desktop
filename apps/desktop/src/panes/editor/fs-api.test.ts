@@ -75,7 +75,7 @@ describe('isMissingFileError', () => {
     expect(isMissingFileError('/a.bin is not UTF-8 text')).toBe(false);
     expect(isMissingFileError('/a: Permission denied (os error 13)')).toBe(false);
     expect(
-      isMissingFileError('/a is 6000000 bytes, over the 5242880 byte limit for the editor'),
+      isMissingFileError('/a is 6000000 bytes, over the 5242880 byte limit for the editor')
     ).toBe(false);
   });
 });

@@ -4,11 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { parseLayout } from '../../layout/layout';
-import { type ChatContent, activeTab, leavesOf } from '../../workspace/model';
+import { activeTab, leavesOf, type ChatContent } from '../../workspace/model';
 import { parseWorkspace, serializeWorkspace } from '../../workspace/persist';
 import { createWorkspace, defaultDraft, workspaceReducer } from '../../workspace/reducer';
 import type { PaneActions } from '../pane-props';
-
 import { ChatPane } from './chat-pane';
 
 const tauri = vi.hoisted(() => {
@@ -54,7 +53,7 @@ function trustQuestion(): HTMLElement | null {
 
 function commandCalls(command: string): unknown[] {
   return tauri.invoke.mock.calls.flatMap((call: unknown[]) =>
-    call[0] === command ? [call[1]] : [],
+    call[0] === command ? [call[1]] : []
   );
 }
 
@@ -168,7 +167,7 @@ function afterReopen(content: ChatContent): ChatContent {
   const start = createWorkspace(defaultDraft());
   const paneId = activeTab(start)?.focusedId ?? '';
   const saved = serializeWorkspace(
-    workspaceReducer(start, { type: 'replace-content', paneId, content }),
+    workspaceReducer(start, { type: 'replace-content', paneId, content })
   );
   const restored = parseWorkspace(saved);
   const tab = restored === null ? null : activeTab(restored);
@@ -220,7 +219,7 @@ describe('ChatPane', () => {
       run,
       { type: 'system', subtype: 'init', session_id: 's-1', model: 'm', tools: [] },
       delta('Hel'),
-      delta('lo **there**'),
+      delta('lo **there**')
     );
     expect(texts('.chat-assistant')).toEqual(['Hello there']);
     expect(document.querySelector('.chat-assistant strong')?.textContent).toBe('there');
@@ -245,7 +244,7 @@ describe('ChatPane', () => {
       },
       'not json at all',
       { type: 'something_new', payload: 1 },
-      { type: 'result', subtype: 'success', is_error: false, result: 'Hello', session_id: 's-1' },
+      { type: 'result', subtype: 'success', is_error: false, result: 'Hello', session_id: 's-1' }
     );
     exit(run);
 
@@ -367,7 +366,7 @@ describe('ChatPane', () => {
     exit(lastRun(), 1, 'warming up\nError: not logged in\n');
 
     expect(screen.getByRole('alert').textContent).toBe(
-      'The agent exited with code 1\nwarming up\nError: not logged in',
+      'The agent exited with code 1\nwarming up\nError: not logged in'
     );
   });
 
@@ -476,7 +475,7 @@ describe('ChatPane', () => {
         },
       },
       { type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text: 'Two files.' } },
-      { type: 'turn.completed', usage: {} },
+      { type: 'turn.completed', usage: {} }
     );
     exit(first);
     expect(texts('.chat-tool')).toEqual(['Run bash -lc ls']);
@@ -602,7 +601,7 @@ describe('ChatPane', () => {
     tauri.invoke.mockImplementation((command: string) =>
       command === 'agent_run'
         ? Promise.reject(new Error('claude is not installed'))
-        : Promise.resolve(),
+        : Promise.resolve()
     );
     const { actions } = renderPane({ active: false });
     sendMessage('hi');
@@ -648,7 +647,7 @@ describe('ChatPane', () => {
           content: [{ type: 'tool_use', id: 't', name: 'Read', input: { file_path: 'a.ts' } }],
         },
       },
-      delta('Hello'),
+      delta('Hello')
     );
     act(() => {
       vi.advanceTimersByTime(1000);
@@ -696,7 +695,7 @@ describe('ChatPane run cost', () => {
       run,
       { type: 'thread.started', thread_id: 'th-9' },
       { type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: 'Done.' } },
-      { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } },
+      { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }
     );
     exit(run);
     expect(texts('.chat-cost')).toEqual(['Cost: unknown']);
@@ -735,7 +734,7 @@ describe('ChatPane saved chat', () => {
     feed(
       first,
       { type: 'system', subtype: 'init', session_id: 's-1' },
-      { type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }] } },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }] } }
     );
     exit(first);
     const saved = lastSaved(actions);
@@ -857,7 +856,7 @@ describe('ChatPane folder trust', () => {
   it('asks before the first run in a folder that is not trusted, and holds the message', () => {
     renderPane({ content: UNTRUSTED });
     expect(trustQuestion()?.textContent).toContain(
-      'Trust this folder? Its own agent settings, skills and hooks will apply.',
+      'Trust this folder? Its own agent settings, skills and hooks will apply.'
     );
 
     type('hello');
@@ -881,7 +880,7 @@ describe('ChatPane folder trust', () => {
     const describedBy = composer().getAttribute('aria-describedby') ?? '';
     expect(document.getElementById(describedBy)?.textContent).toContain('Trust this folder?');
     expect(screen.getByRole('button', { name: 'Send' }).getAttribute('title')).toBe(
-      'Answer the question above first',
+      'Answer the question above first'
     );
 
     // Once answered, the composer is an ordinary composer again.
@@ -896,7 +895,7 @@ describe('ChatPane folder trust', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(trustQuestion()).toBeNull();
     expect(screen.getByRole('status').textContent).toContain(
-      'Its own agent settings, hooks, skills, instructions file (CLAUDE.md) and tool servers are off',
+      'Its own agent settings, hooks, skills, instructions file (CLAUDE.md) and tool servers are off'
     );
 
     sendMessage('first');
@@ -1000,7 +999,7 @@ trust = "yes"
 
   it('remembers a folder under home by its absolute path', async () => {
     tauri.invoke.mockImplementation((command: string) =>
-      Promise.resolve(command === 'fs_home' ? '/Users/tester' : undefined),
+      Promise.resolve(command === 'fs_home' ? '/Users/tester' : undefined)
     );
     renderPane({ content: { type: 'chat', agent: null, directory: '~/vault' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Trust' }));
@@ -1011,7 +1010,7 @@ trust = "yes"
 
   it('runs untrusted, with no way to trust, when the folder cannot be made absolute', async () => {
     tauri.invoke.mockImplementation((command: string) =>
-      command === 'fs_home' ? Promise.reject(new Error('no home')) : Promise.resolve(undefined),
+      command === 'fs_home' ? Promise.reject(new Error('no home')) : Promise.resolve(undefined)
     );
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     renderPane({ content: { type: 'chat', agent: null, directory: '~/vault' } });

@@ -5,7 +5,6 @@ import type { Dispatch } from 'react';
 
 import type { Workspace } from '../workspace/model';
 import type { WorkspaceAction } from '../workspace/reducer';
-
 import { actionsForRequest, replyFor } from './actions-for-request';
 import type { Outcome } from './actions-for-request';
 import { REQUEST_EVENT, requestIdOf } from './request';
@@ -24,7 +23,7 @@ function outcomeOf(payload: unknown, workspace: Workspace): Outcome {
  */
 export function useIpcRequests(
   dispatch: Dispatch<WorkspaceAction>,
-  getWorkspace: () => Workspace,
+  getWorkspace: () => Workspace
 ): void {
   useEffect(() => {
     // Listening starts and stops asynchronously. Once the effect is cleaned

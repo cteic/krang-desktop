@@ -1,7 +1,6 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 
 import { nodeColor } from '../graph/colors';
-
 import { candidateTag, filterTypes, nodeText } from './capture';
 import { truncateMiddle } from './truncate-middle';
 import type { NodeType } from './vault-api';

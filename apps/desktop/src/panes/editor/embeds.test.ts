@@ -42,10 +42,10 @@ describe('createEmbedResolver', () => {
   it('finds an image anywhere in the vault by its file name', async () => {
     const resolve = createEmbedResolver('/vault', '/vault/notes', lister(vault));
     expect(await resolve('my plot.png')).toBe(
-      'localfile://localhost/vault/attachments/my%20plot.png',
+      'localfile://localhost/vault/attachments/my%20plot.png'
     );
     expect(await resolve('some/folder/FAR.jpg')).toBe(
-      'localfile://localhost/vault/attachments/deep/far.jpg',
+      'localfile://localhost/vault/attachments/deep/far.jpg'
     );
   });
 

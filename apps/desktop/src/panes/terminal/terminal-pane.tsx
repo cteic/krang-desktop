@@ -2,12 +2,13 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
+
 import '@xterm/xterm/css/xterm.css';
+
 import { useEffect, useRef } from 'react';
 
 import type { TerminalContent } from '../../workspace/model';
 import type { PaneProps } from '../pane-props';
-
 import { toBytes } from './pty-chunk';
 import { bufferText } from './terminal-text';
 import { whenQuiet } from './when-quiet';
@@ -103,7 +104,7 @@ export function TerminalPane({ paneId, name, content, active, debug }: PaneProps
               invoke('pty_write', { id, data: typed }).catch(report);
             },
             PROMPT_QUIET_MS,
-            PROMPT_WAIT_LIMIT_MS,
+            PROMPT_WAIT_LIMIT_MS
           );
 
     const onData = new Channel<unknown>();

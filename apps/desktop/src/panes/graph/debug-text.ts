@@ -26,7 +26,7 @@ export function debugText(
   directory: string,
   view: GraphView | null,
   problem: string | null = null,
-  stats: DebugStats | null = null,
+  stats: DebugStats | null = null
 ): string {
   const lines = [directory];
   if (problem !== null) {
@@ -37,7 +37,7 @@ export function debugText(
       `view: ${view.label}`,
       `nodes: ${String(view.nodes.length)}`,
       `relations: ${String(view.edges.length)}`,
-      `skipped: ${String(view.skipped)}`,
+      `skipped: ${String(view.skipped)}`
     );
     if (stats !== null) {
       lines.push(
@@ -46,7 +46,7 @@ export function debugText(
           ? `claims: ${String(stats.claims)} (${String(stats.unsupported)} unsupported, ${String(stats.opposed)} opposed, ${String(stats.contested)} contested, ${String(stats.supported)} supported)`
           : `claims: ${String(stats.claims)} (support not counted)`,
         `candidates: ${String(stats.candidates)}`,
-        `issues: ${String(stats.issues)}`,
+        `issues: ${String(stats.issues)}`
       );
     }
     for (const node of view.nodes) {

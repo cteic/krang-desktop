@@ -76,7 +76,7 @@ const treeSchema: z.ZodType<PaneTree> = z.lazy(() =>
       children: z.array(treeSchema).min(2),
       shares: z.array(z.number().positive()),
     }),
-  ]),
+  ])
 );
 
 const tabSchema = z.object({

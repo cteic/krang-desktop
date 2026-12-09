@@ -1,4 +1,4 @@
-import { type RefObject, type SubmitEvent, useState } from 'react';
+import { useState, type RefObject, type SubmitEvent } from 'react';
 
 import { VIEW_MODES, type ViewMode } from './file-kind';
 import { truncateMiddle } from './truncate-middle';

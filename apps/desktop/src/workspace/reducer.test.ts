@@ -134,7 +134,7 @@ describe('split', () => {
     const next = run(
       start,
       { type: 'toggle-magnify', paneId: shell },
-      { type: 'split', paneId: shell, direction: 'row', content: FILES, title: 'docs' },
+      { type: 'split', paneId: shell, direction: 'row', content: FILES, title: 'docs' }
     );
     const tab = tabOf(next);
 
@@ -161,7 +161,7 @@ describe('split', () => {
   it('ignores a pane that does not exist', () => {
     const start = createWorkspace(COCKPIT);
     expect(run(start, { type: 'split', paneId: 'nope', direction: 'row', content: FILES })).toBe(
-      start,
+      start
     );
   });
 });
@@ -252,7 +252,7 @@ describe('magnify and focus', () => {
     const next = run(
       start,
       { type: 'toggle-magnify', paneId: agent },
-      { type: 'focus-next', offset: 1 },
+      { type: 'focus-next', offset: 1 }
     );
     expect(tabOf(next).magnifiedId).toBe(idByTitle(start, 'shell'));
   });
@@ -280,7 +280,7 @@ describe('pane fields', () => {
       start,
       { type: 'set-title', paneId: state, title: 'renamed' },
       { type: 'set-badge', paneId: state, badge: { text: '!', color: '#e0b956' } },
-      { type: 'replace-content', paneId: state, content: FILES },
+      { type: 'replace-content', paneId: state, content: FILES }
     );
     const changed = leavesOf(tabOf(next).root).find((each) => each.id === state);
 

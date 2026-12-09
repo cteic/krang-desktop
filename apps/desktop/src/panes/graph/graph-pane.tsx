@@ -4,14 +4,15 @@ import type { FormEvent, KeyboardEvent } from 'react';
 import type { GraphContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import type { PaneProps } from '../pane-props';
-
 import { groupCandidates } from './candidates';
 import { nodeColor, textColorOn } from './colors';
 import { debugText } from './debug-text';
 import { centerOn, fitTransform, IDENTITY, revealRect } from './geometry';
 import type { Size, Transform } from './geometry';
 import { GraphCanvas } from './graph-canvas';
+
 import './graph-pane.css';
+
 import { buildIssues, issueCount } from './issues';
 import { keyAction } from './keys';
 import type { KeyAction } from './keys';
@@ -174,7 +175,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
           } else {
             setFailure(errorText(reason));
           }
-        },
+        }
       );
   }, []);
 
@@ -224,7 +225,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
             if (requestRef.current === request) {
               load(directory, { quiet: true, fingerprint: null });
             }
-          },
+          }
         )
         .finally(() => {
           pollingRef.current = false;
@@ -273,7 +274,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
       layoutRef.current,
       input.nodes,
       input.edges,
-      aspect === null ? DEFAULT_LAYOUT : { ...DEFAULT_LAYOUT, aspect },
+      aspect === null ? DEFAULT_LAYOUT : { ...DEFAULT_LAYOUT, aspect }
     );
     layoutRef.current = layout;
     return layout.rects;
@@ -281,7 +282,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
   }, [graph, viewKey, aspect, layoutRound]);
   const baseView = useMemo(
     () => (graph === null ? null : buildView(graph, viewKey, pageId, placed)),
-    [graph, viewKey, pageId, placed],
+    [graph, viewKey, pageId, placed]
   );
   // The text of a canvas box shrinks to fit its box, but only as far as
   // can still be read with the canvas fitted to the pane.
@@ -297,7 +298,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
       graph === null || textFloor === null
         ? baseView
         : buildView(graph, viewKey, pageId, placed, textFloor),
-    [graph, baseView, viewKey, pageId, placed, textFloor],
+    [graph, baseView, viewKey, pageId, placed, textFloor]
   );
   const linkedView = useMemo(() => {
     if (fullView === null) {
@@ -307,16 +308,16 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
   }, [fullView, showUnlinked]);
   const legend = useMemo(
     () => (graph === null || linkedView === null ? [] : legendOf(graph, linkedView)),
-    [graph, linkedView],
+    [graph, linkedView]
   );
   const view = useMemo(
     () => (linkedView === null ? null : withoutTypes(linkedView, hidden)),
-    [linkedView, hidden],
+    [linkedView, hidden]
   );
   const selected = view?.nodes.find((node) => node.id === selectedId) ?? null;
   const near = useMemo(
     () => (view === null || selected === null ? null : neighbourhood(view.edges, selected.id)),
-    [view, selected],
+    [view, selected]
   );
 
   const lens = useMemo(() => (graph === null ? null : buildLens(graph)), [graph]);
@@ -406,7 +407,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
       .filter(
         (node) =>
           !before.ids.has(node.id) ||
-          (before.unlinked.has(node.id) && !fullView.unlinked.has(node.id)),
+          (before.unlinked.has(node.id) && !fullView.unlinked.has(node.id))
       )
       .map((node) => node.id);
     if (added.length === 0) {
@@ -455,8 +456,8 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
             supported: lens.supported,
             candidates: candidateCount,
             issues: issueTotal,
-          },
-    ),
+          }
+    )
   );
 
   function showNotice(text: string) {
@@ -677,7 +678,7 @@ export function GraphPane({ name, content, active, debug, actions }: PaneProps<G
       : readoutOf(
           view,
           pointed,
-          graph?.nodeTypes.find((type) => type.id === pointed.typeId)?.name ?? 'Unknown type',
+          graph?.nodeTypes.find((type) => type.id === pointed.typeId)?.name ?? 'Unknown type'
         );
   const freshUnlinked =
     !showUnlinked && fullView !== null && [...fresh].some((id) => fullView.unlinked.has(id));

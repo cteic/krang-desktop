@@ -329,7 +329,7 @@ const Scene = memo(function Scene({
                 dimmed={near !== null && !near.edgeIds.has(edge.id)}
                 fontSize={view.labelSize}
               />
-            ),
+            )
           )
         : null}
     </>
@@ -344,7 +344,7 @@ const Scene = memo(function Scene({
 export function readableFrom(
   sizes: readonly number[],
   scale: number,
-  minPx: number = MIN_TEXT_PX,
+  minPx: number = MIN_TEXT_PX
 ): number {
   const needed = minPx / scale;
   let smallest = Infinity;
@@ -389,7 +389,7 @@ export function GraphCanvas({
   // The smallest short name in the view decides for all, so the boxes change together.
   const smallestCode = useMemo(
     () => Math.min(...view.nodes.filter((node) => node.chip !== null).map(codeSize)),
-    [view],
+    [view]
   );
   const codes = !canvas && smallestCode * transform.k >= MIN_TEXT_PX;
   let detail = 'boxes';

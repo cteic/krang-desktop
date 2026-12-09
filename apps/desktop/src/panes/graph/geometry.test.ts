@@ -140,7 +140,7 @@ describe('centerOn', () => {
     const moved = centerOn(
       { x: 5, y: 5, k: 2 },
       { x: 100, y: 40, w: 20, h: 20 },
-      { w: 800, h: 600 },
+      { w: 800, h: 600 }
     );
     expect(moved).toEqual({ x: 180, y: 200, k: 2 });
     const view = { x: 5, y: 5, k: 2 };

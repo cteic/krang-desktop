@@ -190,7 +190,7 @@ describe('emptyMessage', () => {
 
   it('points at the hidden files toggle when everything is hidden', () => {
     expect(emptyMessage([file('.env')], 0, '')).toBe(
-      'Only hidden files here. Turn on hidden files to see them.',
+      'Only hidden files here. Turn on hidden files to see them.'
     );
   });
 });

@@ -157,7 +157,7 @@ export function resolveAddress(input: string, home: string | null): AddressResul
   }
   if (scheme !== undefined) {
     return fail(
-      `Cannot open "${scheme}:" addresses. Only http, https and local files are supported.`,
+      `Cannot open "${scheme}:" addresses. Only http, https and local files are supported.`
     );
   }
   return fail(NOT_AN_ADDRESS);

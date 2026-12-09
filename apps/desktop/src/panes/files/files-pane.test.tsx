@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FilesContent } from '../../workspace/model';
 import type { PaneActions } from '../pane-props';
-
 import { FilesPane } from './files-pane';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -416,7 +415,7 @@ describe('FilesPane', () => {
         active={false}
         debug={false}
         actions={actions}
-      />,
+      />
     );
     await findListing('/home/pete');
 
@@ -490,7 +489,7 @@ describe('FilesPane', () => {
 
     expect(actions.openPane).toHaveBeenCalledWith(
       { type: 'terminal', directory: '/home/pete/src', commands: [] },
-      { direction: 'column' },
+      { direction: 'column' }
     );
   });
 
@@ -519,7 +518,7 @@ describe('FilesPane', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('status').textContent).toBe(
-        'Could not copy the path: Write permission denied.',
+        'Could not copy the path: Write permission denied.'
       );
     });
     vi.unstubAllGlobals();
@@ -533,13 +532,13 @@ describe('FilesPane', () => {
     fireEvent.click(size);
     expect(rowNames()).toEqual(['empty', 'locked', 'src', 'notes.md', 'todo.txt', 'index.html']);
     expect(screen.getByRole('columnheader', { name: 'Size' }).getAttribute('aria-sort')).toBe(
-      'ascending',
+      'ascending'
     );
 
     fireEvent.click(size);
     expect(rowNames()).toEqual(['empty', 'locked', 'src', 'index.html', 'todo.txt', 'notes.md']);
     expect(screen.getByRole('columnheader', { name: 'Size' }).getAttribute('aria-sort')).toBe(
-      'descending',
+      'descending'
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Name' }));
@@ -624,7 +623,7 @@ describe('FilesPane', () => {
           text: '/home/pete\nd src/\nf notes.md 12B\n',
         });
       },
-      { timeout: 3000 },
+      { timeout: 3000 }
     );
   });
 });

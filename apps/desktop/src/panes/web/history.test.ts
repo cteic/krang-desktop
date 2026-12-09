@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  EMPTY_HISTORY,
   backUrl,
   currentUrl,
+  EMPTY_HISTORY,
   forwardUrl,
   historyReducer,
   initialHistory,
@@ -87,7 +87,7 @@ describe('historyReducer', () => {
       go('http://b/'),
       { type: 'back' },
       { type: 'forward' },
-      { type: 'reload' },
+      { type: 'reload' }
     );
     expect(state.visit).toBe(5);
   });

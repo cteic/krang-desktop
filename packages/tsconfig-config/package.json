@@ -16,5 +16,8 @@
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@cteic/tsconfig": "catalog:"
   }
 }

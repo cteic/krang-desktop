@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  type MarkdownNode,
   parseWikilinkHref,
   remarkWikilinks,
   splitWikilinks,
   transformWikilinks,
   wikilinkFileName,
   wikilinkHref,
+  type MarkdownNode,
 } from './wikilinks';
 
 describe('splitWikilinks', () => {

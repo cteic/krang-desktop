@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "typescript-eslint": "catalog:"
+    "@cteic/eslint-config": "catalog:"
   },
   "peerDependencies": {
     "eslint": "catalog:",
@@ -21,6 +21,7 @@
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
+    "typescript-eslint": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

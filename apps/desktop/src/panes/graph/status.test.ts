@@ -14,7 +14,7 @@ describe('statusText', () => {
 
   it('gives a hint when there is nothing to report', () => {
     expect(statusText({ graph: GRAPH, loading: false, stale: null })).toBe(
-      'Double-click a node, or press Enter, to open its note.',
+      'Double-click a node, or press Enter, to open its note.'
     );
   });
 
@@ -27,7 +27,7 @@ describe('statusText', () => {
   it('leaves a standing warning to the issues list', () => {
     const graph = { ...GRAPH, warnings: ['3 notes share an instance id with an earlier note'] };
     expect(statusText({ graph, loading: false, stale: null })).toBe(
-      'Double-click a node, or press Enter, to open its note.',
+      'Double-click a node, or press Enter, to open its note.'
     );
   });
 
@@ -38,7 +38,7 @@ describe('statusText', () => {
       warnings: ['relations.json is not valid JSON (line 1, column 2)'],
     };
     expect(statusText({ graph, loading: false, stale: null })).toBe(
-      'relations.json is not valid JSON (line 1, column 2)',
+      'relations.json is not valid JSON (line 1, column 2)'
     );
   });
 
@@ -48,9 +48,9 @@ describe('statusText', () => {
         graph: GRAPH,
         loading: false,
         stale: 'relations.json is not valid JSON (line 3, column 1)',
-      }),
+      })
     ).toBe(
-      'Showing the last graph that read cleanly. relations.json is not valid JSON (line 3, column 1)',
+      'Showing the last graph that read cleanly. relations.json is not valid JSON (line 3, column 1)'
     );
   });
 });
@@ -59,7 +59,7 @@ describe('countsText', () => {
   it('counts nodes, relations and what was skipped', () => {
     expect(countsText(ALL)).toBe('5 nodes · 3 relations · 2 skipped');
     expect(countsText({ ...ALL, nodes: ALL.nodes.slice(0, 1), edges: ALL.edges.slice(0, 1) })).toBe(
-      '1 node · 1 relation · 2 skipped',
+      '1 node · 1 relation · 2 skipped'
     );
   });
 });

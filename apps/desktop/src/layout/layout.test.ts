@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from 'vitest';
 
 import { leavesOf } from '../workspace/model';
-
 import { LayoutError, parseLayout } from './layout';
 
 const PROJECT_COCKPIT = `
@@ -204,7 +202,7 @@ type = "projects"
   it('rejects a split that also names a graph view', () => {
     expectLayoutError(
       'name = "x"\n[[panes]]\nid = "r"\nsplit = "vertical"\nchildren = ["a"]\nview = "all"\n[[panes]]\nid = "a"\n',
-      'cannot also hold content',
+      'cannot also hold content'
     );
   });
 
@@ -240,7 +238,7 @@ type = "projects"
   it('rejects a child that is not defined', () => {
     expectLayoutError(
       'name = "x"\n[[panes]]\nid = "root"\nsplit = "vertical"\nchildren = ["ghost"]\n',
-      'child "ghost", which is not defined',
+      'child "ghost", which is not defined'
     );
   });
 
@@ -251,7 +249,7 @@ type = "projects"
   it('rejects two roots', () => {
     expectLayoutError(
       'name = "x"\n[[panes]]\nid = "a"\n[[panes]]\nid = "b"\n',
-      'more than one root',
+      'more than one root'
     );
   });
 
@@ -300,7 +298,7 @@ children = ["a"]
   it('rejects children without a split direction', () => {
     expectLayoutError(
       'name = "x"\n[[panes]]\nid = "root"\nchildren = ["a"]\n[[panes]]\nid = "a"\n',
-      'needs both "split" and "children"',
+      'needs both "split" and "children"'
     );
   });
 
@@ -356,7 +354,7 @@ id = "c"
   it('refuses a mode that is not edit, split or preview, and a mode on a split', () => {
     expectLayoutError(
       columns('', 'mode = "reading"'),
-      'pane "b" has mode "reading", and an editor pane takes one of "edit", "split", "preview"',
+      'pane "b" has mode "reading", and an editor pane takes one of "edit", "split", "preview"'
     );
     expectLayoutError(columns('', 'mode = "read-only"'), 'an editor pane takes one of');
     expectLayoutError(columns('', 'mode = 3'), 'expected shape');
@@ -383,7 +381,7 @@ id = "c"
   it('refuses a chat mode that is not read-only or edit', () => {
     expectLayoutError(
       chat('mode = "preview"'),
-      'pane "c" has mode "preview", and a chat pane takes one of "read-only", "edit"',
+      'pane "c" has mode "preview", and a chat pane takes one of "read-only", "edit"'
     );
     expectLayoutError(chat('mode = "bypassPermissions"'), 'a chat pane takes one of');
     expectLayoutError(chat('mode = ""'), 'expected shape');

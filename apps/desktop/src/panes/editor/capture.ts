@@ -44,7 +44,7 @@ export function filterTypes(types: readonly NodeType[], query: string): NodeType
   const holds = types.filter(
     (type) =>
       !starts.includes(type) &&
-      (type.name.toLowerCase().includes(wanted) || patternPrefix(type).includes(wanted)),
+      (type.name.toLowerCase().includes(wanted) || patternPrefix(type).includes(wanted))
   );
   return [...starts, ...holds];
 }

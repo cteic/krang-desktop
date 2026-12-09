@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent as ReactPointerEvent } from 'react';
 
 import { accentFor, badgeColorFor } from './accent';
-import { type AddPaneChoice, AddPaneMenu } from './add-pane-menu';
+import { AddPaneMenu, type AddPaneChoice } from './add-pane-menu';
 import { PaneBody } from './panes/pane-body';
 import type { PaneActions } from './panes/pane-props';
 import { computeGeometry } from './workspace/geometry';
@@ -158,7 +158,7 @@ function TabView({ tab, shown, dispatch, debug }: TabViewProps) {
   const leaves = useMemo(() => leavesOf(tab.root).sort(creationOrder), [tab.root]);
   const rects = useMemo(
     () => new Map(geometry.panes.map((pane) => [pane.paneId, pane.rect])),
-    [geometry],
+    [geometry]
   );
 
   function positionOf(divider: DividerLine, event: ReactPointerEvent<HTMLDivElement>): number {
@@ -307,7 +307,7 @@ function PaneFrame({ leaf, accent, active, magnified, dispatch, debug }: PaneFra
         dispatch({ type: 'close', paneId });
       },
     }),
-    [dispatch, paneId],
+    [dispatch, paneId]
   );
 
   return (

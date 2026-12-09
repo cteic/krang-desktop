@@ -83,13 +83,13 @@ describe('isHtmlPath', () => {
 describe('localFileUrl', () => {
   it('puts the absolute path after the host', () => {
     expect(localFileUrl('/Users/pete/site/index.html')).toBe(
-      'localfile://localhost/Users/pete/site/index.html',
+      'localfile://localhost/Users/pete/site/index.html'
     );
   });
 
   it('escapes characters that would end the path', () => {
     expect(localFileUrl('/tmp/my site/a#b?.html')).toBe(
-      'localfile://localhost/tmp/my%20site/a%23b%3F.html',
+      'localfile://localhost/tmp/my%20site/a%23b%3F.html'
     );
   });
 

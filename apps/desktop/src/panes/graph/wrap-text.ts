@@ -21,7 +21,7 @@ export function wrapText(
   text: string,
   maxChars: number,
   maxLines: number,
-  firstMaxChars: number = maxChars,
+  firstMaxChars: number = maxChars
 ): string[] {
   const width = Math.max(1, Math.floor(maxChars));
   const first = firstMaxChars >= maxChars ? width : Math.max(0, Math.floor(firstMaxChars));

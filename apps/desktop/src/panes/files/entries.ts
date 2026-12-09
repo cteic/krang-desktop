@@ -97,7 +97,7 @@ export function summaryText(shown: number, total: number): string {
 export function emptyMessage(
   entries: readonly FileEntry[],
   shown: number,
-  filter: string,
+  filter: string
 ): string | null {
   if (shown > 0) {
     return null;

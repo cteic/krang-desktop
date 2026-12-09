@@ -5,12 +5,12 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useIpcRequests } from './ipc/use-ipc-requests';
 import { toSession } from './startup';
 import type { Session } from './startup';
+import { WorkspaceView } from './workspace-view';
 import { actionForMenu, isMenuAction } from './workspace/menu-actions';
 import { activeTab } from './workspace/model';
 import type { Workspace } from './workspace/model';
 import { serializeWorkspace } from './workspace/persist';
 import { createWorkspaceWithTabs, workspaceReducer } from './workspace/reducer';
-import { WorkspaceView } from './workspace-view';
 
 const MENU_EVENT = 'menu-action';
 const SAVE_DELAY_MS = 400;
@@ -50,7 +50,7 @@ function Window({ session }: WindowProps) {
   const [workspace, dispatch] = useReducer(
     workspaceReducer,
     session,
-    (initial) => initial.saved ?? createWorkspaceWithTabs([initial.layout, ...initial.extraTabs]),
+    (initial) => initial.saved ?? createWorkspaceWithTabs([initial.layout, ...initial.extraTabs])
   );
   const workspaceRef = useRef<Workspace>(workspace);
   workspaceRef.current = workspace;

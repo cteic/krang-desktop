@@ -113,7 +113,7 @@ describe('layoutGraph', () => {
 
   it('keeps a dense cluster free of overlaps too', () => {
     const hub = Array.from({ length: 24 }, (_, index) =>
-      node(`n${String(index).padStart(2, '0')}`),
+      node(`n${String(index).padStart(2, '0')}`)
     );
     const spokes = hub.slice(1).map((item) => ({ source: item.id, target: 'n00' }));
     const rects = [...layoutGraph(hub, spokes).values()];
@@ -145,7 +145,7 @@ describe('layoutGraph', () => {
 
   it('packs a cluster tightly: its boxes fill a good share of the room it takes', () => {
     const tree = Array.from({ length: 18 }, (_, index) =>
-      node(`t${String(index).padStart(2, '0')}`),
+      node(`t${String(index).padStart(2, '0')}`)
     );
     // Three hubs in a chain, each with five leaves.
     const links = tree.slice(1).map((item, index) => ({
@@ -163,7 +163,7 @@ describe('layoutGraph', () => {
       ...['q', 'c1', 'c2', 'e1', 'e2', 'x1', 'x2'].map((id) => {
         const rect = must(placed, id);
         return rect.y + rect.h;
-      }),
+      })
     );
     const a1 = must(placed, 'lone-a1');
     const a2 = must(placed, 'lone-a2');
@@ -189,7 +189,7 @@ describe('layoutGraph', () => {
 describe('a big graph', () => {
   // The same made-up graph every time: 2,000 nodes and 4,000 relations.
   const nodes = Array.from({ length: 2000 }, (_, index) =>
-    node(`n${String(index).padStart(4, '0')}`),
+    node(`n${String(index).padStart(4, '0')}`)
   );
   let seed = 7;
   function next(): number {
@@ -210,7 +210,7 @@ describe('a big graph', () => {
     expect(placed.size).toBe(nodes.length);
     expect(countOverlaps([...placed.values()])).toBe(0);
     expect(entries(layoutGraph([...nodes].reverse(), [...edges].reverse()))).toEqual(
-      entries(placed),
+      entries(placed)
     );
   });
 
@@ -220,7 +220,7 @@ describe('a big graph', () => {
     const after = nextLayout(
       before,
       [...nodes, node('new')],
-      [...edges, { source: 'new', target: 'n0000' }],
+      [...edges, { source: 'new', target: 'n0000' }]
     );
     expect(performance.now() - started).toBeLessThan(2000);
     for (const item of nodes) {
@@ -235,7 +235,7 @@ describe('a big graph', () => {
 describe('packing to the shape of the pane', () => {
   // Six separate pairs, so there are clusters to arrange.
   const pairs = Array.from({ length: 12 }, (_, index) =>
-    node(`p${String(index).padStart(2, '0')}`),
+    node(`p${String(index).padStart(2, '0')}`)
   );
   const links = Array.from({ length: 6 }, (_, index) => ({
     source: pairs[index * 2]?.id ?? '',
@@ -255,7 +255,7 @@ describe('packing to the shape of the pane', () => {
 
   it('shapes one big cluster like the pane as well', () => {
     const hub = Array.from({ length: 30 }, (_, index) =>
-      node(`h${String(index).padStart(2, '0')}`),
+      node(`h${String(index).padStart(2, '0')}`)
     );
     const spokes = hub.slice(1).map((item, index) => ({
       source: item.id,
@@ -274,7 +274,7 @@ describe('packing to the shape of the pane', () => {
     const tall = nextLayout(wide, pairs, links, { ...DEFAULT_LAYOUT, aspect: 0.5 });
     expect(tall).not.toBe(wide);
     expect(entries(tall.rects)).toEqual(
-      entries(layoutGraph(pairs, links, { ...DEFAULT_LAYOUT, aspect: 0.5 })),
+      entries(layoutGraph(pairs, links, { ...DEFAULT_LAYOUT, aspect: 0.5 }))
     );
     // A small change of shape is not worth moving anything for.
     expect(nextLayout(wide, pairs, links, { ...DEFAULT_LAYOUT, aspect: 4.2 })).toBe(wide);
@@ -292,7 +292,7 @@ describe('keeping the picture still while the vault changes', () => {
     const after = nextLayout(
       before,
       [...NODES, node('e3')],
-      [...EDGES, { source: 'e3', target: 'c2' }],
+      [...EDGES, { source: 'e3', target: 'c2' }]
     );
     for (const id of ['q', 'c1', 'c2', 'e1', 'e2', 'x1', 'x2']) {
       expect(after.rects.get(id), id).toEqual(before.rects.get(id));
@@ -321,7 +321,7 @@ describe('keeping the picture still while the vault changes', () => {
     const after = nextLayout(
       before,
       NODES.filter((item) => item.id !== 'e2'),
-      EDGES.filter((edge) => edge.source !== 'e2'),
+      EDGES.filter((edge) => edge.source !== 'e2')
     );
     expect(after.rects.has('e2')).toBe(false);
     for (const id of ['q', 'c1', 'c2', 'e1', 'x1', 'x2']) {
@@ -334,13 +334,13 @@ describe('keeping the picture still while the vault changes', () => {
     const after = nextLayout(
       before,
       [...NODES, node('y1'), node('y2')],
-      [...EDGES, { source: 'y1', target: 'y2' }],
+      [...EDGES, { source: 'y1', target: 'y2' }]
     );
     const lowest = Math.max(
       ...['q', 'c1', 'c2', 'e1', 'e2', 'x1', 'x2'].map((id) => {
         const rect = must(before.rects, id);
         return rect.y + rect.h;
-      }),
+      })
     );
     expect(must(after.rects, 'y1').y).toBeGreaterThan(lowest);
     expect(countOverlaps([...after.rects.values()])).toBe(0);
@@ -352,13 +352,13 @@ describe('keeping the picture still while the vault changes', () => {
       before,
       [...NODES, node('e3')],
       [...EDGES, { source: 'e3', target: 'c2' }],
-      { ...DEFAULT_LAYOUT, aspect: 4 },
+      { ...DEFAULT_LAYOUT, aspect: 4 }
     );
     const turned = nextLayout(
       grown,
       [...NODES, node('e3')],
       [...EDGES, { source: 'e3', target: 'c2' }],
-      { ...DEFAULT_LAYOUT, aspect: 0.5 },
+      { ...DEFAULT_LAYOUT, aspect: 0.5 }
     );
     expect(turned).toBe(grown);
   });
@@ -434,7 +434,7 @@ describe('a small graph with labelled relations', () => {
 
   it('keeps the lines of a tree of thirty nodes clear too', () => {
     const tree = Array.from({ length: 30 }, (_, index) =>
-      node(`t${String(index).padStart(2, '0')}`),
+      node(`t${String(index).padStart(2, '0')}`)
     );
     const links: LayoutEdge[] = tree.slice(1).map((item, index) => ({
       source: item.id,
@@ -454,7 +454,7 @@ describe('a small graph with labelled relations', () => {
       ...layoutGraph(
         small,
         pairs.map(([source, target]) => ({ source, target })),
-        { ...DEFAULT_LAYOUT, aspect: 2 },
+        { ...DEFAULT_LAYOUT, aspect: 2 }
       ).values(),
     ]);
     expect(bounds.w * bounds.h).toBeGreaterThan(bare.w * bare.h * 1.3);
@@ -466,15 +466,15 @@ describe('a small graph with labelled relations', () => {
   it('is the same picture every time, whatever order the input comes in', () => {
     const first = layoutGraph(small, labelled, { ...DEFAULT_LAYOUT, aspect: 2 });
     expect(entries(layoutGraph(small, labelled, { ...DEFAULT_LAYOUT, aspect: 2 }))).toEqual(
-      entries(first),
+      entries(first)
     );
     expect(
       entries(
         layoutGraph([...small].reverse(), [...labelled].reverse(), {
           ...DEFAULT_LAYOUT,
           aspect: 2,
-        }),
-      ),
+        })
+      )
     ).toEqual(entries(first));
   });
 
@@ -483,7 +483,7 @@ describe('a small graph with labelled relations', () => {
     const after = nextLayout(
       before,
       [...small, node('new')],
-      [...labelled, { source: 'new', target: 'clm2', labelWidth: LABEL }],
+      [...labelled, { source: 'new', target: 'clm2', labelWidth: LABEL }]
     );
     for (const item of small) {
       expect(after.rects.get(item.id), item.id).toBe(before.rects.get(item.id));
@@ -495,7 +495,7 @@ describe('a small graph with labelled relations', () => {
 
   it('keeps a big graph quick when its relations carry labels', () => {
     const nodes = Array.from({ length: 2000 }, (_, index) =>
-      node(`n${String(index).padStart(4, '0')}`),
+      node(`n${String(index).padStart(4, '0')}`)
     );
     let seed = 7;
     function next(): number {

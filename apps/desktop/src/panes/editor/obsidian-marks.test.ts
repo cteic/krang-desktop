@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   embedHref,
   MAX_MARK_RUN,
-  type MarkNode,
   parseEmbed,
   parseEmbedHref,
   splitMarks,
   transformObsidianMarks,
+  type MarkNode,
 } from './obsidian-marks';
 
 function kinds(nodes: MarkNode[]): string[] {
@@ -136,7 +136,7 @@ describe('splitMarks on hostile text', () => {
       const expected = [...text.matchAll(OLD_HIGHLIGHT)].map((match) => match[1] ?? '');
       expect(highlightsOf(splitMarks(text)), JSON.stringify(text)).toEqual(expected);
       expect(splitMarks(text).map(textOf).join('').length, JSON.stringify(text)).toBe(
-        text.length - expected.length * 4,
+        text.length - expected.length * 4
       );
     }
   });
@@ -176,7 +176,7 @@ describe('transformObsidianMarks', () => {
     };
     transformObsidianMarks(quote);
     expect((quote.children ?? []).map(textOf)).toEqual(['Warning', 'body']);
-    expect(quote.data?.hProperties?.['dataCallout']).toBe('warning');
+    expect(quote.data?.hProperties?.dataCallout).toBe('warning');
   });
 
   it('leaves an ordinary quote alone', () => {

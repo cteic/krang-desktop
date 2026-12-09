@@ -25,7 +25,7 @@ describe('MarkdownPreview', () => {
         '- [ ] todo',
         '',
         '~~old~~',
-      ].join('\n'),
+      ].join('\n')
     );
 
     const table = screen.getByRole('table');
@@ -94,7 +94,7 @@ describe('MarkdownPreview', () => {
 
     const link = screen.getByRole('link', { name: 'site' });
     expect(fireEvent(link, new MouseEvent('auxclick', { bubbles: true, cancelable: true }))).toBe(
-      false,
+      false
     );
   });
 
@@ -102,10 +102,10 @@ describe('MarkdownPreview', () => {
     show('![diagram](img/flow%20chart.png) ![remote](https://example.com/a.png)', '/notes/work');
 
     expect(screen.getByRole('img', { name: 'diagram' }).getAttribute('src')).toBe(
-      'localfile://localhost/notes/work/img/flow%20chart.png',
+      'localfile://localhost/notes/work/img/flow%20chart.png'
     );
     expect(screen.getByRole('img', { name: 'remote' }).getAttribute('src')).toBe(
-      'https://example.com/a.png',
+      'https://example.com/a.png'
     );
   });
 
@@ -131,7 +131,7 @@ describe('MarkdownPreview', () => {
         ].join('\n')}
         baseDir="/notes"
         onOpen={vi.fn()}
-      />,
+      />
     );
 
     const block = container.querySelector('details');
@@ -151,7 +151,7 @@ describe('MarkdownPreview', () => {
 
   it('shows no properties block for a note without frontmatter', () => {
     const { container } = render(
-      <MarkdownPreview text={'# Only a title'} baseDir="/notes" onOpen={vi.fn()} />,
+      <MarkdownPreview text={'# Only a title'} baseDir="/notes" onOpen={vi.fn()} />
     );
     expect(container.querySelector('details')).toBeNull();
   });
@@ -162,7 +162,7 @@ describe('MarkdownPreview', () => {
         text={'> [!info] Read this\n> The body of the callout.\n\n> An ordinary quote.'}
         baseDir="/notes"
         onOpen={vi.fn()}
-      />,
+      />
     );
 
     const callout = container.querySelector('.editor-callout');
@@ -202,11 +202,11 @@ describe('MarkdownPreview', () => {
         ].join('\n')}
         baseDir="/notes"
         onOpen={vi.fn()}
-      />,
+      />
     );
 
     expect(container.querySelector('.editor-query-block')?.textContent).toBe(
-      'datacorejsx query block',
+      'datacorejsx query block'
     );
     expect(container.textContent).not.toContain('Table rows');
     expect(screen.getByText('let a;').tagName).toBe('CODE');
@@ -214,7 +214,7 @@ describe('MarkdownPreview', () => {
 
   it('shows an embedded image once it is found, at the width asked for', async () => {
     const resolveEmbed: EmbedResolver = vi.fn((name: string) =>
-      Promise.resolve(name === 'plot.png' ? 'localfile://localhost/vault/files/plot.png' : null),
+      Promise.resolve(name === 'plot.png' ? 'localfile://localhost/vault/files/plot.png' : null)
     );
     render(
       <MarkdownPreview
@@ -222,7 +222,7 @@ describe('MarkdownPreview', () => {
         baseDir="/vault/notes"
         onOpen={vi.fn()}
         resolveEmbed={resolveEmbed}
-      />,
+      />
     );
 
     const image = await screen.findByRole('img', { name: 'plot.png' });

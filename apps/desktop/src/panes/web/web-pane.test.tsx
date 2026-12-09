@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PaneActions } from '../pane-props';
-
 import { WebPane } from './web-pane';
 
 const invokeMock = vi.hoisted(() => vi.fn<(command: string, args?: unknown) => Promise<unknown>>());
@@ -84,7 +83,7 @@ function isLoading(): boolean {
 
 beforeEach(() => {
   invokeMock.mockImplementation((command) =>
-    Promise.resolve(command === 'fs_home' ? '/Users/tester' : null),
+    Promise.resolve(command === 'fs_home' ? '/Users/tester' : null)
   );
 });
 
@@ -113,7 +112,7 @@ describe('WebPane', () => {
     render(pane('http://localhost:3000'));
     const element = existingFrame();
     expect(element.getAttribute('sandbox')).toBe(
-      'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads',
+      'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads'
     );
     expect(element.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(element.getAttribute('title')).toBe('Web page: http://localhost:3000/');

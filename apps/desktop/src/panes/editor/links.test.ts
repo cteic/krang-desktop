@@ -86,13 +86,13 @@ describe('resolveImageSrc', () => {
   it('resolves a relative path against the file directory', () => {
     expect(resolveImageSrc('img/a.png', DIR)).toBe('localfile://localhost/notes/work/img/a.png');
     expect(resolveImageSrc('../shared/b c.jpg', DIR)).toBe(
-      'localfile://localhost/notes/shared/b%20c.jpg',
+      'localfile://localhost/notes/shared/b%20c.jpg'
     );
   });
 
   it('does not escape an already escaped path twice', () => {
     expect(resolveImageSrc('img/b%20c.png', DIR)).toBe(
-      'localfile://localhost/notes/work/img/b%20c.png',
+      'localfile://localhost/notes/work/img/b%20c.png'
     );
   });
 

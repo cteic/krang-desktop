@@ -4,26 +4,26 @@ import type { KeyboardEvent, SyntheticEvent } from 'react';
 import type { WebContent } from '../../workspace/model';
 import { useDebugSnapshot } from '../debug-snapshot';
 import type { PaneProps } from '../pane-props';
-
 import {
-  NO_HOME,
-  START_SHORTCUTS,
   displayAddress,
   mayRefuseFraming,
   needsHome,
+  NO_HOME,
   resolveAddress,
+  START_SHORTCUTS,
 } from './address';
 import type { AddressResult } from './address';
 import {
-  EMPTY_HISTORY,
   backUrl,
   currentUrl,
+  EMPTY_HISTORY,
   forwardUrl,
   historyReducer,
   initialHistory,
 } from './history';
 import type { HistoryState } from './history';
 import { loadHome } from './home';
+
 import './web-pane.css';
 
 const SLOW_LOAD_MS = 10_000;
@@ -104,7 +104,7 @@ export function WebPane({ name, content, active, debug, actions }: PaneProps<Web
         if (mountedRef.current) {
           setMessage(NO_HOME);
         }
-      },
+      }
     );
   }
 
@@ -153,7 +153,7 @@ export function WebPane({ name, content, active, debug, actions }: PaneProps<Web
         if (mountedRef.current) {
           setMessage('Could not copy the address.');
         }
-      },
+      }
     );
   }
 
@@ -230,7 +230,7 @@ export function WebPane({ name, content, active, debug, actions }: PaneProps<Web
     name,
     debug,
     () =>
-      `url=${url} loaded=${String(loaded)} history=${String(history.index + 1)}/${String(history.entries.length)}`,
+      `url=${url} loaded=${String(loaded)} history=${String(history.index + 1)}/${String(history.entries.length)}`
   );
 
   return (
