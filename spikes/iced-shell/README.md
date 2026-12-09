@@ -93,7 +93,23 @@ the next one.
 | Local       | `local`  | this app's own binary as `krang-shell --local-agent` | text only, no tools          |
 
 Each one keeps its session between messages: Claude, Gemini and Qwen Code
-with `--resume`, Codex with `exec resume`. No mode turns off an agent's own
+with `--resume`, Codex with `exec resume`.
+
+A Claude or Codex chat pane picks its model with the model button in its
+footer. Each press moves to the next model in the list, then back to the
+default model, which the agent's own settings set. A chat can change
+model between messages, so a conversation that began on a cheap model
+can move to a stronger one and keep its session. Each reply's ledger
+entry records the model it asked for.
+
+| Agent       | Model list from      | When the variable is not set | Passed as             |
+| ----------- | -------------------- | ---------------------------- | --------------------- |
+| Claude Code | `KRANG_CLAUDE_MODELS` | `haiku`, `sonnet`, `opus`    | `--model <name>`      |
+| Codex       | `KRANG_CODEX_MODELS`  | none, so no picker           | `-c model="<name>"`   |
+
+Each variable takes names separated by commas, such as
+`KRANG_CODEX_MODELS=gpt-a,gpt-b`. A layout sets a chat's starting model
+with `model = "haiku"`, and a saved tab keeps it. No mode turns off an agent's own
 permission checks, so nothing runs with `yolo` or a skipped sandbox.
 
 Gemini reads the prompt on standard input and runs headless. Gemini CLI

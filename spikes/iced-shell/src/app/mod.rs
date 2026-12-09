@@ -377,6 +377,7 @@ impl App {
                 mode: crate::chat::Mode::ReadOnly,
                 trusted: false,
                 transcript: Default::default(),
+                model: None,
             },
         };
         PaneSpec { title: None, kind }
@@ -438,7 +439,12 @@ impl App {
                 mode,
                 trusted,
                 transcript,
-            } => Body::Chat(ChatPane::new(agent, directory, mode, trusted, transcript)),
+                model,
+            } => {
+                let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
+                chat.model = model;
+                Body::Chat(chat)
+            }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
         };
         self.panes.insert(
@@ -569,6 +575,7 @@ impl App {
                 mode: chat.mode,
                 trusted: chat.trusted,
                 transcript: chat.transcript.clone(),
+                model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
         };
@@ -1165,6 +1172,7 @@ impl App {
                         mode: crate::chat::Mode::ReadOnly,
                         trusted: false,
                         transcript: Default::default(),
+                        model: None,
                     },
                     down,
                 )
@@ -1875,6 +1883,10 @@ impl App {
             }
             ChatMessage::NextAgent => {
                 chat.next_agent();
+                self.save();
+            }
+            ChatMessage::NextModel => {
+                chat.next_model();
                 self.save();
             }
             ChatMessage::Link(url) => {

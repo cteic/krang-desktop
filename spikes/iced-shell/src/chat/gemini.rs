@@ -131,6 +131,7 @@ mod tests {
             session_id: session.map(String::from),
             trusted,
             kd: None,
+            model: None,
         }
     }
 

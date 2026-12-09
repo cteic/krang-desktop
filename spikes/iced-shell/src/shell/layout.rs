@@ -67,6 +67,9 @@ pub enum PaneKind {
         trusted: bool,
         #[serde(default)]
         transcript: Transcript,
+        /// The model the chat asks for; none leaves the agent's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// What each agent used, read from the token ledger.
     Usage,
@@ -194,6 +197,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             },
             trusted: false,
             transcript: Transcript::default(),
+            model: text(table, "model"),
         },
         other => return Err(format!("pane {id}: unknown type {other}")),
     })
@@ -372,10 +376,12 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
             agent,
             directory,
             mode,
+            model,
             ..
         } => {
             set("type", Some("chat"));
             set("agent", Some(agent.name()));
+            set("model", model.as_deref());
             set("directory", directory.as_deref());
             set(
                 "mode",
@@ -507,6 +513,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
                         agent,
                         directory,
                         mode,
+                        model,
                         ..
                     } => PaneKind::Chat {
                         agent: *agent,
@@ -514,6 +521,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
                         mode: *mode,
                         trusted: false,
                         transcript: Transcript::default(),
+                        model: model.clone(),
                     },
                     PaneKind::Files {
                         directory, hidden, ..
@@ -745,6 +753,7 @@ mode = "edit"
                                 mode: chat::Mode::Edit,
                                 trusted: true,
                                 transcript: said,
+                                model: Some(String::from("haiku")),
                             },
                         )),
                     }),
@@ -768,6 +777,25 @@ mode = "edit"
         // Sizes in the file are out of a thousand, and never squeeze a pane out.
         assert!((file_ratio(0.3712) - 0.371).abs() < 1e-6);
         assert!((file_ratio(0.99) - 0.95).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_chat_model_reads_from_a_layout_and_writes_back() {
+        let file = "[[panes]]\nid = \"c\"\ntype = \"chat\"\nagent = \"claude\"\nmodel = \"opus\"\n";
+        let tab = parse_layout(file).unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            &tab.tree.leaves()[0].kind,
+            PaneKind::Chat { model: Some(model), .. } if model == "opus"
+        ));
+        let again = write_layout(&tab).unwrap_or_default();
+        assert!(again.contains("model = \"opus\""), "{again}");
+        let plain = parse_layout("[[panes]]\nid = \"c\"\ntype = \"chat\"\n")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(
+            &plain.tree.leaves()[0].kind,
+            PaneKind::Chat { model: None, .. }
+        ));
+        assert!(!write_layout(&plain).unwrap_or_default().contains("model"));
     }
 
     #[test]

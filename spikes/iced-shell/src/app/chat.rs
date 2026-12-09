@@ -24,6 +24,8 @@ pub enum ChatMessage {
     Trust,
     /// Switch an empty chat to the next agent.
     NextAgent,
+    /// Ask the agent for the next model in its list from the next message on.
+    NextModel,
     Link(String),
 }
 
@@ -34,6 +36,8 @@ struct Run {
 
 pub struct ChatPane {
     pub agent: Agent,
+    /// The model to ask for. None leaves the agent on its own default.
+    pub model: Option<String>,
     pub directory: Option<String>,
     pub mode: Mode,
     pub trusted: bool,
@@ -69,6 +73,7 @@ impl ChatPane {
     ) -> Self {
         let mut pane = Self {
             agent,
+            model: None,
             directory,
             mode,
             trusted,
@@ -102,7 +107,28 @@ impl ChatPane {
     pub fn next_agent(&mut self) {
         if self.can_switch_agent() {
             self.agent = self.agent.next();
+            self.model = None;
             self.transcript.session_id = None;
+        }
+    }
+
+    /// Whether the model can change: the agent offers a list and no reply
+    /// is streaming. A session keeps going on the new model.
+    pub fn can_switch_model(&self) -> bool {
+        !self.is_running() && !self.agent.models().is_empty()
+    }
+
+    pub fn next_model(&mut self) {
+        if self.can_switch_model() {
+            self.model = crate::chat::next_model(self.model.as_deref(), &self.agent.models());
+        }
+    }
+
+    /// The model button's text.
+    pub fn model_label(&self) -> String {
+        match &self.model {
+            Some(model) => model.clone(),
+            None => String::from("Default model"),
         }
     }
 
@@ -142,6 +168,7 @@ impl ChatPane {
             session_id: self.transcript.session_id.clone(),
             trusted: self.trusted,
             kd: kd.as_ref().map(|(link, _)| link.clone()),
+            model: self.model.clone(),
         };
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
         match runner::start(
@@ -210,7 +237,12 @@ impl ChatPane {
         let Some(dir) = crate::shell::store::state_dir() else {
             return;
         };
-        let entry = ledger::Entry::now(self.agent, self.directory.clone(), usage);
+        let entry = ledger::Entry::now(
+            self.agent,
+            self.model.clone(),
+            self.directory.clone(),
+            usage,
+        );
         if let Err(error) = ledger::append(&dir, &entry) {
             eprintln!("krang-shell: could not write the token ledger: {error}");
         }
@@ -336,6 +368,18 @@ impl ChatPane {
             .on_press_maybe(
                 self.can_switch_agent()
                     .then(|| message(ChatMessage::NextAgent))
+            ),
+            button(
+                text(self.model_label())
+                    .size(size::LABEL)
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None)
+            )
+            .padding(Padding::from([space::XXS, space::M]))
+            .style(style::quiet)
+            .on_press_maybe(
+                self.can_switch_model()
+                    .then(|| message(ChatMessage::NextModel))
             ),
             button(
                 text(match (self.agent.has_tools(), self.mode) {
@@ -490,5 +534,27 @@ mod tests {
         pane.transcript.send(String::from("hi"));
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Qwen);
+    }
+
+    #[test]
+    fn a_running_chat_keeps_its_model_and_a_new_agent_starts_on_its_default() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        assert_eq!(pane.model_label(), "Default model");
+        let choices = Agent::Claude.models();
+        pane.next_model();
+        assert_eq!(pane.model, choices.first().cloned());
+        // A chat with a conversation in it may still change model.
+        pane.transcript.send(String::from("hi"));
+        pane.next_model();
+        assert_eq!(pane.model, choices.get(1).cloned());
+        pane.transcript = Transcript::default();
+        pane.next_agent();
+        assert_eq!(pane.model, None);
     }
 }

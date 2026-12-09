@@ -426,6 +426,7 @@ mod tests {
             session_id: None,
             trusted: false,
             kd: None,
+            model: None,
         };
         assert_eq!(args(&first), ["--local-agent"]);
         let next = RunRequest {
