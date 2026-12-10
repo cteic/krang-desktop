@@ -37,6 +37,22 @@ To take these screenshots again, run the `showcase` self-test (see
 `src/app/selftest.rs`) with `KRANG_WINDOW_SIZE=1280x800`, and capture the
 window with `screencapture -l`.
 
+The two GIFs are frames the app drew itself, so recording needs no screen
+permission. `KRANG_SELFTEST_FRAMES=<dir>` writes a picture of the window every
+80 ms (`KRANG_SELFTEST_FRAME_MS` changes that) while a scenario runs, and
+`scripts/make-gif.py <dir> <out.gif>` joins them with ffmpeg. Like the
+pictures below, the frames leave out an editor's text and every web view.
+
+- `chat-stream.gif`: `KRANG_SELFTEST=showcase` on a layout of files, terminal
+  and chat panes, with `KRANG_CLAUDE_BIN=scripts/demo-agent`,
+  `KRANG_SELFTEST_PROMPTS='Why does the import drop rows with a blank
+  date?|Show me the fix.'` and `KRANG_SELFTEST_GAP_MS=6500`.
+- `kd-tour.gif`: `KRANG_SELFTEST=hold` on a one-terminal layout whose
+  command runs a script of `kd view .` and `kd term --down -- ...` lines.
+
+Set `HOME` to a demo folder and `KRANG_STATE_DIR` to an empty one, so the
+frames show neither your files nor your saved workspace.
+
 `KRANG_SELFTEST_SHOT=<file.bmp>` makes any self-test write what the window
 has drawn just before it exits. The app draws the picture itself, so this
 works with the screen locked, where `screencapture` does not. It leaves out
