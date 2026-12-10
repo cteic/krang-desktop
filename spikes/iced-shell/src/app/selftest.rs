@@ -21,8 +21,14 @@
 //! it works with the screen locked, where `screencapture` does not. Native
 //! web views are not in it: they are drawn by the system, over the window.
 //!
+//! `KRANG_SELFTEST_FRAMES=<dir>` writes a numbered picture of the window
+//! into `<dir>` about every `KRANG_SELFTEST_FRAME_MS` milliseconds (80 by
+//! default) while any scenario runs, and the time of each in `frames.txt`.
+//! `scripts/make-gif.py` turns them into a GIF.
+//!
 //! `showcase` sends two messages to the first chat pane, the second one
-//! failing, so a transcript with a tool step, code, a cost and an error is
+//! failing (`KRANG_SELFTEST_PROMPTS`, split on `|`, replaces them, and
+//! `KRANG_SELFTEST_GAP_MS` sets the wait between sends), so a transcript with a tool step, code, a cost and an error is
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //!
@@ -118,6 +124,8 @@ pub enum Step {
     Show(u32),
     Measured(&'static str, Place),
     Shot(iced::window::Screenshot),
+    Frame(u32),
+    FrameShot(u32, iced::window::Screenshot),
     Finish,
 }
 
@@ -328,6 +336,65 @@ fn quiet_terminal(app: &App) -> Option<u64> {
 }
 
 pub fn step(app: &mut App, step: Step) -> Task<Message> {
+    match step {
+        Step::Frame(number) => return frame(app, number),
+        Step::FrameShot(number, shot) => return frame_written(number, &shot),
+        Step::Begin if frames_dir().is_some() => {
+            return Task::batch([
+                run(app, Step::Begin),
+                after(Duration::from_millis(300), Step::Frame(0)),
+            ]);
+        }
+        _ => {}
+    }
+    run(app, step)
+}
+
+fn frames_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("KRANG_SELFTEST_FRAMES").map(std::path::PathBuf::from)
+}
+
+fn frame_started() -> &'static Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now)
+}
+
+fn frame(app: &mut App, number: u32) -> Task<Message> {
+    let _ = frame_started();
+    match app.window {
+        Some(window) => iced::window::screenshot(window)
+            .map(move |shot| Message::SelfTest(Step::FrameShot(number, shot))),
+        None => Task::none(),
+    }
+}
+
+fn frame_written(number: u32, shot: &iced::window::Screenshot) -> Task<Message> {
+    let Some(dir) = frames_dir() else {
+        return Task::none();
+    };
+    let elapsed = millis(frame_started().elapsed());
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(format!("frame-{number:05}.bmp")), bitmap(shot)))
+        .and_then(|()| {
+            use std::io::Write;
+            let mut times = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("frames.txt"))?;
+            writeln!(times, "{number} {elapsed:.0}")
+        });
+    if let Err(error) = written {
+        eprintln!("krang-shell: could not write a frame: {error}");
+        return Task::none();
+    }
+    let wait = std::env::var("KRANG_SELFTEST_FRAME_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(80);
+    after(Duration::from_millis(wait), Step::Frame(number + 1))
+}
+
+fn run(app: &mut App, step: Step) -> Task<Message> {
     let Some(plan) = app.selftest.as_ref().map(|selftest| selftest.plan) else {
         return Task::none();
     };
@@ -518,18 +585,35 @@ const SHOWCASE_PROMPTS: [&str; 2] = [
     "Run the linter and report the first error.",
 ];
 
+/// The prompts the showcase sends: `KRANG_SELFTEST_PROMPTS`, split on `|`,
+/// or the two above.
+fn showcase_prompts() -> Vec<String> {
+    match std::env::var("KRANG_SELFTEST_PROMPTS") {
+        Ok(prompts) if !prompts.is_empty() => prompts.split('|').map(str::to_string).collect(),
+        _ => SHOWCASE_PROMPTS
+            .iter()
+            .map(|prompt| (*prompt).to_string())
+            .collect(),
+    }
+}
+
 fn showcase(app: &mut App, number: u32) -> Task<Message> {
-    let prompt = SHOWCASE_PROMPTS.get(number as usize);
+    let prompts = showcase_prompts();
+    let prompt = prompts.get(number as usize);
     let chat = find_pane(app, |pane| matches!(pane.body, Body::Chat(_)));
     if let (Some(prompt), Some(id)) = (prompt, chat) {
-        let paste = Action::Edit(Edit::Paste(std::sync::Arc::new((*prompt).to_string())));
+        let paste = Action::Edit(Edit::Paste(std::sync::Arc::new(prompt.clone())));
+        let gap = std::env::var("KRANG_SELFTEST_GAP_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2500);
         return Task::batch([
             Task::done(Message::Chat(id, ChatMessage::Draft(paste))),
             Task::done(Message::Chat(id, ChatMessage::Send)),
-            after(Duration::from_millis(2500), Step::Show(number + 1)),
+            after(Duration::from_millis(gap), Step::Show(number + 1)),
         ]);
     }
-    if number as usize > SHOWCASE_PROMPTS.len() {
+    if number as usize > prompts.len() {
         return Task::none();
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
