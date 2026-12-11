@@ -8,7 +8,7 @@ use iced::{Element, Length, Padding};
 use crate::chat::event::{AgentEvent, Usage};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::transcript::{Item, Status, Transcript};
-use crate::chat::{Agent, Mode, RunRequest};
+use crate::chat::{Agent, KdLink, Mode, RunRequest};
 use crate::shell::layout::expand_home;
 use crate::shell::ledger;
 use crate::style::{self, Step, measure, size, space};
@@ -37,7 +37,7 @@ struct Run {
 pub struct ChatPane {
     pub agent: Agent,
     /// The model to ask for. None leaves the agent on its own default.
-    pub model: Option<String>,
+    model: Option<String>,
     pub directory: Option<String>,
     pub mode: Mode,
     pub trusted: bool,
@@ -120,16 +120,49 @@ impl ChatPane {
 
     pub fn next_model(&mut self) {
         if self.can_switch_model() {
-            self.model = crate::chat::next_model(self.model.as_deref(), &self.agent.models());
+            self.model = crate::chat::next_model(self.selected_model(), &self.agent.models());
         }
     }
 
+    pub fn set_model(&mut self, model: Option<String>) {
+        self.model = model;
+    }
+
+    pub fn stored_model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    fn selected_model(&self) -> Option<&str> {
+        self.agent.models_env()?;
+        self.stored_model()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    }
+
     /// The model button's text.
-    pub fn model_label(&self) -> String {
-        match &self.model {
-            Some(model) => model.clone(),
-            None => String::from("Default model"),
+    fn model_label(&self) -> Option<&str> {
+        self.selected_model()
+            .or_else(|| (!self.agent.models().is_empty()).then_some("Default model"))
+    }
+
+    fn run_request(&self, kd: Option<KdLink>) -> RunRequest {
+        RunRequest {
+            mode: self.mode,
+            directory: self.directory.clone(),
+            session_id: self.transcript.session_id.clone(),
+            trusted: self.trusted,
+            kd,
+            model: self.selected_model().map(String::from),
         }
+    }
+
+    fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
+        ledger::Entry::now(
+            self.agent,
+            self.selected_model().map(String::from),
+            self.directory.clone(),
+            usage,
+        )
     }
 
     fn refresh(&mut self) {
@@ -162,14 +195,7 @@ impl ChatPane {
         }
         self.draft = text_editor::Content::new();
         self.transcript.send(prompt.clone());
-        let request = RunRequest {
-            mode: self.mode,
-            directory: self.directory.clone(),
-            session_id: self.transcript.session_id.clone(),
-            trusted: self.trusted,
-            kd: kd.as_ref().map(|(link, _)| link.clone()),
-            model: self.model.clone(),
-        };
+        let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
         match runner::start(
             self.agent,
@@ -237,12 +263,7 @@ impl ChatPane {
         let Some(dir) = crate::shell::store::state_dir() else {
             return;
         };
-        let entry = ledger::Entry::now(
-            self.agent,
-            self.model.clone(),
-            self.directory.clone(),
-            usage,
-        );
+        let entry = self.ledger_entry(usage);
         if let Err(error) = ledger::append(&dir, &entry) {
             eprintln!("krang-shell: could not write the token ledger: {error}");
         }
@@ -369,37 +390,45 @@ impl ChatPane {
                 self.can_switch_agent()
                     .then(|| message(ChatMessage::NextAgent))
             ),
-            button(
-                text(self.model_label())
+        ];
+        let summary = match self.model_label() {
+            Some(label) => summary.push(
+                button(
+                    text(label)
+                        .size(size::LABEL)
+                        .style(style::inherit)
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding(Padding::from([space::XXS, space::M]))
+                .style(style::quiet)
+                .on_press_maybe(
+                    self.can_switch_model()
+                        .then(|| message(ChatMessage::NextModel)),
+                ),
+            ),
+            None => summary,
+        };
+        let summary = summary
+            .push(
+                button(
+                    text(match (self.agent.has_tools(), self.mode) {
+                        (false, _) => "No tools",
+                        (true, Mode::ReadOnly) => "Read only",
+                        (true, Mode::Edit) => "Can edit files",
+                    })
                     .size(size::LABEL)
                     .style(style::inherit)
-                    .wrapping(text::Wrapping::None)
+                    .wrapping(text::Wrapping::None),
+                )
+                .padding(Padding::from([space::XXS, space::M]))
+                .style(style::quiet)
+                .on_press_maybe(
+                    (self.agent.has_tools() && !self.is_running())
+                        .then(|| message(ChatMessage::ToggleMode)),
+                ),
             )
-            .padding(Padding::from([space::XXS, space::M]))
-            .style(style::quiet)
-            .on_press_maybe(
-                self.can_switch_model()
-                    .then(|| message(ChatMessage::NextModel))
-            ),
-            button(
-                text(match (self.agent.has_tools(), self.mode) {
-                    (false, _) => "No tools",
-                    (true, Mode::ReadOnly) => "Read only",
-                    (true, Mode::Edit) => "Can edit files",
-                })
-                .size(size::LABEL)
-                .style(style::inherit)
-                .wrapping(text::Wrapping::None)
-            )
-            .padding(Padding::from([space::XXS, space::M]))
-            .style(style::quiet)
-            .on_press_maybe(
-                (self.agent.has_tools() && !self.is_running())
-                    .then(|| message(ChatMessage::ToggleMode))
-            ),
-        ]
-        .spacing(space::L)
-        .align_y(iced::Alignment::Center);
+            .spacing(space::L)
+            .align_y(iced::Alignment::Center);
 
         let action = if self.is_running() {
             button(
@@ -545,16 +574,63 @@ mod tests {
             false,
             Transcript::default(),
         );
-        assert_eq!(pane.model_label(), "Default model");
+        assert_eq!(pane.model_label(), Some("Default model"));
         let choices = Agent::Claude.models();
         pane.next_model();
         assert_eq!(pane.model, choices.first().cloned());
         // A chat with a conversation in it may still change model.
         pane.transcript.send(String::from("hi"));
+        pane.run = Some(Run { id: 1, group: 0 });
+        pane.next_model();
+        assert_eq!(pane.model, choices.first().cloned());
+        pane.run = None;
         pane.next_model();
         assert_eq!(pane.model, choices.get(1).cloned());
         pane.transcript = Transcript::default();
         pane.next_agent();
         assert_eq!(pane.model, None);
+    }
+
+    #[test]
+    fn a_model_in_an_unsupported_layout_never_reaches_the_footer_launch_or_ledger() {
+        for agent in [Agent::Local, Agent::Qwen, Agent::Gemini] {
+            let mut pane = ChatPane::new(agent, None, Mode::ReadOnly, false, Transcript::default());
+            pane.set_model(Some(String::from("not-used-by-this-agent")));
+            assert_eq!(
+                pane.stored_model(),
+                Some("not-used-by-this-agent"),
+                "{agent:?}"
+            );
+            assert_eq!(pane.selected_model(), None, "{agent:?}");
+            assert_eq!(pane.model_label(), None, "{agent:?}");
+            assert_eq!(pane.run_request(None).model, None, "{agent:?}");
+            assert_eq!(pane.ledger_entry(Usage::default()).model, None, "{agent:?}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_supported_model_reaches_the_footer_launch_and_ledger() {
+        for (agent, flag, value) in [
+            (Agent::Claude, "--model", "layout-model"),
+            (Agent::Codex, "-c", "model=\"layout-model\""),
+        ] {
+            let mut pane = ChatPane::new(agent, None, Mode::ReadOnly, false, Transcript::default());
+            pane.set_model(Some(String::from(" layout-model ")));
+            assert_eq!(pane.model_label(), Some("layout-model"), "{agent:?}");
+            let request = pane.run_request(None);
+            assert_eq!(request.model.as_deref(), Some("layout-model"), "{agent:?}");
+            assert!(
+                agent
+                    .args(&request)
+                    .windows(2)
+                    .any(|args| args == [flag, value]),
+                "{agent:?}"
+            );
+            assert_eq!(
+                pane.ledger_entry(Usage::default()).model.as_deref(),
+                Some("layout-model"),
+                "{agent:?}"
+            );
+        }
     }
 }
