@@ -442,7 +442,7 @@ impl App {
                 model,
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
-                chat.set_model(model);
+                chat.model = model;
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -575,7 +575,7 @@ impl App {
                 mode: chat.mode,
                 trusted: chat.trusted,
                 transcript: chat.transcript.clone(),
-                model: chat.stored_model().map(String::from),
+                model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
         };

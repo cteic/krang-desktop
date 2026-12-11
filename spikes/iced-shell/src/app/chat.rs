@@ -37,7 +37,7 @@ struct Run {
 pub struct ChatPane {
     pub agent: Agent,
     /// The model to ask for. None leaves the agent on its own default.
-    model: Option<String>,
+    pub(super) model: Option<String>,
     pub directory: Option<String>,
     pub mode: Mode,
     pub trusted: bool,
@@ -124,19 +124,10 @@ impl ChatPane {
         }
     }
 
-    pub fn set_model(&mut self, model: Option<String>) {
-        self.model = model;
-    }
-
-    pub fn stored_model(&self) -> Option<&str> {
-        self.model.as_deref()
-    }
-
     fn selected_model(&self) -> Option<&str> {
         self.agent.models_env()?;
-        self.stored_model()
-            .map(str::trim)
-            .filter(|model| !model.is_empty())
+        let model = self.model.as_deref()?.trim();
+        (!model.is_empty()).then_some(model)
     }
 
     /// The model button's text.
@@ -157,12 +148,8 @@ impl ChatPane {
     }
 
     fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
-        ledger::Entry::now(
-            self.agent,
-            self.selected_model().map(String::from),
-            self.directory.clone(),
-            usage,
-        )
+        let model = self.selected_model().map(String::from);
+        ledger::Entry::now(self.agent, model, self.directory.clone(), usage)
     }
 
     fn refresh(&mut self) {
@@ -369,6 +356,20 @@ impl ChatPane {
         }
 
         let total = usage_line(&self.transcript.total);
+        let control = |label, enabled: bool, action| {
+            button(
+                text(label)
+                    .size(size::LABEL)
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding(Padding::from([space::XXS, space::M]))
+            .style(style::quiet)
+            .on_press_maybe(enabled.then(|| message(action)))
+        };
+        let model = self
+            .model_label()
+            .map(|label| control(label, self.can_switch_model(), ChatMessage::NextModel).into());
         let summary = row![
             text(if total.is_empty() {
                 String::from("Nothing spent in this chat yet.")
@@ -378,57 +379,24 @@ impl ChatPane {
             .size(size::LABEL)
             .style(style::muted)
             .width(Length::Fill),
-            button(
-                text(self.agent.label())
-                    .size(size::LABEL)
-                    .style(style::inherit)
-                    .wrapping(text::Wrapping::None)
-            )
-            .padding(Padding::from([space::XXS, space::M]))
-            .style(style::quiet)
-            .on_press_maybe(
-                self.can_switch_agent()
-                    .then(|| message(ChatMessage::NextAgent))
+            control(
+                self.agent.label(),
+                self.can_switch_agent(),
+                ChatMessage::NextAgent
             ),
-        ];
-        let summary = match self.model_label() {
-            Some(label) => summary.push(
-                button(
-                    text(label)
-                        .size(size::LABEL)
-                        .style(style::inherit)
-                        .wrapping(text::Wrapping::None),
-                )
-                .padding(Padding::from([space::XXS, space::M]))
-                .style(style::quiet)
-                .on_press_maybe(
-                    self.can_switch_model()
-                        .then(|| message(ChatMessage::NextModel)),
-                ),
-            ),
-            None => summary,
-        };
-        let summary = summary
-            .push(
-                button(
-                    text(match (self.agent.has_tools(), self.mode) {
-                        (false, _) => "No tools",
-                        (true, Mode::ReadOnly) => "Read only",
-                        (true, Mode::Edit) => "Can edit files",
-                    })
-                    .size(size::LABEL)
-                    .style(style::inherit)
-                    .wrapping(text::Wrapping::None),
-                )
-                .padding(Padding::from([space::XXS, space::M]))
-                .style(style::quiet)
-                .on_press_maybe(
-                    (self.agent.has_tools() && !self.is_running())
-                        .then(|| message(ChatMessage::ToggleMode)),
-                ),
-            )
-            .spacing(space::L)
-            .align_y(iced::Alignment::Center);
+        ]
+        .extend(model)
+        .push(control(
+            match (self.agent.has_tools(), self.mode) {
+                (false, _) => "No tools",
+                (true, Mode::ReadOnly) => "Read only",
+                (true, Mode::Edit) => "Can edit files",
+            },
+            self.agent.has_tools() && !self.is_running(),
+            ChatMessage::ToggleMode,
+        ))
+        .spacing(space::L)
+        .align_y(iced::Alignment::Center);
 
         let action = if self.is_running() {
             button(
@@ -595,9 +563,9 @@ mod tests {
     fn a_model_in_an_unsupported_layout_never_reaches_the_footer_launch_or_ledger() {
         for agent in [Agent::Local, Agent::Qwen, Agent::Gemini] {
             let mut pane = ChatPane::new(agent, None, Mode::ReadOnly, false, Transcript::default());
-            pane.set_model(Some(String::from("not-used-by-this-agent")));
+            pane.model = Some(String::from("not-used-by-this-agent"));
             assert_eq!(
-                pane.stored_model(),
+                pane.model.as_deref(),
                 Some("not-used-by-this-agent"),
                 "{agent:?}"
             );
@@ -615,7 +583,7 @@ mod tests {
             (Agent::Codex, "-c", "model=\"layout-model\""),
         ] {
             let mut pane = ChatPane::new(agent, None, Mode::ReadOnly, false, Transcript::default());
-            pane.set_model(Some(String::from(" layout-model ")));
+            pane.model = Some(String::from(" layout-model "));
             assert_eq!(pane.model_label(), Some("layout-model"), "{agent:?}");
             let request = pane.run_request(None);
             assert_eq!(request.model.as_deref(), Some("layout-model"), "{agent:?}");
