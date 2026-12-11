@@ -15,6 +15,16 @@ test whether to move off that stack, and its
 
 ## See it
 
+A chat streams a reply beside a terminal and a files pane. The agent is a
+scripted stand-in and the folder is a demo, so the answer is not real:
+
+![A chat pane streams a reply beside a terminal and a files pane](spikes/iced-shell/docs/images/chat-stream.gif)
+
+A script in a terminal pane opens a files pane and a second terminal beside
+itself with `kd`:
+
+![A script opens panes beside itself with kd](spikes/iced-shell/docs/images/kd-tour.gif)
+
 One pane of each kind:
 
 ![One pane of each kind, in the dark theme](spikes/iced-shell/docs/images/workspace-dark.png)
