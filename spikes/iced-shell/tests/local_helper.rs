@@ -33,9 +33,13 @@ impl Drop for Store {
     }
 }
 
-fn run(address: &str, store: &Store) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_krang-shell"))
-        .arg("--local-agent")
+fn run(address: &str, store: &Store, resume: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_krang-shell"));
+    command.arg("--local-agent");
+    if let Some(id) = resume {
+        command.args(["--resume", id]);
+    }
+    let mut child = command
         .env("OLLAMA_HOST", address)
         .env("KRANG_LOCAL_MODEL", MODEL)
         .env("KRANG_STATE_DIR", &store.0)
@@ -66,6 +70,10 @@ fn run(address: &str, store: &Store) -> Output {
 }
 
 fn with_reply(status: &str, body: &str, store: &Store) -> (String, Output) {
+    with_bytes(status, body.as_bytes(), store, None)
+}
+
+fn with_bytes(status: &str, body: &[u8], store: &Store, resume: Option<&str>) -> (String, Output) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback fixture");
     let address = listener.local_addr().expect("fixture address").to_string();
     listener.set_nonblocking(true).expect("nonblocking fixture");
@@ -104,18 +112,27 @@ fn with_reply(status: &str, body: &str, store: &Store) -> (String, Output) {
             }
             let mut request = vec![0; length];
             reader.read_exact(&mut request).expect("read request body");
+            let mut messages = Vec::new();
+            if resume.is_some() {
+                messages.extend([
+                    json!({"role":"user", "content":"first question"}),
+                    json!({"role":"assistant", "content":"first reply"}),
+                ]);
+            }
+            messages.push(json!({"role":"user", "content":PROMPT}));
             assert_eq!(
                 serde_json::from_slice::<Value>(&request).expect("JSON body"),
-                json!({"model": MODEL, "stream": true, "messages": [{"role": "user", "content": PROMPT}]}),
+                json!({"model": MODEL, "stream": true, "messages": messages}),
             );
             write!(
                 socket,
-                "HTTP/1.1 {status}\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len(),
             )
-            .expect("send fake Ollama reply");
+            .expect("send response headers");
+            socket.write_all(body).expect("send fake Ollama reply");
         });
-        let output = run(&address, store);
+        let output = run(&address, store, resume);
         server.join().expect("fixture saw the expected request");
         (address, output)
     })
@@ -144,7 +161,7 @@ fn a_closed_endpoint_has_a_recovery_step_and_no_fallback() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a loopback port");
     let address = listener.local_addr().expect("loopback address").to_string();
     drop(listener);
-    let error = failed(run(&address, &store), &store);
+    let error = failed(run(&address, &store, None), &store);
     assert!(error.contains(&address), "{error}");
     assert!(error.contains("Start Ollama"), "{error}");
     assert!(error.contains("does not fall back"), "{error}");
@@ -217,4 +234,97 @@ fn the_configured_local_model_still_streams_and_saves_the_chat() {
     let file = store.0.join("local-chats").join(format!("{session}.json"));
     let contents = std::fs::read_to_string(file).expect("saved chat");
     assert!(contents.contains(PROMPT) && contents.contains("Local reply"));
+}
+
+fn incomplete_keeps_prior_turn(body: &[u8], expected_error: &str) {
+    let store = Store::new();
+    let dir = store.0.join("local-chats");
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("existing.json");
+    let prior = br#"{ "messages": [
+        {"role":"user","content":"first question"},
+        {"role":"assistant","content":"first reply"}
+    ] }"#;
+    std::fs::write(&file, prior).unwrap();
+    let (_, output) = with_bytes("200 OK", body, &store, Some("existing"));
+    assert_eq!(std::fs::read(file).unwrap(), prior);
+    assert_eq!(output.status.code(), Some(1));
+    let events = events(&output);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0], json!({"type":"session","id":"existing"}));
+    assert_eq!(events[1]["type"], "error");
+    let message = events[1]["message"].as_str().unwrap();
+    assert!(message.contains(expected_error), "{message}");
+}
+
+#[test]
+fn thinking_only_preserves_the_previous_conversation() {
+    incomplete_keeps_prior_turn(
+        b"{\"message\":{\"thinking\":\"scratch\",\"content\":\"\"},\"done\":false}\n{\"done\":true}\n",
+        "no visible answer",
+    );
+}
+
+#[test]
+fn whitespace_only_preserves_the_previous_conversation() {
+    incomplete_keeps_prior_turn(
+        b"{\"message\":{\"content\":\" \\t\"},\"done\":false}\n{\"message\":{\"content\":\"\\n\"},\"done\":true}\n",
+        "no visible answer",
+    );
+}
+
+#[test]
+fn an_unreadable_stream_is_a_read_error() {
+    incomplete_keeps_prior_turn(b"{\"done\":false}\n\xff\n", "read Ollama's reply");
+}
+
+#[test]
+fn an_unfinished_stream_reports_missing_completion() {
+    incomplete_keeps_prior_turn(b"{\"done\":false}\n", "ended before it was done");
+}
+
+#[test]
+fn thinking_is_private_and_visible_chunks_keep_their_spacing() {
+    let store = Store::new();
+    let body = concat!(
+        "{\"message\":{\"thinking\":\"scratch\"},\"done\":false}\n",
+        "{\"message\":{\"content\":\"  \"},\"done\":false}\n",
+        "{\"message\":{\"content\":\"visible\",\"thinking\":\"scratch\"},\"done\":false}\n",
+        "{\"message\":{\"content\":\" reply \"},\"done\":true,\"prompt_eval_count\":6,\"eval_count\":3}\n"
+    );
+    let (_, output) = with_reply("200 OK", body, &store);
+    assert!(output.status.success());
+    let events = events(&output);
+    assert_eq!(events[1], json!({"type":"delta","text":"  visible"}));
+    assert_eq!(events[2], json!({"type":"delta","text":" reply "}));
+    assert_eq!(events[3], json!({"type":"text","text":"  visible reply "}));
+    assert_eq!(
+        events[4],
+        json!({"type":"done","input_tokens":6,"output_tokens":3})
+    );
+    assert_eq!(events.len(), 5);
+    let session = events[0]["id"].as_str().unwrap();
+    let file = store.0.join("local-chats").join(format!("{session}.json"));
+    let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"messages":[
+            {"role":"user","content":PROMPT},{"role":"assistant","content":"  visible reply "}
+        ]})
+    );
+}
+
+#[test]
+fn a_terminal_frame_can_carry_the_whole_answer() {
+    let store = Store::new();
+    let (_, output) = with_reply(
+        "200 OK",
+        r#"{"message":{"content":"terminal"},"done":true}"#,
+        &store,
+    );
+    assert!(output.status.success());
+    let events = events(&output);
+    assert_eq!(events[1], json!({"type":"delta","text":"terminal"}));
+    assert_eq!(events[2], json!({"type":"text","text":"terminal"}));
+    assert_eq!(events[3]["type"], "done");
 }

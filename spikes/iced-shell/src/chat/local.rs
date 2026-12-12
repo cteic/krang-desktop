@@ -173,6 +173,7 @@ pub enum Piece {
     Done {
         input: Option<u64>,
         output: Option<u64>,
+        text: Option<String>,
     },
     Error(String),
     Nothing,
@@ -185,16 +186,19 @@ pub fn read_piece(line: &str) -> Piece {
     if let Some(error) = str_at(&value, "error") {
         return Piece::Error(error.to_string());
     }
+    let text = value
+        .pointer("/message/content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
     if value.get("done").and_then(Value::as_bool) == Some(true) {
         return Piece::Done {
             input: value.get("prompt_eval_count").and_then(Value::as_u64),
             output: value.get("eval_count").and_then(Value::as_u64),
+            text,
         };
     }
-    match value.pointer("/message/content").and_then(Value::as_str) {
-        Some(text) if !text.is_empty() => Piece::Text(text.to_string()),
-        _ => Piece::Nothing,
-    }
+    text.map(Piece::Text).unwrap_or(Piece::Nothing)
 }
 
 /// A session id is a file name, so it may hold only these characters.
@@ -330,6 +334,16 @@ fn connect(host: &Host) -> Option<TcpStream> {
         .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
 }
 
+fn append_reply(reply: &mut String, started: &mut bool, text: &str) {
+    reply.push_str(text);
+    if *started {
+        emit(json!({ "type": "delta", "text": text }));
+    } else if !text.trim().is_empty() {
+        *started = true;
+        emit(json!({ "type": "delta", "text": reply.as_str() }));
+    }
+}
+
 /// Runs one turn and prints its events. Returns the process exit code.
 pub fn run_helper(args: &[String]) -> i32 {
     let session = match args {
@@ -392,12 +406,12 @@ pub fn run_helper(args: &[String]) -> i32 {
     }
 
     let mut reply = String::new();
+    let mut started = false;
     // The last line that ends the reply: done, or an error.
     let mut outcome = Piece::Nothing;
     let read = read_body_lines(&mut reader, chunked, |line| match read_piece(line) {
         Piece::Text(text) => {
-            emit(json!({ "type": "delta", "text": text }));
-            reply.push_str(&text);
+            append_reply(&mut reply, &mut started, &text);
             true
         }
         Piece::Nothing => true,
@@ -410,10 +424,21 @@ pub fn run_helper(args: &[String]) -> i32 {
         return fail(error);
     }
     match outcome {
-        Piece::Done { input, output } => {
-            if !reply.is_empty() {
-                emit(json!({ "type": "text", "text": reply }));
+        Piece::Done {
+            input,
+            output,
+            text,
+        } => {
+            if let Some(text) = text {
+                append_reply(&mut reply, &mut started, &text);
             }
+            if !started {
+                return fail(format!(
+                    "Ollama at {} finished with no visible answer from {model:?}. Retry the turn or try another installed model.",
+                    host.url()
+                ));
+            }
+            emit(json!({ "type": "text", "text": reply }));
             conversation.messages.push(ChatMessage {
                 role: "assistant".into(),
                 content: reply,
@@ -565,7 +590,8 @@ mod tests {
             ),
             Piece::Done {
                 input: Some(14),
-                output: Some(2)
+                output: Some(2),
+                text: None,
             }
         );
         assert_eq!(
