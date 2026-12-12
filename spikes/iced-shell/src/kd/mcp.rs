@@ -205,7 +205,7 @@ fn schema(name: &str) -> Value {
         ),
         "kd_chat" => (
             json!({
-                "agent": { "type": "string", "description": "The agent to run, such as claude or codex. The default is claude." },
+                "agent": { "type": "string", "description": "The agent to run: local, qwen, claude, codex or gemini. Defaults to local (text only, via Ollama)." },
                 "directory": { "type": "string", "description": "Where the agent works. The default is where kd mcp runs." },
                 "down": down_property(),
             }),
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(
             map("kd_chat", json!({ "down": true })),
             Ok(Command::Chat {
-                agent: Agent::Claude,
+                agent: Agent::Local,
                 directory: Some(String::from("/work/demo")),
                 down: true
             })
