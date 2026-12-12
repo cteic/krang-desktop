@@ -39,6 +39,13 @@ pub fn args(request: &RunRequest) -> Vec<String> {
         }
         args.extend(["-s".into(), sandbox.into()]);
     }
+    if let Some(model) = &request.model {
+        // A config override, not `-m`, so a resumed session takes it too.
+        args.extend([
+            "-c".into(),
+            format!("model={}", serde_json::Value::from(model.as_str())),
+        ]);
+    }
     if let Some(kd) = &request.kd {
         args.extend(kd_config(kd));
     }
@@ -196,6 +203,7 @@ mod tests {
                 cli: String::from("/run/kd"),
                 safe: true,
             }),
+            model: None,
         };
         let args = args(&request);
         let has = |setting: &str| args.iter().any(|arg| arg == setting);
@@ -221,6 +229,7 @@ mod tests {
             session_id: None,
             trusted: false,
             kd: None,
+            model: None,
         };
         assert_eq!(
             args(&first).join(" "),
@@ -234,6 +243,30 @@ mod tests {
         assert_eq!(
             args(&next).join(" "),
             "exec resume t1 --json --skip-git-repo-check -c sandbox_mode=\"workspace-write\" -"
+        );
+    }
+
+    #[test]
+    fn a_chosen_model_is_set_on_a_first_message_and_a_resume() {
+        let first = RunRequest {
+            mode: Mode::ReadOnly,
+            directory: Some("/w".into()),
+            session_id: None,
+            trusted: false,
+            kd: None,
+            model: Some(String::from("gpt-x")),
+        };
+        assert_eq!(
+            args(&first).join(" "),
+            "exec --json --skip-git-repo-check -C /w -s read-only -c model=\"gpt-x\" -"
+        );
+        let next = RunRequest {
+            session_id: Some("t1".into()),
+            ..first
+        };
+        assert_eq!(
+            args(&next).join(" "),
+            "exec resume t1 --json --skip-git-repo-check -c sandbox_mode=\"read-only\" -c model=\"gpt-x\" -"
         );
     }
 

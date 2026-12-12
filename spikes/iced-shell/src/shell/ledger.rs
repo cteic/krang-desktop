@@ -20,16 +20,25 @@ pub struct Entry {
     /// Seconds since the Unix epoch, when the turn ended.
     pub at: u64,
     pub agent: Agent,
+    /// The model the chat asked for. None is the agent's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
     pub usage: Usage,
 }
 
 impl Entry {
-    pub fn now(agent: Agent, directory: Option<String>, usage: Usage) -> Self {
+    pub fn now(
+        agent: Agent,
+        model: Option<String>,
+        directory: Option<String>,
+        usage: Usage,
+    ) -> Self {
         Self {
             at: now_seconds(),
             agent,
+            model,
             directory,
             usage,
         }
@@ -188,6 +197,7 @@ mod tests {
         Entry {
             at,
             agent,
+            model: None,
             directory: None,
             usage,
         }

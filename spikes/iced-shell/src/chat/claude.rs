@@ -43,6 +43,9 @@ pub fn args(request: &RunRequest) -> Vec<String> {
     ]
     .map(String::from)
     .to_vec();
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
     if !request.trusted {
         // Print mode skips the workspace trust question, so this stands in
         // for it: the directory's own settings stay out until the person says yes.
@@ -260,7 +263,27 @@ mod tests {
             session_id: session.map(String::from),
             trusted,
             kd: None,
+            model: None,
         }
+    }
+
+    #[test]
+    fn a_chosen_model_is_asked_for_and_survives_a_resume() {
+        let chosen = RunRequest {
+            model: Some(String::from("haiku")),
+            ..request(Mode::Edit, Some("s1"), true)
+        };
+        let args = args(&chosen);
+        let at = args.iter().position(|arg| arg == "--model");
+        assert_eq!(
+            at.and_then(|at| args.get(at + 1)).map(String::as_str),
+            Some("haiku")
+        );
+        // `--allowedTools` takes every word up to the next flag.
+        let allowed = args.iter().position(|arg| arg == "--allowedTools");
+        assert!(at < allowed, "{args:?}");
+        assert!(args.ends_with(&[String::from("--resume"), String::from("s1")]));
+        assert!(!super::args(&request(Mode::Edit, None, true)).contains(&String::from("--model")));
     }
 
     #[test]
