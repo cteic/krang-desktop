@@ -9,7 +9,8 @@ tone_instructions: >-
 reviews:
   profile: chill
   request_changes_workflow: false
-  high_level_summary: true
+  # The author writes the PR description, so CodeRabbit adds nothing to it.
+  high_level_summary: false
   collapse_walkthrough: true
   sequence_diagrams: false
   poem: false
@@ -21,10 +22,12 @@ reviews:
     # not trigger another: comment `@coderabbitai review` to ask for one. This
     # keeps the review quota for new PRs.
     auto_incremental_review: false
-    # Both, deliberately. `dev` is the integration branch, but `hotfix/*`
-    # branches off `main` and those PRs go straight to production, the
-    # last place to skip a review.
-    base_branches: [dev, main]
+    # BEGIN repo-specific auto_review (keys under auto_review; a repo without this region gets the lines below)
+    # Every base branch, so a stacked PR (one feature branch on another)
+    # gets its review too, not only PRs into `dev` and `main`. A `hotfix/*`
+    # PR goes straight to `main` and production, the last place to skip one.
+    base_branches: ['.*']
+    # END repo-specific auto_review
   path_filters:
     - '!**/pnpm-lock.yaml'
     - '!**/package-lock.json'
@@ -32,6 +35,8 @@ reviews:
     - '!**/.next/**'
     - '!**/.turbo/**'
     - '!**/*.snap'
+    # BEGIN repo-specific path_filters (extra path_filters entries)
+    # END repo-specific path_filters
   path_instructions:
     - path: '**/*.{ts,tsx}'
       instructions: >-
@@ -78,8 +83,29 @@ reviews:
         For CI workflows, flag actions pinned to a mutable tag rather than a
         commit SHA, secrets echoed into logs or step outputs, and
         `pull_request_target` used with a checkout of untrusted head code.
-    # BEGIN repo-specific (extra path_instructions items only; the drift check ignores this region)
-    # END repo-specific
+    # BEGIN repo-specific path_instructions (extra path_instructions items)
+    # END repo-specific path_instructions
+  # Bots never commit to cteic branches: every commit is authored by a
+  # person. Each finishing touch below can push a commit or open a pull
+  # request, and each is on by default, so the base turns them all off.
+  # Reviews and inline suggestions are unaffected.
+  finishing_touches:
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    simplify:
+      enabled: false
+    unit_tests:
+      enabled: false
+  # Off by default today. Set here so a change of default cannot approve a
+  # pull request without a person.
+  auto_approvals:
+    enabled: false
+  # BEGIN repo-specific reviews (extra keys under reviews, such as pre_merge_checks)
+  # END repo-specific reviews
   tools:
     gitleaks:
       enabled: true
@@ -90,3 +116,5 @@ chat:
 knowledge_base:
   learnings:
     scope: local
+  # BEGIN repo-specific knowledge_base (extra keys under knowledge_base, such as code_guidelines)
+  # END repo-specific knowledge_base
