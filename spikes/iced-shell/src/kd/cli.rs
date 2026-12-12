@@ -162,7 +162,7 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Parsed, String> {
             let at = args.iter().position(|arg| arg == "--agent");
             let named = at.and_then(|at| args.get(at + 1)).map(String::as_str);
             let agent = match (at, named.and_then(Agent::from_name)) {
-                (None, _) => Agent::Claude,
+                (None, _) => Agent::Local,
                 (Some(_), Some(agent)) => agent,
                 (Some(_), None) => {
                     return Err(String::from(
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(
             sent("chat"),
             Some(Command::Chat {
-                agent: Agent::Claude,
+                agent: Agent::Local,
                 directory: Some(String::from("/work/demo")),
                 down: false
             })
@@ -436,6 +436,13 @@ mod tests {
                 down: false
             })
         );
+        assert!(matches!(
+            sent("chat --agent claude"),
+            Some(Command::Chat {
+                agent: Agent::Claude,
+                ..
+            })
+        ));
         assert!(parsed("chat --agent").is_err());
         assert!(parsed("chat --agent gpt").is_err());
     }
