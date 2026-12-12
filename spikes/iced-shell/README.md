@@ -142,8 +142,9 @@ which keeps the folder's own context files, hooks and MCP servers out.
 Local sends the conversation to Ollama's `/api/chat` with streaming on,
 over plain http with no extra dependency. It costs nothing, and the pane
 shows its tokens at $0. It keeps each conversation in
-`local-chats/<session>.json` in the state folder below. If Ollama is not
-listening, the chat shows "Ollama is not running at ..." as a failed run.
+`local-chats/<session>.json` in the state folder below. If the connection or
+model is wrong, the pane shows what to check instead of switching to a hosted
+model. See [how to import a downloaded GGUF](docs/local-model-setup.md).
 
 | Variable            | What it sets                                  | Default                  |
 | ------------------- | --------------------------------------------- | ------------------------ |

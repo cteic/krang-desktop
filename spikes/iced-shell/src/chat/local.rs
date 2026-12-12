@@ -362,7 +362,10 @@ pub fn run_helper(args: &[String]) -> i32 {
     });
 
     let Some(mut stream) = connect(&host) else {
-        return fail(format!("Ollama is not running at {}", host.url()));
+        return fail(format!(
+            "Cannot reach Ollama at {}. Start Ollama at that address, then retry. This pane does not fall back to a hosted model.",
+            host.url()
+        ));
     };
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     if let Err(error) = stream.write_all(&chat_request(&host, &model, &conversation.messages)) {
@@ -373,6 +376,20 @@ pub fn run_helper(args: &[String]) -> i32 {
         Ok(head) => head,
         Err(error) => return fail(error),
     };
+
+    if code != 200 {
+        // A non-success response can explain the setup issue, but must not
+        // emit chat text or be recorded as a successful turn.
+        let _ = reader.get_mut().set_read_timeout(Some(CONNECT_TIMEOUT));
+        let mut error = None;
+        let _ = read_body_lines(&mut reader, chunked, |line| {
+            if let Piece::Error(message) = read_piece(line) {
+                error = Some(message);
+            }
+            line.trim().is_empty()
+        });
+        return fail(response_error(&host, &model, code, error.as_deref()));
+    }
 
     let mut reply = String::new();
     // The last line that ends the reply: done, or an error.
@@ -407,9 +424,28 @@ pub fn run_helper(args: &[String]) -> i32 {
             emit(json!({ "type": "done", "input_tokens": input, "output_tokens": output }));
             0
         }
-        Piece::Error(error) => fail(format!("Ollama: {error}")),
-        _ if code != 200 => fail(format!("Ollama answered with HTTP {code}")),
+        Piece::Error(error) => fail(format!("Ollama at {}: {error}", host.url())),
         _ => fail(String::from("Ollama's reply ended before it was done")),
+    }
+}
+
+fn response_error(host: &Host, model: &str, code: u16, error: Option<&str>) -> String {
+    match (code, error) {
+        (404, Some(message)) if message.starts_with("model ") && message.contains("not found") => {
+            format!(
+                "Ollama at {} cannot find the model {model:?}. Check `ollama list` for the Ollama host, import your GGUF if needed, then set KRANG_LOCAL_MODEL to the installed tag and restart Krang.",
+                host.url()
+            )
+        }
+        (404, _) => format!(
+            "No Ollama chat endpoint at {}/api/chat (HTTP 404). Point OLLAMA_HOST at Ollama. A server that only offers /v1 will not work in this pane.",
+            host.url()
+        ),
+        (_, Some(error)) => format!(
+            "Ollama at {} answered with HTTP {code}: {error}",
+            host.url()
+        ),
+        _ => format!("Ollama at {} answered with HTTP {code}", host.url()),
     }
 }
 
