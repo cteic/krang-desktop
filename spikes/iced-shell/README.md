@@ -142,8 +142,9 @@ which keeps the folder's own context files, hooks and MCP servers out.
 Local sends the conversation to Ollama's `/api/chat` with streaming on,
 over plain http with no extra dependency. It costs nothing, and the pane
 shows its tokens at $0. It keeps each conversation in
-`local-chats/<session>.json` in the state folder below. If Ollama is not
-listening, the chat shows "Ollama is not running at ..." as a failed run.
+`local-chats/<session>.json` in the state folder below. If the connection or
+model is wrong, the pane shows what to check instead of switching to a hosted
+model. See [how to import a downloaded GGUF](docs/local-model-setup.md).
 
 | Variable            | What it sets                                  | Default                  |
 | ------------------- | --------------------------------------------- | ------------------------ |
@@ -283,7 +284,7 @@ always matches the app.
 | `kd view <path> [--down]` | Opens a file in an editor, or a folder in a files pane | `kd view src/main.rs` |
 | `kd web <url-or-path> [--down]` | Opens a web pane | `kd web http://localhost:3000` |
 | `kd term [dir] [--down] [-- command...]` | Opens a terminal, and types a first command into it | `kd term api -- pnpm dev` |
-| `kd chat [--agent claude\|codex\|gemini\|qwen\|local] [dir] [--down]` | Opens a chat pane | `kd chat --agent codex` |
+| `kd chat [--agent claude\|codex\|gemini\|qwen\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
 | `kd mcp` | Serves these commands as MCP tools on standard input and output | `claude mcp add krang -- kd mcp` |

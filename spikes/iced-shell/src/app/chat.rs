@@ -38,6 +38,8 @@ pub struct ChatPane {
     pub agent: Agent,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
+    local_default: String,
+    local_choices: Vec<String>,
     pub directory: Option<String>,
     pub mode: Mode,
     pub trusted: bool,
@@ -71,9 +73,19 @@ impl ChatPane {
         trusted: bool,
         transcript: Transcript,
     ) -> Self {
+        let local_default = crate::chat::local::configured_model();
+        let configured = std::env::var(crate::chat::local::ENV_MODELS).ok();
+        let mut local_choices = Vec::new();
+        for tag in crate::chat::models_from(configured.as_deref(), &[]) {
+            if tag != local_default && !local_choices.contains(&tag) {
+                local_choices.push(tag);
+            }
+        }
         let mut pane = Self {
             agent,
             model: None,
+            local_default,
+            local_choices,
             directory,
             mode,
             trusted,
@@ -115,25 +127,44 @@ impl ChatPane {
     /// Whether the model can change: the agent offers a list and no reply
     /// is streaming. A session keeps going on the new model.
     pub fn can_switch_model(&self) -> bool {
-        !self.is_running() && !self.agent.models().is_empty()
+        !self.is_running() && !self.model_choices().is_empty()
+    }
+
+    fn model_choices(&self) -> Vec<String> {
+        if self.agent == Agent::Local {
+            return self.local_choices.clone();
+        }
+        self.agent.models()
     }
 
     pub fn next_model(&mut self) {
         if self.can_switch_model() {
-            self.model = crate::chat::next_model(self.selected_model(), &self.agent.models());
+            self.model = crate::chat::next_model(self.selected_model(), &self.model_choices());
         }
     }
 
     fn selected_model(&self) -> Option<&str> {
-        self.agent.models_env()?;
         let model = self.model.as_deref()?.trim();
+        if self.agent == Agent::Local {
+            return self
+                .local_choices
+                .iter()
+                .any(|tag| tag == model)
+                .then_some(model);
+        }
+        self.agent.models_env()?;
         (!model.is_empty()).then_some(model)
+    }
+
+    fn runtime_model(&self) -> Option<&str> {
+        self.selected_model()
+            .or((self.agent == Agent::Local).then_some(self.local_default.as_str()))
     }
 
     /// The model button's text.
     fn model_label(&self) -> Option<&str> {
-        self.selected_model()
-            .or_else(|| (!self.agent.models().is_empty()).then_some("Default model"))
+        self.runtime_model()
+            .or_else(|| (!self.model_choices().is_empty()).then_some("Default model"))
     }
 
     fn run_request(&self, kd: Option<KdLink>) -> RunRequest {
@@ -143,12 +174,12 @@ impl ChatPane {
             session_id: self.transcript.session_id.clone(),
             trusted: self.trusted,
             kd,
-            model: self.selected_model().map(String::from),
+            model: self.runtime_model().map(String::from),
         }
     }
 
     fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
-        let model = self.selected_model().map(String::from);
+        let model = self.runtime_model().map(String::from);
         ledger::Entry::now(self.agent, model, self.directory.clone(), usage)
     }
 
@@ -561,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_model_in_an_unsupported_layout_never_reaches_the_footer_launch_or_ledger() {
-        for agent in [Agent::Local, Agent::Qwen, Agent::Gemini] {
+        for agent in [Agent::Qwen, Agent::Gemini] {
             let mut pane = ChatPane::new(agent, None, Mode::ReadOnly, false, Transcript::default());
             pane.model = Some(String::from("not-used-by-this-agent"));
             assert_eq!(
@@ -574,6 +605,47 @@ mod tests {
             assert_eq!(pane.run_request(None).model, None, "{agent:?}");
             assert_eq!(pane.ledger_entry(Usage::default()).model, None, "{agent:?}");
         }
+    }
+
+    #[test]
+    fn local_choices_keep_the_label_resume_and_request_in_sync() {
+        let mut pane = ChatPane::new(
+            Agent::Local,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        pane.local_default = "qwen:9b".into();
+        pane.local_choices = vec!["deepseek:8b".into()];
+        pane.model = Some("old-unused-layout-hint".into());
+        pane.transcript.session_id = Some("local-1-2".into());
+        assert_eq!(pane.selected_model(), None);
+        assert_eq!(pane.model_label(), Some("qwen:9b"));
+        assert_eq!(pane.run_request(None).model.as_deref(), Some("qwen:9b"));
+        pane.next_model();
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+        let request = pane.run_request(None);
+        assert_eq!(
+            Agent::Local.args(&request),
+            [
+                "--local-agent",
+                "--resume",
+                "local-1-2",
+                "--model",
+                "deepseek:8b"
+            ]
+        );
+        assert_eq!(
+            pane.ledger_entry(Usage::default()).model.as_deref(),
+            Some("deepseek:8b")
+        );
+        pane.run = Some(Run { id: 1, group: 0 });
+        pane.next_model();
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+        pane.run = None;
+        pane.next_model();
+        assert_eq!(pane.model_label(), Some("qwen:9b"));
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_MODEL: &str = "qwen3.5:9b-q8_0";
 pub const ENV_HOST: &str = "OLLAMA_HOST";
 pub const ENV_MODEL: &str = "KRANG_LOCAL_MODEL";
+pub const ENV_MODELS: &str = "KRANG_LOCAL_MODELS";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Loading a large model can take minutes before the first word.
@@ -45,7 +46,18 @@ pub fn args(request: &RunRequest) -> Vec<String> {
     if let Some(session) = &request.session_id {
         args.extend(["--resume".into(), session.clone()]);
     }
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
     args
+}
+
+pub fn configured_model() -> String {
+    std::env::var(ENV_MODEL)
+        .ok()
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty())
+        .unwrap_or_else(|| DEFAULT_MODEL.to_string())
 }
 
 /// Reads one line the helper printed.
@@ -173,6 +185,7 @@ pub enum Piece {
     Done {
         input: Option<u64>,
         output: Option<u64>,
+        text: Option<String>,
     },
     Error(String),
     Nothing,
@@ -185,16 +198,19 @@ pub fn read_piece(line: &str) -> Piece {
     if let Some(error) = str_at(&value, "error") {
         return Piece::Error(error.to_string());
     }
+    let text = value
+        .pointer("/message/content")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
     if value.get("done").and_then(Value::as_bool) == Some(true) {
         return Piece::Done {
             input: value.get("prompt_eval_count").and_then(Value::as_u64),
             output: value.get("eval_count").and_then(Value::as_u64),
+            text,
         };
     }
-    match value.pointer("/message/content").and_then(Value::as_str) {
-        Some(text) if !text.is_empty() => Piece::Text(text.to_string()),
-        _ => Piece::Nothing,
-    }
+    text.map(Piece::Text).unwrap_or(Piece::Nothing)
 }
 
 /// A session id is a file name, so it may hold only these characters.
@@ -330,21 +346,43 @@ fn connect(host: &Host) -> Option<TcpStream> {
         .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
 }
 
+fn append_reply(reply: &mut String, started: &mut bool, text: &str) {
+    reply.push_str(text);
+    if *started {
+        emit(json!({ "type": "delta", "text": text }));
+    } else if !text.trim().is_empty() {
+        *started = true;
+        emit(json!({ "type": "delta", "text": reply.as_str() }));
+    }
+}
+
 /// Runs one turn and prints its events. Returns the process exit code.
 pub fn run_helper(args: &[String]) -> i32 {
-    let session = match args {
-        [] => new_session(),
-        [flag, id] if flag == "--resume" && valid_session(id) => id.clone(),
-        _ => return fail(format!("{HELPER_FLAG} takes only --resume <session>")),
+    let (session, selected_model) = match args {
+        [] => (new_session(), None),
+        [flag, id] if flag == "--resume" && valid_session(id) => (id.clone(), None),
+        [flag, model] if flag == "--model" && !model.trim().is_empty() => {
+            (new_session(), Some(model))
+        }
+        [resume, id, flag, model]
+            if resume == "--resume"
+                && valid_session(id)
+                && flag == "--model"
+                && !model.trim().is_empty() =>
+        {
+            (id.clone(), Some(model))
+        }
+        _ => {
+            return fail(format!(
+                "{HELPER_FLAG} takes [--resume <session>] [--model <tag>]"
+            ));
+        }
     };
     let host = match Host::parse(std::env::var(ENV_HOST).ok().as_deref()) {
         Ok(host) => host,
         Err(error) => return fail(error),
     };
-    let model = std::env::var(ENV_MODEL)
-        .ok()
-        .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+    let model = selected_model.map_or_else(configured_model, |tag| tag.trim().to_owned());
     let Some(state) = crate::shell::store::state_dir() else {
         return fail(String::from("There is no folder to keep the chat in"));
     };
@@ -362,7 +400,10 @@ pub fn run_helper(args: &[String]) -> i32 {
     });
 
     let Some(mut stream) = connect(&host) else {
-        return fail(format!("Ollama is not running at {}", host.url()));
+        return fail(format!(
+            "Cannot reach Ollama at {}. Start Ollama at that address, then retry. This pane does not fall back to a hosted model.",
+            host.url()
+        ));
     };
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     if let Err(error) = stream.write_all(&chat_request(&host, &model, &conversation.messages)) {
@@ -374,13 +415,27 @@ pub fn run_helper(args: &[String]) -> i32 {
         Err(error) => return fail(error),
     };
 
+    if code != 200 {
+        // A non-success response can explain the setup issue, but must not
+        // emit chat text or be recorded as a successful turn.
+        let _ = reader.get_mut().set_read_timeout(Some(CONNECT_TIMEOUT));
+        let mut error = None;
+        let _ = read_body_lines(&mut reader, chunked, |line| {
+            if let Piece::Error(message) = read_piece(line) {
+                error = Some(message);
+            }
+            line.trim().is_empty()
+        });
+        return fail(response_error(&host, &model, code, error.as_deref()));
+    }
+
     let mut reply = String::new();
+    let mut started = false;
     // The last line that ends the reply: done, or an error.
     let mut outcome = Piece::Nothing;
     let read = read_body_lines(&mut reader, chunked, |line| match read_piece(line) {
         Piece::Text(text) => {
-            emit(json!({ "type": "delta", "text": text }));
-            reply.push_str(&text);
+            append_reply(&mut reply, &mut started, &text);
             true
         }
         Piece::Nothing => true,
@@ -393,10 +448,21 @@ pub fn run_helper(args: &[String]) -> i32 {
         return fail(error);
     }
     match outcome {
-        Piece::Done { input, output } => {
-            if !reply.is_empty() {
-                emit(json!({ "type": "text", "text": reply }));
+        Piece::Done {
+            input,
+            output,
+            text,
+        } => {
+            if let Some(text) = text {
+                append_reply(&mut reply, &mut started, &text);
             }
+            if !started {
+                return fail(format!(
+                    "Ollama at {} finished with no visible answer from {model:?}. Retry the turn or try another installed model.",
+                    host.url()
+                ));
+            }
+            emit(json!({ "type": "text", "text": reply }));
             conversation.messages.push(ChatMessage {
                 role: "assistant".into(),
                 content: reply,
@@ -407,9 +473,28 @@ pub fn run_helper(args: &[String]) -> i32 {
             emit(json!({ "type": "done", "input_tokens": input, "output_tokens": output }));
             0
         }
-        Piece::Error(error) => fail(format!("Ollama: {error}")),
-        _ if code != 200 => fail(format!("Ollama answered with HTTP {code}")),
+        Piece::Error(error) => fail(format!("Ollama at {}: {error}", host.url())),
         _ => fail(String::from("Ollama's reply ended before it was done")),
+    }
+}
+
+fn response_error(host: &Host, model: &str, code: u16, error: Option<&str>) -> String {
+    match (code, error) {
+        (404, Some(message)) if message.starts_with("model ") && message.contains("not found") => {
+            format!(
+                "Ollama at {} cannot find the model {model:?}. Check `ollama list` for the Ollama host, import your GGUF if needed, then set KRANG_LOCAL_MODEL to the installed tag and restart Krang.",
+                host.url()
+            )
+        }
+        (404, _) => format!(
+            "No Ollama chat endpoint at {}/api/chat (HTTP 404). Point OLLAMA_HOST at Ollama. A server that only offers /v1 will not work in this pane.",
+            host.url()
+        ),
+        (_, Some(error)) => format!(
+            "Ollama at {} answered with HTTP {code}: {error}",
+            host.url()
+        ),
+        _ => format!("Ollama at {} answered with HTTP {code}", host.url()),
     }
 }
 
@@ -434,6 +519,20 @@ mod tests {
             ..first
         };
         assert_eq!(args(&next), ["--local-agent", "--resume", "local-1-2"]);
+        let choice = RunRequest {
+            model: Some("example:8b".into()),
+            ..next
+        };
+        assert_eq!(
+            args(&choice),
+            [
+                "--local-agent",
+                "--resume",
+                "local-1-2",
+                "--model",
+                "example:8b"
+            ]
+        );
     }
 
     #[test]
@@ -529,7 +628,8 @@ mod tests {
             ),
             Piece::Done {
                 input: Some(14),
-                output: Some(2)
+                output: Some(2),
+                text: None,
             }
         );
         assert_eq!(
