@@ -122,10 +122,68 @@ impl Agent {
         self != Agent::Local
     }
 
+    /// The variable that lists the models the chat pane's picker offers.
+    pub fn models_env(self) -> Option<&'static str> {
+        match self {
+            Agent::Claude => Some("KRANG_CLAUDE_MODELS"),
+            Agent::Codex => Some("KRANG_CODEX_MODELS"),
+            // Gemini has no picker yet; Qwen Code and Local take their
+            // Ollama model from `KRANG_QWEN_MODEL` and `KRANG_LOCAL_MODEL`.
+            Agent::Gemini | Agent::Qwen | Agent::Local => None,
+        }
+    }
+
+    /// The models the picker offers when the variable is not set. Claude
+    /// Code takes these aliases and maps them to its current models. Codex
+    /// model names change too often to fix here, so it offers none.
+    pub fn default_models(self) -> &'static [&'static str] {
+        match self {
+            Agent::Claude => &["haiku", "sonnet", "opus"],
+            _ => &[],
+        }
+    }
+
+    /// The models the picker offers, read from the agent's variable.
+    pub fn models(self) -> Vec<String> {
+        let listed = self.models_env().and_then(|name| std::env::var(name).ok());
+        models_from(listed.as_deref(), self.default_models())
+    }
+
     /// Whether the app hands the agent the `kd` MCP server. Gemini CLI has
     /// no flag for a server, only its settings files, so it gets none yet.
     pub fn takes_kd(self) -> bool {
         matches!(self, Agent::Claude | Agent::Codex | Agent::Qwen)
+    }
+}
+
+/// The models a picker offers: a comma-separated list when one is given
+/// and not empty, else the fallback.
+pub fn models_from(listed: Option<&str>, fallback: &[&str]) -> Vec<String> {
+    let listed: Vec<String> = listed
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect();
+    if listed.is_empty() {
+        fallback.iter().map(|name| String::from(*name)).collect()
+    } else {
+        listed
+    }
+}
+
+/// The model after `current` in `choices`. The agent's own default comes
+/// before the first choice and after the last, and a model that is not in
+/// the list moves to the default.
+pub fn next_model(current: Option<&str>, choices: &[String]) -> Option<String> {
+    match current {
+        None => choices.first().cloned(),
+        Some(model) => choices
+            .iter()
+            .position(|choice| choice == model)
+            .and_then(|at| choices.get(at + 1))
+            .cloned(),
     }
 }
 
@@ -149,6 +207,9 @@ pub struct RunRequest {
     pub trusted: bool,
     /// How the agent reaches this window's `kd` tools, when it may.
     pub kd: Option<KdLink>,
+    /// The model to ask for. None leaves the agent on its own default,
+    /// which its settings file sets.
+    pub model: Option<String>,
 }
 
 /// The `kd` MCP server an agent is given: the program to run as
@@ -207,5 +268,30 @@ mod tests {
         assert_eq!(Agent::from_name("gpt"), None);
         assert_eq!(Agent::Codex.next(), Agent::Gemini);
         assert_eq!(Agent::Local.next(), Agent::Claude);
+    }
+
+    #[test]
+    fn a_listed_model_set_replaces_the_fallback() {
+        let fallback = ["haiku", "sonnet"];
+        assert_eq!(models_from(None, &fallback), ["haiku", "sonnet"]);
+        assert_eq!(models_from(Some(" , "), &fallback), ["haiku", "sonnet"]);
+        assert_eq!(
+            models_from(Some("gpt-a, gpt-b ,"), &fallback),
+            ["gpt-a", "gpt-b"]
+        );
+    }
+
+    #[test]
+    fn the_picker_cycles_through_the_default_and_each_model() {
+        let choices = models_from(None, &["haiku", "sonnet", "opus"]);
+        let mut seen = Vec::new();
+        let mut model = None;
+        for _ in 0..4 {
+            model = next_model(model.as_deref(), &choices);
+            seen.push(model.clone().unwrap_or_default());
+        }
+        assert_eq!(seen, ["haiku", "sonnet", "opus", ""]);
+        assert_eq!(next_model(Some("retired"), &choices), None);
+        assert_eq!(next_model(None, &[]), None);
     }
 }

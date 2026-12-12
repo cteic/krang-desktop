@@ -128,6 +128,7 @@ mod tests {
             session_id: None,
             trusted,
             kd,
+            model: None,
         }
     }
 
