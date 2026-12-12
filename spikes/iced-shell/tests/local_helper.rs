@@ -33,11 +33,14 @@ impl Drop for Store {
     }
 }
 
-fn run(address: &str, store: &Store, resume: Option<&str>) -> Output {
+fn run(address: &str, store: &Store, resume: Option<&str>, model: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_krang-shell"));
     command.arg("--local-agent");
     if let Some(id) = resume {
         command.args(["--resume", id]);
+    }
+    if let Some(tag) = model {
+        command.args(["--model", tag]);
     }
     let mut child = command
         .env("OLLAMA_HOST", address)
@@ -70,10 +73,16 @@ fn run(address: &str, store: &Store, resume: Option<&str>) -> Output {
 }
 
 fn with_reply(status: &str, body: &str, store: &Store) -> (String, Output) {
-    with_bytes(status, body.as_bytes(), store, None)
+    with_bytes(status, body.as_bytes(), store, None, None)
 }
 
-fn with_bytes(status: &str, body: &[u8], store: &Store, resume: Option<&str>) -> (String, Output) {
+fn with_bytes(
+    status: &str,
+    body: &[u8],
+    store: &Store,
+    resume: Option<&str>,
+    selected_model: Option<&str>,
+) -> (String, Output) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback fixture");
     let address = listener.local_addr().expect("fixture address").to_string();
     listener.set_nonblocking(true).expect("nonblocking fixture");
@@ -122,7 +131,7 @@ fn with_bytes(status: &str, body: &[u8], store: &Store, resume: Option<&str>) ->
             messages.push(json!({"role":"user", "content":PROMPT}));
             assert_eq!(
                 serde_json::from_slice::<Value>(&request).expect("JSON body"),
-                json!({"model": MODEL, "stream": true, "messages": messages}),
+                json!({"model": selected_model.unwrap_or(MODEL), "stream": true, "messages": messages}),
             );
             write!(
                 socket,
@@ -132,7 +141,7 @@ fn with_bytes(status: &str, body: &[u8], store: &Store, resume: Option<&str>) ->
             .expect("send response headers");
             socket.write_all(body).expect("send fake Ollama reply");
         });
-        let output = run(&address, store, resume);
+        let output = run(&address, store, resume, selected_model);
         server.join().expect("fixture saw the expected request");
         (address, output)
     })
@@ -161,7 +170,7 @@ fn a_closed_endpoint_has_a_recovery_step_and_no_fallback() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a loopback port");
     let address = listener.local_addr().expect("loopback address").to_string();
     drop(listener);
-    let error = failed(run(&address, &store, None), &store);
+    let error = failed(run(&address, &store, None, None), &store);
     assert!(error.contains(&address), "{error}");
     assert!(error.contains("Start Ollama"), "{error}");
     assert!(error.contains("does not fall back"), "{error}");
@@ -236,8 +245,7 @@ fn the_configured_local_model_still_streams_and_saves_the_chat() {
     assert!(contents.contains(PROMPT) && contents.contains("Local reply"));
 }
 
-fn incomplete_keeps_prior_turn(body: &[u8], expected_error: &str) {
-    let store = Store::new();
+fn seed_chat(store: &Store) -> (PathBuf, &'static [u8]) {
     let dir = store.0.join("local-chats");
     std::fs::create_dir(&dir).unwrap();
     let file = dir.join("existing.json");
@@ -246,7 +254,13 @@ fn incomplete_keeps_prior_turn(body: &[u8], expected_error: &str) {
         {"role":"assistant","content":"first reply"}
     ] }"#;
     std::fs::write(&file, prior).unwrap();
-    let (_, output) = with_bytes("200 OK", body, &store, Some("existing"));
+    (file, prior)
+}
+
+fn incomplete_keeps_prior_turn(body: &[u8], expected_error: &str) {
+    let store = Store::new();
+    let (file, prior) = seed_chat(&store);
+    let (_, output) = with_bytes("200 OK", body, &store, Some("existing"), None);
     assert_eq!(std::fs::read(file).unwrap(), prior);
     assert_eq!(output.status.code(), Some(1));
     let events = events(&output);
@@ -327,4 +341,36 @@ fn a_terminal_frame_can_carry_the_whole_answer() {
     assert_eq!(events[1], json!({"type":"delta","text":"terminal"}));
     assert_eq!(events[2], json!({"type":"text","text":"terminal"}));
     assert_eq!(events[3]["type"], "done");
+}
+
+#[test]
+fn the_selected_local_model_reaches_ollama_when_resuming() {
+    let store = Store::new();
+    let (file, _) = seed_chat(&store);
+    let selected = "different-ollama-model:8b";
+    let (_, output) = with_bytes(
+        "200 OK",
+        br#"{"message":{"content":"Selected model reply"},"done":true}"#,
+        &store,
+        Some("existing"),
+        Some(selected),
+    );
+    assert!(output.status.success());
+    let events = events(&output);
+    assert_eq!(events[0], json!({"type":"session","id":"existing"}));
+    assert_eq!(
+        events[2],
+        json!({"type":"text","text":"Selected model reply"})
+    );
+    assert_eq!(events[3]["type"], "done");
+    let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        saved["messages"],
+        json!([
+            {"role":"user","content":"first question"},
+            {"role":"assistant","content":"first reply"},
+            {"role":"user","content":PROMPT},
+            {"role":"assistant","content":"Selected model reply"},
+        ])
+    );
 }

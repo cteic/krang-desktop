@@ -30,3 +30,7 @@ The **Local** text pane talks to Ollama's native `/api/chat` endpoint. Point it 
 | No Ollama chat endpoint | `OLLAMA_HOST` must point at Ollama. `llama-server` and other `/v1`-only servers do not provide `/api/chat`. |
 
 The Local pane does not fall back to a hosted model. It does not have coding tools. **Qwen Code** is a separate pane; it uses Ollama's [OpenAI-compatible endpoint](https://docs.ollama.com/api/openai-compatibility) and selects its tag through `KRANG_QWEN_MODEL`. A GGUF that chats in the Local pane may still need a separate tool-use check in Qwen Code.
+
+### Choose an installed model in the Local pane
+
+Set `KRANG_LOCAL_MODELS` to a comma-separated list of tags already installed on the same Ollama instance, then launch Krang. The model button shows the current tag. Click it between replies to cycle through those tags and the default set by `KRANG_LOCAL_MODEL`. It changes the model for the next turn without resetting the conversation. Krang does not discover or install models automatically. Use the same loopback setup above; choosing a tag is not an egress policy.

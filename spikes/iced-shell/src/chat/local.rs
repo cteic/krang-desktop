@@ -33,6 +33,7 @@ pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_MODEL: &str = "qwen3.5:9b-q8_0";
 pub const ENV_HOST: &str = "OLLAMA_HOST";
 pub const ENV_MODEL: &str = "KRANG_LOCAL_MODEL";
+pub const ENV_MODELS: &str = "KRANG_LOCAL_MODELS";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Loading a large model can take minutes before the first word.
@@ -45,7 +46,18 @@ pub fn args(request: &RunRequest) -> Vec<String> {
     if let Some(session) = &request.session_id {
         args.extend(["--resume".into(), session.clone()]);
     }
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
     args
+}
+
+pub fn configured_model() -> String {
+    std::env::var(ENV_MODEL)
+        .ok()
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty())
+        .unwrap_or_else(|| DEFAULT_MODEL.to_string())
 }
 
 /// Reads one line the helper printed.
@@ -346,19 +358,31 @@ fn append_reply(reply: &mut String, started: &mut bool, text: &str) {
 
 /// Runs one turn and prints its events. Returns the process exit code.
 pub fn run_helper(args: &[String]) -> i32 {
-    let session = match args {
-        [] => new_session(),
-        [flag, id] if flag == "--resume" && valid_session(id) => id.clone(),
-        _ => return fail(format!("{HELPER_FLAG} takes only --resume <session>")),
+    let (session, selected_model) = match args {
+        [] => (new_session(), None),
+        [flag, id] if flag == "--resume" && valid_session(id) => (id.clone(), None),
+        [flag, model] if flag == "--model" && !model.trim().is_empty() => {
+            (new_session(), Some(model))
+        }
+        [resume, id, flag, model]
+            if resume == "--resume"
+                && valid_session(id)
+                && flag == "--model"
+                && !model.trim().is_empty() =>
+        {
+            (id.clone(), Some(model))
+        }
+        _ => {
+            return fail(format!(
+                "{HELPER_FLAG} takes [--resume <session>] [--model <tag>]"
+            ));
+        }
     };
     let host = match Host::parse(std::env::var(ENV_HOST).ok().as_deref()) {
         Ok(host) => host,
         Err(error) => return fail(error),
     };
-    let model = std::env::var(ENV_MODEL)
-        .ok()
-        .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+    let model = selected_model.map_or_else(configured_model, |tag| tag.trim().to_owned());
     let Some(state) = crate::shell::store::state_dir() else {
         return fail(String::from("There is no folder to keep the chat in"));
     };
@@ -495,6 +519,20 @@ mod tests {
             ..first
         };
         assert_eq!(args(&next), ["--local-agent", "--resume", "local-1-2"]);
+        let choice = RunRequest {
+            model: Some("example:8b".into()),
+            ..next
+        };
+        assert_eq!(
+            args(&choice),
+            [
+                "--local-agent",
+                "--resume",
+                "local-1-2",
+                "--model",
+                "example:8b"
+            ]
+        );
     }
 
     #[test]
