@@ -526,7 +526,7 @@ impl App {
                 model,
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
-                chat.model = model;
+                chat.restore_model(model);
                 chat.available = self.available.clone();
                 chat.read_standing(store::state_dir().as_deref(), usage::now());
                 Body::Chat(chat)
@@ -2688,6 +2688,21 @@ impl App {
                 chat.next_model();
                 self.save();
             }
+            ChatMessage::RefreshModels => {
+                if chat.begin_refresh() {
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(crate::chat::local::installed_models)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    Err(format!("The model check stopped: {error}"))
+                                })
+                        },
+                        move |found| Message::Chat(id, ChatMessage::ModelsFound(found)),
+                    );
+                }
+            }
+            ChatMessage::ModelsFound(found) => chat.models_found(found),
             ChatMessage::Link(url) => match file_link(&url) {
                 Some(found) => return self.open_found(id, &found),
                 None => {

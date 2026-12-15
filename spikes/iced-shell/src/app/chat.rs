@@ -32,6 +32,10 @@ pub enum ChatMessage {
     NextAgent,
     /// Ask the agent for the next model in its list from the next message on.
     NextModel,
+    /// Ask Ollama which models it has installed.
+    RefreshModels,
+    /// Ollama's installed tags, or why there is no list.
+    ModelsFound(Result<Vec<String>, String>),
     Link(String),
     /// Put a reply, or one block of code from it, on the clipboard.
     Copy(String),
@@ -77,6 +81,9 @@ pub struct ChatPane {
     pub(super) model: Option<String>,
     local_default: String,
     local_choices: Vec<String>,
+    /// What the last model check found that the owner should know.
+    local_note: Option<String>,
+    refreshing: bool,
     pub directory: Option<String>,
     pub mode: Mode,
     pub trusted: bool,
@@ -131,6 +138,8 @@ impl ChatPane {
             model: None,
             local_default,
             local_choices,
+            local_note: None,
+            refreshing: false,
             directory,
             mode,
             trusted,
@@ -211,6 +220,82 @@ impl ChatPane {
         }
         self.agent.models_env()?;
         (!model.is_empty()).then_some(model)
+    }
+
+    /// Puts back the model a saved layout chose. A Local tag that is not in
+    /// the list stays chosen and is named, so a reopened chat never changes
+    /// model without saying so.
+    pub fn restore_model(&mut self, model: Option<String>) {
+        self.model = model;
+        if self.agent != Agent::Local {
+            return;
+        }
+        let Some(tag) = self.model.as_deref().map(str::trim) else {
+            return;
+        };
+        if tag.is_empty()
+            || tag == self.local_default
+            || self.local_choices.iter().any(|c| c == tag)
+        {
+            return;
+        }
+        let tag = tag.to_string();
+        self.local_note = Some(format!(
+            "{tag} is not in KRANG_LOCAL_MODELS. Refresh to check Ollama."
+        ));
+        self.local_choices.insert(0, tag);
+    }
+
+    pub fn can_refresh_models(&self) -> bool {
+        self.agent == Agent::Local && !self.refreshing
+    }
+
+    /// Marks a model check as started. False when one is already running or
+    /// the agent has no list to check.
+    pub fn begin_refresh(&mut self) -> bool {
+        if !self.can_refresh_models() {
+            return false;
+        }
+        self.refreshing = true;
+        true
+    }
+
+    /// Takes the result of a model check. The chosen model never changes
+    /// here: a tag Ollama no longer has stays chosen and is named.
+    pub fn models_found(&mut self, found: Result<Vec<String>, String>) {
+        self.refreshing = false;
+        let tags = match found {
+            Ok(tags) => tags,
+            Err(error) => {
+                self.local_note = Some(error);
+                return;
+            }
+        };
+        let chosen = self.selected_model().map(String::from);
+        let mut choices: Vec<String> = tags
+            .iter()
+            .filter(|tag| **tag != self.local_default)
+            .cloned()
+            .collect();
+        let mut notes = Vec::new();
+        if tags.is_empty() {
+            notes.push(String::from(
+                "Ollama has no models installed. Pull or import one, then refresh.",
+            ));
+        } else if !tags.contains(&self.local_default) {
+            notes.push(format!(
+                "The default {} is not installed on Ollama.",
+                self.local_default
+            ));
+        }
+        if let Some(tag) = chosen.filter(|tag| !tags.contains(tag)) {
+            notes.push(format!(
+                "{tag} is no longer installed on Ollama. It stays chosen until you pick another."
+            ));
+            choices.insert(0, tag);
+        }
+        self.local_choices = choices;
+        self.local_note = (!notes.is_empty()).then(|| notes.join(" "));
     }
 
     fn runtime_model(&self) -> Option<&str> {
@@ -689,6 +774,18 @@ impl ChatPane {
             ChatMessage::Agents
         )]
         .extend(model)
+        .extend((self.agent == Agent::Local).then(|| {
+            control(
+                if self.refreshing {
+                    "Checking Ollama"
+                } else {
+                    "Refresh models"
+                },
+                self.can_refresh_models(),
+                ChatMessage::RefreshModels,
+            )
+            .into()
+        }))
         .push(control(
             match (self.agent.has_tools(), self.mode) {
                 (false, _) => "No tools",
@@ -786,6 +883,13 @@ impl ChatPane {
         }
         if !self.available.contains(&self.agent) {
             foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
+        }
+        if let Some(note) = self
+            .local_note
+            .as_deref()
+            .filter(|_| self.agent == Agent::Local)
+        {
+            foot = foot.push(notice(String::from(note)));
         }
         foot = foot.extend(self.permit_view());
         foot = foot.extend(self.limit_view());
@@ -1037,6 +1141,105 @@ mod tests {
         pane.run = None;
         pane.next_model();
         assert_eq!(pane.model_label(), Some("qwen:9b"));
+    }
+
+    fn local_pane() -> ChatPane {
+        let mut pane = ChatPane::new(
+            Agent::Local,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        pane.local_default = "qwen:9b".into();
+        pane.local_choices = Vec::new();
+        pane
+    }
+
+    #[test]
+    fn a_reopened_chat_keeps_a_tag_the_list_does_not_name() {
+        let mut pane = local_pane();
+        pane.restore_model(Some("deepseek:8b".into()));
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+        assert_eq!(pane.run_request(None).model.as_deref(), Some("deepseek:8b"));
+        assert!(
+            pane.local_note
+                .as_deref()
+                .is_some_and(|note| note.contains("deepseek:8b"))
+        );
+        // Another agent ignores a Local tag, as before.
+        let mut other = ChatPane::new(
+            Agent::Qwen,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        other.restore_model(Some("deepseek:8b".into()));
+        assert_eq!(other.run_request(None).model, None);
+    }
+
+    #[test]
+    fn a_refresh_fills_the_list_from_ollama() {
+        let mut pane = local_pane();
+        assert!(pane.begin_refresh());
+        assert!(!pane.begin_refresh(), "one check at a time");
+        assert!(!pane.can_refresh_models());
+        pane.models_found(Ok(vec!["deepseek:8b".into(), "qwen:9b".into()]));
+        assert!(pane.can_refresh_models());
+        assert_eq!(pane.local_choices, ["deepseek:8b"]);
+        assert_eq!(pane.local_note, None);
+        assert_eq!(pane.model_label(), Some("qwen:9b"));
+        pane.next_model();
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+    }
+
+    #[test]
+    fn offline_empty_and_removed_each_say_something_different() {
+        let mut pane = local_pane();
+        pane.models_found(Ok(vec!["deepseek:8b".into(), "qwen:9b".into()]));
+        pane.next_model();
+
+        pane.models_found(Err("Cannot reach Ollama at http://127.0.0.1:11434.".into()));
+        let offline = pane.local_note.clone().unwrap_or_default();
+        assert!(offline.contains("Cannot reach Ollama"), "{offline}");
+        assert_eq!(
+            pane.local_choices,
+            ["deepseek:8b"],
+            "an offline check keeps the list"
+        );
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+
+        pane.models_found(Ok(vec!["qwen:9b".into(), "llama:3b".into()]));
+        let removed = pane.local_note.clone().unwrap_or_default();
+        assert!(
+            removed.contains("deepseek:8b is no longer installed"),
+            "{removed}"
+        );
+        assert_eq!(
+            pane.model_label(),
+            Some("deepseek:8b"),
+            "never switched quietly"
+        );
+        assert_eq!(pane.local_choices, ["deepseek:8b", "llama:3b"]);
+
+        pane.models_found(Ok(Vec::new()));
+        let empty = pane.local_note.clone().unwrap_or_default();
+        assert!(empty.contains("no models installed"), "{empty}");
+        assert_eq!(pane.model_label(), Some("deepseek:8b"));
+        assert!(offline != removed && removed != empty && offline != empty);
+    }
+
+    #[test]
+    fn only_a_local_chat_checks_ollama() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        assert!(!pane.begin_refresh());
     }
 
     #[test]
