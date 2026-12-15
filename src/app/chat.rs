@@ -467,6 +467,7 @@ impl ChatPane {
             runner::Launch {
                 args,
                 env: kd.map(|(_, env)| env).unwrap_or_default(),
+                stay: self.local_only.then(|| request.model.clone()),
             },
             directory.as_deref(),
             typed,

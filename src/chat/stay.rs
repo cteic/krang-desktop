@@ -7,13 +7,27 @@
 //! Ollama's own list names no remote host for it. Anything that cannot be
 //! read is a no.
 //!
-//! The tag and the address are checked when a model is picked.
+//! The tag and the address are checked when a model is picked. The list is
+//! asked for at each send, by this program started with [`GUARD_FLAG`] in
+//! the agent's place: it asks Ollama, then becomes the agent. So the window
+//! never waits, and nothing is sent before the answer.
+
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::harness::{Endpoints, is_loopback};
-use super::local::{self, Installed};
+use super::local::{self, Host, Installed};
 use super::{Agent, qwen};
+
+/// The flag that starts the check instead of the window. After it come the
+/// agent's name, the model asked for or an empty word, and the command.
+pub const GUARD_FLAG: &str = "--on-this-mac";
+
+/// How long Ollama has to give its list before a message.
+const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether a tag is one of Ollama's hosted models by its name, such as
 /// `gpt-oss:120b-cloud` or `glm-4.6:cloud`.
@@ -123,7 +137,7 @@ fn opencode_models(config: &Value) -> Vec<String> {
 
 /// Why an agent on `model` may not take a message from a chat that stays on
 /// this Mac, from its settings and the model's name. It asks nothing over
-/// the network, so the window can call it.
+/// the network, so the window can call it. None still needs [`GUARD_FLAG`].
 pub fn refusal(agent: Agent, model: Option<&str>, endpoints: &Endpoints) -> Option<String> {
     if !super::harness::runs_here(agent, endpoints) {
         return Some(match agent {
@@ -151,6 +165,84 @@ pub fn not_offered(agent: Agent, endpoints: &Endpoints) -> Option<String> {
         Agent::Local if here => None,
         _ => refusal(agent, None, endpoints),
     }
+}
+
+/// A file or folder with settings of its own for the agent, in the chat's
+/// folder or one above it in the same repository. Those settings join the
+/// person's, and this app does not read them, so they are a no.
+fn own_settings(agent: Agent, folder: &Path, home: Option<&Path>) -> Option<String> {
+    let names: &[&str] = match agent {
+        Agent::Qwen => &[".qwen/settings.json"],
+        Agent::OpenCode => &["opencode.json", "opencode.jsonc", ".opencode"],
+        _ => return None,
+    };
+    for folder in folder.ancestors().filter(|folder| Some(*folder) != home) {
+        if let Some(name) = names.iter().find(|name| folder.join(name).exists()) {
+            return Some(format!(
+                "This project has its own {name}, which may name another model."
+            ));
+        }
+        if folder.join(".git").exists() {
+            return None;
+        }
+    }
+    None
+}
+
+/// The whole check, as it is made just before a message goes.
+fn check(agent: Agent, model: Option<&str>, endpoints: &Endpoints) -> Option<String> {
+    if let Some(why) = refusal(agent, model, endpoints) {
+        return Some(why);
+    }
+    if agent == Agent::OpenCode
+        && let Some(name) = [
+            "OPENCODE_CONFIG",
+            "OPENCODE_CONFIG_DIR",
+            "OPENCODE_CONFIG_CONTENT",
+        ]
+        .into_iter()
+        .find(|name| std::env::var_os(name).is_some())
+    {
+        return Some(format!("{name} is set, and it may name another model."));
+    }
+    let folder = std::env::current_dir().unwrap_or_default();
+    if let Some(why) = own_settings(agent, &folder, dirs::home_dir().as_deref()) {
+        return Some(why);
+    }
+    for (url, model) in calls(agent, model, endpoints) {
+        let listed = Host::parse(Some(&url))
+            .and_then(|host| local::installed_models_within(&host, LIST_TIMEOUT));
+        let why = match listed {
+            Ok(installed) => not_shown_local(&model, &installed),
+            Err(error) => Some(error),
+        };
+        if why.is_some() {
+            return why;
+        }
+    }
+    None
+}
+
+/// Runs `<agent> <model> <program> [args]` once the model is shown to be on
+/// this Mac. The check becomes the agent, so the process id, its group and
+/// what is typed to it stay the same. Comes back only with a refusal.
+pub fn run_guard(args: &[String]) -> i32 {
+    let [agent, model, program, args @ ..] = args else {
+        eprintln!("{GUARD_FLAG} takes <agent> <model> <program> [args]");
+        return 2;
+    };
+    let Some(agent) = Agent::from_name(agent) else {
+        eprintln!("{GUARD_FLAG}: no agent is called {agent}");
+        return 2;
+    };
+    let model = Some(model.as_str()).filter(|model| !model.is_empty());
+    if let Some(why) = check(agent, model, &Endpoints::read()) {
+        eprintln!("This chat stays on models on this Mac. {why} Nothing was sent.");
+        return 1;
+    }
+    let error = std::process::Command::new(program).args(args).exec();
+    eprintln!("start {program}: {error}");
+    1
 }
 
 #[cfg(test)]

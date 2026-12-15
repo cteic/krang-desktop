@@ -75,6 +75,9 @@ pub struct Launch {
     pub args: Vec<String>,
     /// Variables added after the app's own `kd` ones are removed.
     pub env: Vec<(String, String)>,
+    /// The chat stays on this Mac, so the model must be shown to run here
+    /// first, see [`super::stay`]. The model is the one asked for, if any.
+    pub stay: Option<Option<String>>,
 }
 
 pub fn start(
@@ -86,11 +89,23 @@ pub fn start(
     run: u64,
     sender: UnboundedSender<RunEvent>,
 ) -> Result<Started, String> {
-    let Launch { args, env } = launch;
+    let Launch { args, env, stay } = launch;
     let home = dirs::home_dir();
     let path = agent_path(home.as_deref(), std::env::var("PATH").ok().as_deref());
     let program = find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?;
-    let mut command = Command::new(&program);
+    let mut command = match stay {
+        None => Command::new(&program),
+        Some(model) => {
+            let app = std::env::current_exe()
+                .map_err(|error| format!("this app's own program was not found: {error}"))?;
+            let mut check = Command::new(app);
+            check
+                .args([super::stay::GUARD_FLAG, agent.name()])
+                .arg(model.unwrap_or_default())
+                .arg(&program);
+            check
+        }
+    };
     command
         .args(args)
         .env("PATH", &path)
@@ -243,6 +258,7 @@ mod tests {
             Launch {
                 args,
                 env: Vec::new(),
+                stay: None,
             },
             Some(&dir),
             "hello\n".into(),

@@ -18,6 +18,11 @@ fn main() -> iced::Result {
     if args.first().map(String::as_str) == Some(krang_desktop::chat::local::HELPER_FLAG) {
         std::process::exit(krang_desktop::chat::local::run_helper(&args[1..]));
     }
+    // With this one, it checks that a model is on this Mac and becomes the
+    // agent that calls it.
+    if args.first().map(String::as_str) == Some(krang_desktop::chat::stay::GUARD_FLAG) {
+        std::process::exit(krang_desktop::chat::stay::run_guard(&args[1..]));
+    }
     selftest::mark_process_start();
     let mut options = Options {
         selftest: selftest::Plan::from_env(),
