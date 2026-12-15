@@ -409,6 +409,7 @@ pub(super) fn scene(app: &mut App) -> iced::Task<Message> {
                     trusted: false,
                     transcript,
                     model: None,
+                    local_only: Some(local_only),
                 },
             }),
             focus: Some(0),
@@ -418,9 +419,6 @@ pub(super) fn scene(app: &mut App) -> iced::Task<Message> {
         app.tabs.push(tab);
         tasks.push(task);
         if let Some(Body::Chat(chat)) = app.panes.get_mut(&id).map(|pane| &mut pane.body) {
-            if local_only {
-                chat.keep_local();
-            }
             chat.pose(state, seconds);
         }
     }

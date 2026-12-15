@@ -1492,6 +1492,7 @@ mod tests {
             layouts: vec![layout.clone()],
             fresh: true,
             selftest: None,
+            ..Default::default()
         });
         let _ = std::fs::remove_file(&layout);
 
@@ -1532,6 +1533,7 @@ mod tests {
             layouts: Vec::new(),
             fresh: true,
             selftest: None,
+            ..Default::default()
         });
         app.persist = false;
         let _ = super::super::sessions::scene(&mut app);
@@ -1601,6 +1603,7 @@ mod tests {
             layouts: Vec::new(),
             fresh: true,
             selftest: None,
+            ..Default::default()
         });
         app.persist = false;
         let _ = super::super::sessions::scene(&mut app);

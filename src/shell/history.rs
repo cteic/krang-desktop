@@ -90,6 +90,7 @@ impl Saved {
             trusted,
             transcript,
             model,
+            ..
         } = &pane.kind
         else {
             return None;
@@ -115,8 +116,6 @@ impl Saved {
 
     /// The pane that carries the conversation on. The transcript keeps the
     /// provider's session id, so the next message resumes that session.
-    /// The caller must still read `local_only` and keep the pane off
-    /// hosted agents when it is set.
     pub fn pane(&self) -> PaneSpec {
         PaneSpec {
             title: self.named.then(|| self.title.clone()),
@@ -127,9 +126,53 @@ impl Saved {
                 trusted: self.trusted,
                 transcript: self.transcript.clone().restored(),
                 model: self.model.clone(),
+                local_only: Some(self.local_only),
             },
         }
     }
+}
+
+/// Whether a chat from a saved workspace stays on models on this Mac.
+/// `mark` is what the workspace says. An older build wrote none, so then
+/// the history answers. That build also lost the mark at a restart and
+/// wrote a "no" in the history at the next turn. So a "no" counts only for
+/// a chat on a hosted agent, which a chat held to this Mac never was.
+/// A chat that looks to have come from an issue, with nothing that
+/// settles it, is held.
+pub fn held_to_local(
+    dir: Option<&Path>,
+    mark: Option<bool>,
+    agent: Agent,
+    title: Option<&str>,
+    directory: Option<&str>,
+    chat: Option<&str>,
+) -> bool {
+    if let Some(mark) = mark {
+        return mark;
+    }
+    let kept = dir.zip(chat).and_then(|(dir, chat)| load(dir, chat));
+    match kept {
+        Some(kept) if kept.local_only => true,
+        Some(_) if !agent.runs_locally() => false,
+        _ => from_issue(title, directory),
+    }
+}
+
+/// Whether a chat looks to have been opened on an issue: its title has an
+/// issue's id in it, or its folder is named after one, as a session
+/// worktree is.
+fn from_issue(title: Option<&str>, directory: Option<&str>) -> bool {
+    let id = |word: &str| {
+        word.split_once('-').is_some_and(|(team, rest)| {
+            let number = rest.split('-').next().unwrap_or_default();
+            team.starts_with(|c: char| c.is_ascii_alphabetic())
+                && team.chars().all(|c| c.is_ascii_alphanumeric())
+                && !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit())
+        })
+    };
+    let folder = directory.and_then(|path| path.trim_end_matches('/').rsplit('/').next());
+    title.is_some_and(|title| title.split_whitespace().any(id)) || folder.is_some_and(id)
 }
 
 /// How many messages the person sent.
@@ -964,6 +1007,27 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_with_no_mark_is_held_when_it_may_have_come_from_a_sensitive_issue() {
+        let held = |mark, agent, title, directory| {
+            held_to_local(None, mark, agent, title, directory, None)
+        };
+        let worktree = Some("/Users/demo/src/demo-api/worktrees/abc-12-add-thing");
+        assert!(held(None, Agent::Local, Some("ABC-12 · Local"), None));
+        assert!(held(None, Agent::Claude, None, worktree));
+        // The mark decides when there is one.
+        assert!(!held(Some(false), Agent::Claude, None, worktree));
+        assert!(held(Some(true), Agent::Local, None, None));
+        for title in ["Fix the importer", "pre-flight", "utf-8x", "-12"] {
+            assert!(!held(
+                None,
+                Agent::Local,
+                Some(title),
+                Some("/tmp/demo-api")
+            ));
+        }
+    }
+
+    #[test]
     fn a_pane_becomes_a_conversation_and_comes_back_as_a_pane() {
         let pane = PaneSpec {
             title: None,
@@ -974,6 +1038,7 @@ mod tests {
                 trusted: true,
                 transcript: said("Tidy the importer", "Done."),
                 model: Some("gpt-x".into()),
+                local_only: Some(true),
             },
         };
         let project = Some("/Users/demo/src/tonnta");
@@ -988,7 +1053,7 @@ mod tests {
             title: Some("Importer".into()),
             ..pane.clone()
         };
-        let saved = Saved::of("c-1", &named, None, false, 50).unwrap_or_default();
+        let saved = Saved::of("c-1", &named, None, true, 50).unwrap_or_default();
         assert_eq!((saved.title.as_str(), saved.named), ("Importer", true));
         assert_eq!(saved.pane(), named);
 

@@ -70,6 +70,11 @@ pub enum PaneKind {
         /// The model the chat asks for; none leaves the agent's default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// The chat began on a sensitive issue, so it stays on models on
+        /// this Mac. None only in a workspace an older build saved, which
+        /// did not write the mark: see `history::held_to_local`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local_only: Option<bool>,
     },
     /// What each agent used, read from the token ledger.
     Usage,
@@ -223,6 +228,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             trusted: false,
             transcript: Transcript::default(),
             model: text(table, "model"),
+            local_only: Some(false),
         },
         other => return Err(format!("pane {id}: unknown type {other}")),
     })
@@ -555,6 +561,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
                         trusted: false,
                         transcript: Transcript::default(),
                         model: model.clone(),
+                        local_only: Some(false),
                     },
                     PaneKind::Files {
                         directory, hidden, ..
@@ -788,6 +795,7 @@ mode = "edit"
                                 trusted: true,
                                 transcript: said,
                                 model: Some(String::from("haiku")),
+                                local_only: Some(true),
                             },
                         )),
                     }),

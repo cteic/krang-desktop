@@ -8,6 +8,8 @@ mod documents;
 mod editor;
 mod feed;
 mod files;
+#[cfg(test)]
+mod keeping_tests;
 mod palette;
 mod probe;
 mod projects;
@@ -75,6 +77,8 @@ pub struct Options {
     /// Start empty instead of restoring the saved workspace.
     pub fresh: bool,
     pub selftest: Option<selftest::Plan>,
+    /// Where the state is kept. None is `store::state_dir`.
+    pub state_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -288,7 +292,7 @@ impl App {
         let (run_sender, run_receiver) = unbounded_channel();
         let (web_sender, web_receiver) = unbounded_channel();
         let (tool_sender, tool_receiver) = unbounded_channel();
-        let state_dir = store::state_dir();
+        let state_dir = options.state_dir.or_else(store::state_dir);
         let tool = match Tool::start(state_dir.as_deref(), tool_sender) {
             Ok(tool) => Some(tool),
             Err(error) => {
@@ -342,9 +346,8 @@ impl App {
             window_focused: true,
             live: sessions::Board::default(),
             note_draft: None,
-            recent: store::state_dir()
-                .map(|dir| history::list(&dir))
-                .unwrap_or_default(),
+            recent: state_dir.as_deref().map(history::list).unwrap_or_default(),
+            breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
             state_dir,
             default_vault,
@@ -358,7 +361,6 @@ impl App {
             tab_hover: None,
             notice: None,
             notices: 0,
-            breaks: breaks::Breaks::open(store::state_dir(), worklog::zone(), None),
         };
 
         let mut tasks = vec![window::oldest().and_then(|id| {
@@ -494,6 +496,7 @@ impl App {
                 trusted: false,
                 transcript: Default::default(),
                 model: None,
+                local_only: Some(false),
             },
         };
         PaneSpec { title: None, kind }
@@ -558,11 +561,24 @@ impl App {
                 trusted,
                 transcript,
                 model,
+                local_only,
             } => {
+                let held = history::held_to_local(
+                    self.state_dir.as_deref(),
+                    local_only,
+                    agent,
+                    spec.title.as_deref(),
+                    directory.as_deref(),
+                    transcript.chat.as_deref(),
+                );
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
                 chat.restore_model(model);
                 chat.available = self.available.clone();
-                chat.read_standing(store::state_dir().as_deref(), usage::now());
+                // A chat that began on a sensitive issue stays on this Mac.
+                if held {
+                    chat.keep_local();
+                }
+                chat.read_standing(self.state_dir.as_deref(), usage::now());
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -721,6 +737,7 @@ impl App {
                 trusted: chat.trusted,
                 transcript: chat.transcript.clone(),
                 model: chat.model.clone(),
+                local_only: Some(chat.local_only),
             },
             Body::Usage(_) => PaneKind::Usage,
             Body::Worklog(_) => PaneKind::Worklog,
@@ -1108,6 +1125,7 @@ impl App {
             trusted: false,
             transcript: Default::default(),
             model: None,
+            local_only: Some(false),
         };
         let opened = self.next_id;
         let spec = PaneSpec {
@@ -1589,6 +1607,7 @@ impl App {
                         trusted: false,
                         transcript: Default::default(),
                         model: None,
+                        local_only: Some(false),
                     },
                     down,
                 )
@@ -1669,6 +1688,7 @@ impl App {
             trusted: false,
             transcript: Default::default(),
             model: None,
+            local_only: Some(false),
         };
         let (tab, task) = self.build_tab(TabSpec {
             title: registry::name_of(&path),
@@ -1716,7 +1736,7 @@ impl App {
         // The usage pane counts how often an agent's limit was reached.
         let limit = failure.map(crate::chat::failure::cause)
             == Some(Some(crate::chat::failure::Cause::Limit));
-        if let (true, Some(dir)) = (limit, store::state_dir()) {
+        if let (true, Some(dir)) = (limit, self.state_dir.clone()) {
             let _ =
                 crate::shell::spend::history::record_hit(&dir, chat.agent, ledger::now_seconds());
         }
@@ -1935,7 +1955,7 @@ impl App {
     /// Writes a chat to the history and reads the list again. A chat with
     /// nothing said is not kept.
     fn keep_chat(&mut self, id: u64) {
-        let Some(dir) = store::state_dir() else {
+        let Some(dir) = self.state_dir.clone() else {
             return;
         };
         let project = self
@@ -2000,7 +2020,10 @@ impl App {
             self.save();
             return self.show_tab();
         }
-        let saved = store::state_dir().and_then(|dir| history::load(&dir, chat));
+        let saved = self
+            .state_dir
+            .as_deref()
+            .and_then(|dir| history::load(dir, chat));
         let Some(saved) = saved else {
             return self.say(String::from("That chat is no longer in the history"));
         };
@@ -2013,7 +2036,6 @@ impl App {
             .directory
             .as_deref()
             .filter(|folder| self.projects.list.iter().any(|known| known.path == *folder));
-        let opened = self.next_id;
         let (tab, task) = self.build_tab(TabSpec {
             title: saved.title.clone(),
             named: false,
@@ -2024,16 +2046,6 @@ impl App {
         });
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
-        if let Some(Pane {
-            body: Body::Chat(chat),
-            ..
-        }) = self.panes.get_mut(&opened)
-        {
-            // A chat that began on a sensitive issue stays on this Mac.
-            if saved.local_only {
-                chat.keep_local();
-            }
-        }
         self.save();
         Task::batch([task, self.show_tab()])
     }
@@ -2863,6 +2875,7 @@ impl App {
                 trusted: false,
                 transcript: Default::default(),
                 model: None,
+                local_only: Some(false),
             },
         };
         let task = self.split_beside(id, spec, false, true);
@@ -2876,7 +2889,7 @@ impl App {
             }
             chat.draft = iced::widget::text_editor::Content::with_text(&brief.text);
         }
-        if let Some(dir) = store::state_dir() {
+        if let Some(dir) = self.state_dir.clone() {
             let record = handoff::Record::of(from, to, ledger::now_seconds(), &brief);
             let _ = handoff::append(&dir, &record);
         }
@@ -2906,12 +2919,12 @@ impl App {
             ChatMessage::Pick(to) => chat.pick(to),
             ChatMessage::Agents => {
                 if chat.toggle_choosing() {
-                    chat.read_standing(store::state_dir().as_deref(), usage::now());
+                    chat.read_standing(self.state_dir.as_deref(), usage::now());
                     return ask_allowance(id, self.available.clone());
                 }
             }
             ChatMessage::Allowance => {
-                chat.read_standing(store::state_dir().as_deref(), usage::now());
+                chat.read_standing(self.state_dir.as_deref(), usage::now());
             }
             ChatMessage::Retry => {
                 if chat.retry() {
