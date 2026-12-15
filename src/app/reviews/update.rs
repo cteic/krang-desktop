@@ -1,14 +1,49 @@
 //! What each message does to a reviews pane, and starting a review.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iced::Task;
 
-use crate::review::rabbit::{self, Stored};
+use crate::review::local::{self, Branch};
+use crate::review::rabbit::{self, Finding, Stored};
 use crate::shell::layout::expand_home;
 
 use super::read::{read_detail, read_diff, read_github, read_local, read_usage};
 use super::{Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, clock};
+
+/// Keeps what a review found. It needs no pane: a review is paid for, so
+/// its findings are kept when the pane was closed before it finished.
+pub(super) fn keep(
+    state: Option<&Path>,
+    of: &Selected,
+    head: String,
+    findings: &[Finding],
+) -> Stored {
+    let stored = Stored {
+        head,
+        at: clock(),
+        findings: findings.to_vec(),
+    };
+    if let Selected::Branch(folder, name) = of {
+        rabbit::keep(state, folder, name, &stored);
+    }
+    stored
+}
+
+/// Reviews a branch, when its folder still has that branch at that commit.
+pub(super) async fn run(
+    program: Option<PathBuf>,
+    folder: PathBuf,
+    branch: Branch,
+) -> Result<Vec<Finding>, String> {
+    let program = program.ok_or("the coderabbit command was not found")?;
+    let (there, base) = (folder.clone(), branch.base.clone());
+    let check = move || local::unmoved(&there, &branch.name, &branch.head);
+    let checked = tokio::task::spawn_blocking(check).await;
+    checked.map_err(|error| error.to_string())??;
+    rabbit::review(&program, &folder, &base).await
+}
 
 impl ReviewsPane {
     pub fn update(
@@ -126,19 +161,8 @@ impl ReviewsPane {
             }
             ReviewsMessage::Reviewed(of, head, findings) => {
                 self.reviewing = None;
-                let Selected::Branch(folder, name) = &of else {
-                    return Task::none();
-                };
                 let kept = match &*findings {
-                    Ok(findings) => {
-                        let stored = Stored {
-                            head,
-                            at: clock(),
-                            findings: findings.clone(),
-                        };
-                        rabbit::keep(self.state.as_deref(), folder, name, &stored);
-                        Ok(stored)
-                    }
+                    Ok(findings) => Ok(keep(self.state.as_deref(), &of, head, findings)),
                     Err(error) => Err(error.clone()),
                 };
                 if self.selected.as_ref() == Some(&of) {
@@ -175,15 +199,10 @@ impl ReviewsPane {
             return Task::none();
         }
         let folder = expand_home(branch.folder(&project.folder));
-        let (base, head) = (branch.base.clone(), branch.head.clone());
+        let (branch, head) = (branch.clone(), branch.head.clone());
         self.review_error = None;
         let (task, handle) = Task::perform(
-            async move {
-                let Some(program) = rabbit::found() else {
-                    return Err(String::from("the coderabbit command was not found"));
-                };
-                rabbit::review(&program, &folder, &base).await
-            },
+            async move { run(rabbit::found(), folder, branch).await },
             move |findings| {
                 Message::Reviews(
                     id,

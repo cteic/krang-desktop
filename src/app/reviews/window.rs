@@ -9,18 +9,20 @@ use crate::review::{rabbit, rules};
 use crate::shell::layout::{self, PaneKind, PaneSpec};
 
 use super::super::{App, Body, Message, Pane};
-use super::{ReviewsMessage, ReviewsPane, Selected};
+use super::{ReviewsMessage, ReviewsPane, Selected, update};
 
 /// Why a branch's diff must stay on this Mac, when it must: a chat that
-/// is kept to local models works in that folder.
+/// is kept to local models works in that folder, in a folder inside it or
+/// in one that holds it.
 pub fn held(local_only: &[std::path::PathBuf], folder: &std::path::Path) -> Option<String> {
     // One folder reached through a link is one folder.
-    let real = std::fs::canonicalize(folder).ok();
-    let same = |chat: &std::path::PathBuf| {
-        chat == folder || (real.is_some() && std::fs::canonicalize(chat).ok() == real)
-    };
+    let real =
+        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let within = |a: &std::path::Path, b: &std::path::Path| a.starts_with(b) || b.starts_with(a);
+    let same =
+        |chat: &std::path::PathBuf| within(chat, folder) || within(&real(chat), &real(folder));
     local_only.iter().any(same).then(|| {
-        String::from("Not sent: a chat in this folder is kept to local models, so its work stays on this Mac.")
+        String::from("Not sent: a chat that works in this folder is kept to local models, so its work stays on this Mac.")
     })
 }
 
@@ -62,7 +64,10 @@ impl App {
         let folders = self.review_folders();
         let held_chats = self.local_only_folders();
         let Some(pane) = self.reviews_pane(id) else {
-            return Task::none();
+            return match message {
+                ReviewsMessage::Reviewed(of, head, findings) => self.late(&of, head, &findings),
+                _ => Task::none(),
+            };
         };
         match message {
             ReviewsMessage::Open(url) => {
@@ -92,6 +97,26 @@ impl App {
                 task
             }
         }
+    }
+
+    /// A review finished after its pane was closed.
+    fn late(
+        &mut self,
+        of: &Selected,
+        head: String,
+        findings: &Result<Vec<rabbit::Finding>, String>,
+    ) -> Task<Message> {
+        let Selected::Branch(_, name) = of else {
+            return Task::none();
+        };
+        self.say(match findings {
+            Ok(findings) => {
+                update::keep(self.state_dir.as_deref(), of, head, findings);
+                let found = rabbit::count(findings.len());
+                format!("The review of {name} is done: {found}. It is kept in the Reviews pane.")
+            }
+            Err(why) => format!("The review of {name} did not finish: {why}"),
+        })
     }
 
     fn review_chat(&mut self, id: u64, agent: Agent) -> Task<Message> {
@@ -165,5 +190,43 @@ mod tests {
             None
         );
         assert_eq!(held(&[], &chats[0]), None);
+        // The chat works in a folder of the worktree, or in one above it.
+        for chat in [
+            "/Users/demo/src/demo-api-worktrees/payroll/src/pay",
+            "/Users/demo/src/demo-api-worktrees",
+        ] {
+            assert!(held(&[PathBuf::from(chat)], &chats[0]).is_some(), "{chat}");
+        }
+    }
+
+    /// The real window state, in a state folder of its own.
+    #[tokio::test]
+    async fn a_pane_closed_before_its_review_is_done_loses_no_finding() {
+        let dir = std::env::temp_dir().join(format!("krang-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, _unrun) = App::boot(super::super::super::Options {
+            fresh: true,
+            state_dir: Some(dir.clone()),
+            ..Default::default()
+        });
+        app.persist = false;
+        let folder = "/Users/demo/src/demo-api";
+        let of = Selected::Branch(folder.into(), "fix/blank-dates".into());
+        let finding = rabbit::Finding {
+            file: String::from("src/import/rows.rs"),
+            line: Some(88),
+            severity: String::from("major"),
+            text: String::from("A blank date still reaches the range check."),
+        };
+        let done = std::sync::Arc::new(Ok(vec![finding.clone()]));
+        let gone = 9_999;
+        let _ = app.reviews(gone, ReviewsMessage::Reviewed(of, "abc1234".into(), done));
+        let kept = rabbit::kept(Some(&dir), folder, "fix/blank-dates");
+        assert_eq!(kept.map(|kept| kept.findings), Some(vec![finding]));
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

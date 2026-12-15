@@ -121,8 +121,10 @@ pub fn parse_counts(printed: &str) -> Option<(u32, u32)> {
     Some((behind, parts.next()?.parse().ok()?))
 }
 
-/// What `git diff --numstat` printed: each file with its added and
-/// removed lines. A binary file has a dash for each.
+/// What `git diff --numstat -z` printed: each file with its added and
+/// removed lines. A binary file has a dash for each. With `-z` git writes
+/// each path as it is: without it, `café.md` comes as `"caf\\303\\251.md"`,
+/// which names no file.
 pub fn parse_numstat(printed: &str) -> Vec<FileChange> {
     let row = |line: &str| {
         let mut parts = line.splitn(3, '\t');
@@ -132,8 +134,12 @@ pub fn parse_numstat(printed: &str) -> Vec<FileChange> {
             lines: added.parse().ok().zip(removed.parse().ok()),
         })
     };
-    printed.lines().filter_map(row).collect()
+    printed.split('\0').filter_map(row).collect()
 }
+
+/// A moved file is listed as one file gone and one added, so each row
+/// names a file that its diff can be asked for.
+const NUMSTAT: [&str; 4] = ["diff", "--numstat", "-z", "--no-renames"];
 
 /// Fields end with the unit separator and commits with the record one.
 const LOG_FORMAT: &str = "--format=%H%x1f%an%x1f%ae%x1f%s%x1f%b%x1e";
@@ -193,7 +199,10 @@ pub fn branches(folder: &Path) -> Result<Vec<Branch>, String> {
         }
         let files = match ahead {
             0 => Vec::new(),
-            _ => parse_numstat(&git(folder, &["diff", "--numstat", &range]).unwrap_or_default()),
+            _ => {
+                let arguments = [&NUMSTAT[..], &[range.as_str()]].concat();
+                parse_numstat(&git(folder, &arguments).unwrap_or_default())
+            }
         };
         found.push(Branch {
             name,
@@ -218,7 +227,32 @@ pub fn commits(folder: &Path, base: &str, branch: &str) -> Result<Vec<Commit>, S
 /// What a branch changed in one file since it left its base.
 pub fn diff(folder: &Path, base: &str, branch: &str, path: &str) -> Result<String, String> {
     let range = format!("{base}...{branch}");
-    git(folder, &["diff", &range, "--", path])
+    let plain = ["--literal-pathspecs", "-c", "core.quotepath=off"];
+    let asked = ["diff", "--no-renames", &range, "--", path];
+    git(folder, &[&plain[..], &asked[..]].concat())
+}
+
+/// Whether a folder still has a branch checked out at the commit it was
+/// read at. A command that works on whatever is checked out would
+/// otherwise send another branch than the one the person chose.
+pub fn unmoved(folder: &Path, branch: &str, head: &str) -> Result<(), String> {
+    let now = git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let now = now.unwrap_or_default();
+    if now.trim() != branch {
+        let now = match now.trim() {
+            "" => String::from("no branch"),
+            now => now.to_string(),
+        };
+        return Err(format!(
+            "Not sent: the folder now has {now} checked out and not {branch}. Refresh and choose again."
+        ));
+    }
+    if git(folder, &["rev-parse", "HEAD"])?.trim() != head {
+        return Err(format!(
+            "Not sent: {branch} has moved since it was read. Refresh and look at it again."
+        ));
+    }
+    Ok(())
 }
 
 /// The name and email this folder's commits are made with.
@@ -257,7 +291,7 @@ pub(crate) mod tests {
         assert_eq!(parse_counts("2\t5\n"), Some((2, 5)));
         assert_eq!(parse_counts("nonsense"), None);
         let files = parse_numstat(
-            "12\t3\tsrc/import/rows.rs\n-\t-\tdocs/shot.png\n0\t9\tname with\ttab.md\n",
+            "12\t3\tsrc/import/rows.rs\0-\t-\tdocs/shot.png\x000\t9\tname with\ttab.md\0",
         );
         assert_eq!(files[0].lines, Some((12, 3)));
         assert_eq!(
@@ -375,6 +409,35 @@ pub(crate) mod tests {
             identity(&main),
             ("Demo Person".into(), "demo@example.com".into())
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn every_listed_file_has_a_diff_when_it_moved_or_has_an_accent() {
+        let root = repository("names");
+        let tree = root.join("blank");
+        let run = |arguments: &[&str]| {
+            git(&tree, arguments).unwrap_or_else(|error| panic!("git {arguments:?}: {error}"))
+        };
+        // As it was on the base, so git would call it a move.
+        std::fs::write(tree.join("rows.rs"), "fn rows() {}\n").unwrap_or_default();
+        run(&["mv", "rows.rs", "lines.rs"]);
+        for name in ["caf\u{e9}.md", "two words.md", "*.md"] {
+            std::fs::write(tree.join(name), "one\n").unwrap_or_default();
+        }
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "refactor(import): move rows"]);
+        let found = branches(&tree).unwrap_or_default();
+        let branch = &found[0];
+        let paths: Vec<&str> = branch.files.iter().map(|file| file.path.as_str()).collect();
+        for path in ["caf\u{e9}.md", "lines.rs", "rows.rs", "*.md"] {
+            assert!(paths.contains(&path), "{path} is not in {paths:?}");
+        }
+        for path in paths {
+            let shown = diff(&tree, &branch.base, &branch.name, path).unwrap_or_default();
+            assert!(shown.contains(path), "{path} has no diff");
+            assert_eq!(shown.matches("diff --git").count(), 1, "{path}");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1,5 +1,6 @@
 //! These tests lay the reviews pane out without a window, with iced's own
-//! test simulator, on made-up projects. No git, `gh` or `coderabbit` runs.
+//! test simulator, on made-up projects. No `gh` runs. Only the last test runs
+//! git, in a made-up repository, and the stand-in for `coderabbit`.
 
 use std::sync::Arc;
 
@@ -355,4 +356,34 @@ fn a_failed_read_of_github_says_so_under_its_project() {
     let sent = click(&mut pane, "Refresh");
     assert!(matches!(sent.as_slice(), [ReviewsMessage::Refresh]));
     assert_eq!(pane.status_note(), "Loading");
+}
+
+#[test]
+fn only_the_branch_on_show_is_sent_for_review() {
+    let root = crate::review::local::tests::repository("sent");
+    let tree = root.join("blank");
+    let found = crate::review::local::branches(&tree).unwrap_or_default();
+    let branch = found[0].clone();
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/fake-coderabbit");
+    let Ok(runtime) = tokio::runtime::Runtime::new() else {
+        panic!("no runtime");
+    };
+    let send = |branch: &Branch| {
+        let sent = update::run(Some(fake.clone()), tree.clone(), branch.clone());
+        runtime.block_on(sent)
+    };
+    assert_eq!(send(&branch).map(|found| found.len()), Ok(3));
+
+    // A commit was made since the branch was read.
+    let git = |arguments: &[&str]| crate::review::local::git(&tree, arguments);
+    assert!(git(&["commit", "-q", "--allow-empty", "-m", "wip"]).is_ok());
+    let refused = send(&branch).unwrap_err();
+    assert!(refused.contains("fix/blank-dates has moved"), "{refused}");
+    // Another branch is checked out there, and then none.
+    assert!(git(&["switch", "-q", "-c", "feat/payroll"]).is_ok());
+    let refused = send(&branch).unwrap_err();
+    assert!(refused.contains("now has feat/payroll"), "{refused}");
+    assert!(git(&["switch", "-q", "--detach"]).is_ok());
+    assert!(send(&branch).unwrap_err().contains("now has no branch"));
+    let _ = std::fs::remove_dir_all(root);
 }
