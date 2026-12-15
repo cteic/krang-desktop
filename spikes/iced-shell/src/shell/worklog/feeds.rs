@@ -93,13 +93,13 @@ pub fn configured(text: &str) -> Result<Vec<Calendar>, String> {
     Ok(calendars)
 }
 
-/// The calendars in the person's own settings file, or why the file was
-/// not used. A missing file is no calendars.
-pub fn load() -> Result<Vec<Calendar>, String> {
-    let file = store::state_dir().map(|dir| dir.join(crate::chat::harness::SETTINGS_FILE));
-    match file.and_then(|file| std::fs::read_to_string(file).ok()) {
-        Some(text) => configured(&text),
-        None => Ok(Vec::new()),
+/// The calendars in the settings file of a state folder, or why the file
+/// was not used. A missing file is no calendars.
+pub fn load(dir: &Path) -> Result<Vec<Calendar>, String> {
+    let file = dir.join(crate::chat::harness::SETTINGS_FILE);
+    match std::fs::read_to_string(file) {
+        Ok(text) => configured(&text),
+        Err(_) => Ok(Vec::new()),
     }
 }
 

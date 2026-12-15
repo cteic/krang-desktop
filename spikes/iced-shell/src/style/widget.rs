@@ -876,6 +876,40 @@ pub fn guide<'a, Message: 'a>() -> Element<'a, Message> {
         .into()
 }
 
+/// What a block on the day's timeline is. Each kind also says what it is
+/// in words, so the fills are not the only difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// An event from a calendar.
+    Event,
+    /// Time that was worked.
+    Worked,
+}
+
+/// A block of time on the day's timeline.
+pub fn block(kind: Block) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        let background = match kind {
+            Block::Event => tokens.line,
+            Block::Worked => tokens.ok_soft,
+        };
+        container::Style::default()
+            .background(background)
+            .color(tokens.ink)
+            .border(border::rounded(radius::S))
+    }
+}
+
+/// The line across the day's timeline at the time now.
+pub fn now_line<'a, Message: 'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(Length::Fill)
+        .height(measure::GUIDE)
+        .style(fill(|tokens| tokens.accent))
+        .into()
+}
+
 /// The accent bar beside what the person asked and beside the current pane.
 pub fn mark<'a, Message: 'a>() -> Element<'a, Message> {
     container(Space::new())

@@ -2,7 +2,12 @@
 //! in one track and the person's own hours in the other, and a line at the
 //! time now.
 
-use crate::style::measure;
+use iced::widget::{Space, column, container, row, scrollable, stack, text, tooltip};
+use iced::{Element, Length, Padding};
+
+use crate::style::{self, Block, measure, size, space};
+
+use super::{Message, meta};
 
 /// The hour the timeline starts at unless something is earlier.
 pub const MORNING: i64 = 7;
@@ -111,6 +116,144 @@ pub fn place(items: &[Item], first: i64) -> (Vec<Place>, Vec<Group>) {
         };
     }
     (places, groups)
+}
+
+fn block<'a>(item: &'a Item, height: f32) -> Element<'a, Message> {
+    let kind = match item.what {
+        What::Event => Block::Event,
+        What::Worked => Block::Worked,
+    };
+    let one_line =
+        |words: &'a str, size: f32| text(words).size(size).wrapping(text::Wrapping::None);
+    let mut words = column![one_line(&item.title, size::META)];
+    // Two lines need room for both.
+    if height >= 2.0 * measure::BLOCK {
+        words = words.push(one_line(&item.note, size::TAG));
+    }
+    let pad = if height > measure::BLOCK {
+        space::XXS
+    } else {
+        space::NONE
+    };
+    let block = container(words)
+        .padding(Padding::from([pad, space::S]))
+        .width(Length::Fill)
+        .height(height)
+        .clip(true)
+        .style(style::block(kind));
+    // A short or narrow block cuts its words off, so pointing at it shows
+    // them whole.
+    let whole = column![
+        text(item.title.as_str()).size(size::META),
+        text(item.note.as_str()).size(size::TAG)
+    ];
+    let whole = container(whole)
+        .padding(Padding::from([space::S, space::L]))
+        .style(style::overlay_panel);
+    tooltip(block, whole, tooltip::Position::FollowCursor).into()
+}
+
+/// One track: hour lines, its items over them, and the now line.
+fn track<'a>(items: &'a [Item], first: i64, now: Option<i64>) -> Element<'a, Message> {
+    let hours = (24 - first) as usize;
+    let mut grid = column![];
+    for _ in 0..hours {
+        let rest = Space::new().height(measure::HOUR - measure::LINE);
+        grid = grid.push(column![style::hline(), rest]);
+    }
+    let (places, groups) = place(items, first);
+    let mut blocks = column![].width(Length::Fill);
+    let mut used = 0.0;
+    for (index, group) in groups.iter().enumerate() {
+        let mut across = row![].spacing(space::XXS).height(group.bottom - group.top);
+        for lane in 0..group.lanes {
+            let mut down_lane = column![].width(Length::Fill);
+            let mut used = group.top;
+            let mut inside: Vec<(&Item, &Place)> = items.iter().zip(&places).collect();
+            inside.retain(|(_, place)| place.group == index && place.lane == lane);
+            inside.sort_by(|a, b| a.1.top.total_cmp(&b.1.top));
+            for (item, place) in inside {
+                down_lane = down_lane
+                    .push(Space::new().height(place.top - used))
+                    .push(block(item, place.height));
+                used = place.top + place.height;
+            }
+            across = across.push(down_lane);
+        }
+        blocks = blocks
+            .push(Space::new().height(group.top - used))
+            .push(across);
+        used = group.bottom;
+    }
+    let mut layers = stack![grid, blocks];
+    if let Some(now) = now.filter(|now| *now >= first * 60) {
+        let above = Space::new().height(down(now, first));
+        layers = layers.push(column![above, style::now_line()]);
+    }
+    container(layers).width(Length::Fill).into()
+}
+
+/// What the timeline draws for one day.
+pub struct Day<'a> {
+    /// The calendar's events with a time.
+    pub events: &'a [Item],
+    /// The titles of the events that last the whole day.
+    pub all_day: &'a [String],
+    /// The person's own entries.
+    pub mine: &'a [Item],
+    /// Minutes from midnight now, when the shown day is today.
+    pub now: Option<i64>,
+    /// Start at midnight and not at the morning.
+    pub whole: bool,
+}
+
+pub fn scroll_id(id: u64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("worklog-day-{id}"))
+}
+
+pub fn view<'a>(id: u64, day: &Day<'a>) -> Element<'a, Message> {
+    let every: Vec<&Item> = day.events.iter().chain(day.mine).collect();
+    let first = first_hour(&every, day.whole);
+    let gutter = || Space::new().width(measure::HOUR_NAME);
+    let mut names = column![].width(measure::HOUR_NAME);
+    for hour in first..24 {
+        let name = text(format!("{hour:02}:00"))
+            .size(size::TAG)
+            .style(style::muted);
+        names = names.push(container(name).height(measure::HOUR));
+    }
+    let mut whole_day = column![].spacing(space::XXS).width(Length::Fill);
+    for title in day.all_day {
+        let words = text(title.as_str())
+            .size(size::META)
+            .wrapping(text::Wrapping::None);
+        whole_day = whole_day.push(
+            container(words)
+                .padding(Padding::from([space::XXS, space::S]))
+                .width(Length::Fill)
+                .clip(true)
+                .style(style::block(Block::Event)),
+        );
+    }
+    let head = row![
+        gutter(),
+        column![meta("Calendar"), whole_day]
+            .spacing(space::XS)
+            .width(Length::Fill),
+        container(meta("Your hours")).width(Length::Fill),
+    ]
+    .spacing(space::M);
+    let tracks = row![
+        names,
+        track(day.events, first, day.now),
+        track(day.mine, first, day.now),
+    ]
+    .spacing(space::M);
+    let tracks = scrollable(container(tracks).padding(Padding::default().right(space::XL)))
+        .id(scroll_id(id))
+        .style(style::scrollbar)
+        .height(Length::Fill);
+    column![head, tracks].spacing(space::M).into()
 }
 
 #[cfg(test)]

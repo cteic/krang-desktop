@@ -4,8 +4,6 @@
 //! agents did is listed apart, as a count of turns, and is never added.
 
 mod entries;
-// The view that uses these layout rules comes next.
-#[cfg(test)]
 mod timeline;
 
 use std::path::PathBuf;
@@ -15,13 +13,15 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
+use crate::shell::worklog::feeds::{self, Cached, Calendar};
 use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
-use crate::shell::worklog::zone::{Zone, clock_text, day_label};
+use crate::shell::worklog::zone::{DAY, Zone, clock_text, day_label};
 use crate::shell::worklog::{Kind, Log, Record};
 use crate::style::{self, size, space};
 
 use super::Message;
 use entries::{Field, Form};
+use timeline::{Item, What};
 
 /// A fixed time for pictures and tests, in seconds since 1970.
 pub const ENV_NOW: &str = "KRANG_NOW";
@@ -45,6 +45,8 @@ pub enum WorklogMessage {
     Save,
     Cancel,
     Delete(u64),
+    /// Start the timeline at midnight, or at the morning.
+    WholeDay(bool),
 }
 
 pub struct WorklogPane {
@@ -66,6 +68,15 @@ pub struct WorklogPane {
     /// What the agents did on the shown day.
     agents: Vec<AgentWork>,
     form: Option<Form>,
+    calendars: Vec<Calendar>,
+    /// The last good copy of each calendar.
+    feeds: Vec<Cached>,
+    /// The shown day's events with a time, and the titles of those without.
+    events: Vec<Item>,
+    all_day: Vec<String>,
+    /// The shown day's entries, as the timeline draws them.
+    mine: Vec<Item>,
+    whole: bool,
 }
 
 impl Default for WorklogPane {
@@ -89,10 +100,17 @@ impl WorklogPane {
             day: 0,
             agents: Vec::new(),
             form: None,
+            calendars: Vec::new(),
+            feeds: Vec::new(),
+            events: Vec::new(),
+            all_day: Vec::new(),
+            mine: Vec::new(),
+            whole: false,
         };
         pane.refresh();
         pane.day = pane.today();
         pane.recount();
+        pane.read_calendars();
         pane
     }
 
@@ -122,6 +140,76 @@ impl WorklogPane {
         self.totals = totals::totals(&self.log, &self.zone, self.now);
         let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
         self.agents = totals::agent_work(&turns, &self.projects, &self.zone, self.day);
+        let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
+        self.mine = shown.iter().map(|entry| self.worked(entry)).collect();
+    }
+
+    /// Minutes from the shown day's midnight to a moment.
+    fn minute(&self, moment: i64) -> i64 {
+        (self.zone.wall(moment) - self.day * DAY).div_euclid(60)
+    }
+
+    fn clock(&self, moment: i64) -> String {
+        clock_text(self.zone.wall(moment))
+    }
+
+    /// An entry as the timeline draws it.
+    fn worked(&self, entry: &Record) -> Item {
+        let (start, end) = (entry.start as i64, entry.end.unwrap_or(self.now) as i64);
+        let length = spell(entry.seconds(self.now));
+        let note = match entry.end {
+            Some(_) => format!(
+                "{} to {} · worked {length}",
+                self.clock(start),
+                self.clock(end)
+            ),
+            None => format!("since {} · timer running", self.clock(start)),
+        };
+        Item {
+            what: What::Worked,
+            title: project_name(&entry.project),
+            note,
+            start: self.minute(start),
+            end: self.minute(end),
+        }
+    }
+
+    /// Reads the settings and each calendar's last good copy. Nothing is
+    /// fetched here.
+    fn read_calendars(&mut self) {
+        let listed = self.dir.as_deref().map(feeds::load);
+        self.calendars = listed.and_then(Result::ok).unwrap_or_default();
+        let cached = |calendar| self.dir.as_deref().map(|dir| feeds::cached(dir, calendar));
+        self.feeds = self.calendars.iter().filter_map(cached).collect();
+        self.agenda();
+    }
+
+    /// Works out what the calendars have on the shown day.
+    fn agenda(&mut self) {
+        (self.events, self.all_day) = (Vec::new(), Vec::new());
+        for cached in &self.feeds {
+            for shown in cached.feed.on_day(&self.zone, self.day) {
+                if shown.all_day {
+                    self.all_day
+                        .push(format!("{} · {}", shown.title, cached.name));
+                    continue;
+                }
+                let (start, end) = (self.clock(shown.start), self.clock(shown.end));
+                // A zone that was not converted comes before the calendar's
+                // name, where a narrow block still shows it.
+                let zone = shown.unconverted.as_deref();
+                let zone = zone.map(|zone| format!(" {zone} time, not converted"));
+                let zone = zone.unwrap_or_default();
+                let note = format!("{start} to {end}{zone} · {}", cached.name);
+                self.events.push(Item {
+                    what: What::Event,
+                    title: shown.title,
+                    note,
+                    start: self.minute(shown.start),
+                    end: self.minute(shown.end),
+                });
+            }
+        }
     }
 
     /// Keeps what the form says, as a new entry or as a correction.
@@ -159,10 +247,14 @@ impl WorklogPane {
         match message {
             // The last problem stays until the person does something.
             WorklogMessage::Tick => self.problem = problem,
+            WorklogMessage::WholeDay(whole) => self.whole = whole,
             WorklogMessage::Project(project) => self.project = project,
             WorklogMessage::Start => self.keep(self.log.start(&self.project, self.now)),
             WorklogMessage::Stop => self.keep(self.log.stop(self.now)),
-            WorklogMessage::Day(day) => self.day = day,
+            WorklogMessage::Day(day) => {
+                self.day = day;
+                self.agenda();
+            }
             WorklogMessage::Add => self.form = Some(Form::new(&self.project, self.day)),
             WorklogMessage::Edit(id) => {
                 self.form = self.log.get(id).map(|entry| Form::of(entry, &self.zone));
@@ -189,7 +281,7 @@ impl WorklogPane {
     }
 
     pub fn context(&self) -> String {
-        String::from("hours by project")
+        String::from("hours, and the day's calendar")
     }
 
     pub fn status_note(&self) -> String {
@@ -273,6 +365,10 @@ impl WorklogPane {
                 .size(size::SUBTITLE)
                 .font(style::ui_strong()),
             Space::new().width(Length::Fill),
+            button(label("From midnight").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::toggle(self.whole))
+                .on_press(Message::Worklog(id, WorklogMessage::WholeDay(!self.whole))),
             go("Previous day", self.day - 1, false),
             go("Today", today, self.day == today),
             go("Next day", self.day + 1, false),
@@ -366,25 +462,33 @@ impl WorklogPane {
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        let mut body = column![
-            self.head(id),
-            self.timer(id),
-            self.entries(id),
-            self.hours()
+        let mut side = column![self.timer(id), self.entries(id), self.hours()].spacing(space::HUGE);
+        if !self.agents.is_empty() {
+            side = side.push(self.agents());
+        }
+        let side = scrollable(container(side).padding(Padding::default().right(space::XL)))
+            .id(Self::scroll_id(id))
+            .style(style::scrollbar)
+            .height(Length::Fill);
+        let today = self.day == self.today();
+        let day = timeline::Day {
+            events: &self.events,
+            all_day: &self.all_day,
+            mine: &self.mine,
+            now: today.then(|| self.minute(self.now as i64)),
+            whole: self.whole,
+        };
+        let day = timeline::view(id, &day);
+        let columns = row![
+            container(day).width(Length::FillPortion(5)),
+            container(side).width(Length::FillPortion(4)),
         ]
         .spacing(space::HUGE);
-        if !self.agents.is_empty() {
-            body = body.push(self.agents());
-        }
-        scrollable(
-            container(body)
-                .width(Length::Fill)
-                .padding(Padding::from([space::L, space::XL])),
-        )
-        .id(Self::scroll_id(id))
-        .style(style::scrollbar)
-        .height(Length::Fill)
-        .into()
+        container(column![self.head(id), columns].spacing(space::XL))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding::from([space::L, space::XL]))
+            .into()
     }
 }
 
@@ -579,6 +683,63 @@ pub(super) mod tests {
         click(&mut pane, "Next day");
         assert!(shows(&pane, "Tue 3 Mar 2026"));
         assert!(shows(&pane, "No entries on this day."));
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    const FEED: &str = "BEGIN:VCALENDAR\n\
+BEGIN:VEVENT\nSUMMARY:Stand-up\nDTSTART:20260302T093000Z\nDTEND:20260302T094500Z\nRRULE:FREQ=DAILY;COUNT=2\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:Supplier call\nDTSTART;TZID=Asia/Tokyo:20260302T180000\nDURATION:PT1H\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:Bank holiday\nDTSTART;VALUE=DATE:20260303\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:Rent due\nDTSTART;VALUE=DATE:20260302\nRRULE:FREQ=MONTHLY\nEND:VEVENT\n\
+END:VCALENDAR\n";
+
+    /// Names a made-up calendar in the pane's settings and fetches it from
+    /// a file in the pane's own folder. Returns the calendars that failed.
+    fn fetch(pane: &mut WorklogPane) -> Vec<String> {
+        let dir = pane.dir.clone().unwrap().canonicalize().unwrap();
+        std::fs::write(dir.join("made-up.ics"), FEED).unwrap();
+        let link = format!("file://{}/made-up.ics", dir.display());
+        let settings = format!("[[calendars]]\nname = \"Work\"\nurl = \"{link}\"\n");
+        std::fs::write(dir.join("settings.toml"), settings).unwrap();
+        pane.read_calendars();
+        let failures = feeds::refresh(&dir, &pane.calendars, pane.now);
+        pane.read_calendars();
+        failures
+    }
+
+    #[test]
+    fn the_day_shows_the_events_of_a_calendars_kept_copy() {
+        let mut pane = pane("calendar");
+        assert!(fetch(&mut pane).is_empty());
+        assert!(shows(&pane, "Stand-up"));
+        assert!(shows(&pane, "Rent due · Work"), "a whole-day event");
+        assert!(shows(
+            &pane,
+            "18:00 to 19:00 Asia/Tokyo time, not converted · Work"
+        ));
+        click(&mut pane, "Next day");
+        assert!(shows(&pane, "Stand-up"), "the second of two days");
+        assert!(shows(&pane, "Bank holiday · Work"));
+        assert!(!shows(&pane, "Supplier call") && !shows(&pane, "Rent due · Work"));
+        click(&mut pane, "Next day");
+        assert!(!shows(&pane, "Stand-up"), "the count of two is used up");
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn worked_time_is_drawn_on_the_timeline_beside_the_calendar() {
+        let mut pane = pane("drawn");
+        click(&mut pane, "Start");
+        pane.fixed = Some(MONDAY + 5400);
+        let _ = pane.update(WorklogMessage::Tick);
+        assert!(shows(&pane, "since 09:00 · timer running"));
+        click(&mut pane, "Stop");
+        assert!(shows(&pane, "09:00 to 10:30 · worked 1 h 30 min"));
+        assert_eq!((pane.mine[0].start, pane.mine[0].end), (540, 630));
+        // The timeline starts at 07:00 until it is asked for the whole day.
+        assert!(shows(&pane, "07:00") && !shows(&pane, "06:00"));
+        click(&mut pane, "From midnight");
+        assert!(shows(&pane, "00:00") && shows(&pane, "06:00"));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
     }
 
