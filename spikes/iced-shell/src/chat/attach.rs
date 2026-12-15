@@ -205,6 +205,157 @@ pub fn prune(dir: &Path, older_than: Duration) -> std::io::Result<usize> {
     Ok(removed)
 }
 
+/// Folders an `@` completion never lists or looks inside. The files pane
+/// has no reader for `.gitignore` to share, so this short list stands in.
+const SKIPPED_DIRS: [&str; 3] = ["target", "node_modules", ".git"];
+/// The most folders a search by name reads, so a huge tree stays quick.
+const SEARCH_DIRS: usize = 400;
+
+/// The `@` tokens of a draft: each starts the draft or follows white
+/// space, and runs to the next white space, or between quotes as in
+/// `@"my notes.txt"`. An address such as `a@b.org` is not one.
+fn mention_tokens(draft: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut after_space = true;
+    let mut chars = draft.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == '@' && after_space {
+            let rest = &draft[at + 1..];
+            let token = match rest.strip_prefix('"') {
+                Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+                None => rest.split(char::is_whitespace).next().unwrap_or_default(),
+            };
+            if !token.is_empty() {
+                tokens.push(token);
+            }
+            // The token's own characters cannot start another mention.
+            let skipped = token.chars().count();
+            if skipped > 0 {
+                chars.nth(skipped - 1);
+            }
+            after_space = false;
+        } else {
+            after_space = c.is_whitespace();
+        }
+    }
+    tokens
+}
+
+/// The file a mention names, if it is a real file inside the folder.
+/// Both sides are made canonical first, so neither `..` nor a link can
+/// lead outside: an agent is only ever pointed at the chat's own folder.
+fn inside(folder: &Path, mention: &str) -> Option<PathBuf> {
+    let root = folder.canonicalize().ok()?;
+    let file = root.join(mention).canonicalize().ok()?;
+    (file.starts_with(&root) && file.is_file()).then_some(file)
+}
+
+/// The files a draft mentions with `@relative/path`, as full paths, each
+/// once and in the order written. A mention that names no file inside the
+/// chat's folder is left out: it stays plain text. A full stop or comma
+/// after a mention is not part of it.
+pub fn mentions(draft: &str, folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for token in mention_tokens(draft) {
+        let trimmed = token.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let found = inside(folder, token).or_else(|| inside(folder, trimmed));
+        if let Some(file) = found.filter(|file| !files.contains(file)) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// The mention being typed at the end of a draft: the text after an `@`
+/// that has no white space after it yet. `Some("")` straight after the `@`.
+pub fn typing(draft: &str) -> Option<&str> {
+    let at = draft.rfind('@')?;
+    let before_ok = draft[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    let rest = &draft[at + 1..];
+    (before_ok && !rest.contains(char::is_whitespace) && !rest.starts_with('"')).then_some(rest)
+}
+
+/// How a path is written as a mention: quoted when it has a space.
+pub fn mention_text(relative: &str) -> String {
+    if relative.contains(char::is_whitespace) {
+        format!("@\"{relative}\"")
+    } else {
+        format!("@{relative}")
+    }
+}
+
+fn listed(dir: &Path) -> Vec<(String, bool)> {
+    let mut entries: Vec<(String, bool)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| {
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            (entry.file_name().to_string_lossy().into_owned(), is_dir)
+        })
+        .filter(|(name, is_dir)| !(*is_dir && SKIPPED_DIRS.contains(&name.as_str())))
+        .collect();
+    entries.sort();
+    entries
+}
+
+/// What `@prefix` could become, as paths under the folder with `/` after a
+/// folder's name. First the entries of the folder the prefix is in whose
+/// names start with it, then, for a prefix with no `/`, files anywhere
+/// below whose names hold it. A hidden entry shows only in the first list,
+/// and only when the prefix starts its name with a dot. Case is ignored.
+pub fn complete(prefix: &str, folder: &Path, limit: usize) -> Vec<String> {
+    let (within, start) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+    let escapes = within.split('/').any(|part| part == "..") || prefix.starts_with('/');
+    if escapes || limit == 0 {
+        return Vec::new();
+    }
+    let start = start.to_lowercase();
+    let wanted = |name: &str| start.starts_with('.') || !name.starts_with('.');
+    let path = |dir: &str, name: &str, is_dir: bool| {
+        let slash = if is_dir { "/" } else { "" };
+        if dir.is_empty() {
+            format!("{name}{slash}")
+        } else {
+            format!("{dir}/{name}{slash}")
+        }
+    };
+    let mut found: Vec<String> = listed(&folder.join(within))
+        .into_iter()
+        .filter(|(name, _)| wanted(name) && name.to_lowercase().starts_with(&start))
+        .map(|(name, is_dir)| path(within, &name, is_dir))
+        .take(limit)
+        .collect();
+    if !within.is_empty() || start.is_empty() || start == "." {
+        return found;
+    }
+    // Breadth first, so a file near the top comes before one deep down.
+    let mut queue = std::collections::VecDeque::from([String::new()]);
+    let mut read = 0;
+    while let Some(dir) = queue.pop_front().filter(|_| found.len() < limit) {
+        read += 1;
+        if read > SEARCH_DIRS {
+            break;
+        }
+        for (name, is_dir) in listed(&folder.join(&dir)) {
+            if name.starts_with('.') {
+                continue;
+            }
+            let here = path(&dir, &name, false);
+            if is_dir {
+                queue.push_back(here);
+            } else if name.to_lowercase().contains(&start) && !found.contains(&here) {
+                found.push(here);
+            }
+        }
+    }
+    found.truncate(limit);
+    found
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -321,6 +472,122 @@ pub(crate) mod tests {
         assert_eq!(prune(&dir, Duration::from_millis(10)).ok(), Some(1));
         assert!(!dir.join("old.png").exists() && dir.join("kept-folder").exists());
         assert!(prune(&dir.join("missing"), Duration::ZERO).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn tree(name: &str) -> PathBuf {
+        let dir = scratch(name);
+        for file in [
+            "project/README.md",
+            "project/src/main.rs",
+            "project/src/chat/mod.rs",
+            "project/src/My Notes.txt",
+            "project/.env",
+            "project/target/debug/main.rs",
+            "project/node_modules/pkg/main.js",
+            "secret.txt",
+        ] {
+            let file = dir.join(file);
+            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&dir));
+            let _ = std::fs::write(file, "x");
+        }
+        dir
+    }
+
+    #[test]
+    fn a_draft_mentions_files_inside_the_folder() {
+        let dir = tree("mentions");
+        let folder = dir.join("project");
+        let draft = "Compare @src/main.rs with @README.md, then @src/main.rs again.\n\
+                     Mail me@README.md about @\"src/My Notes.txt\" and @missing.rs";
+        assert_eq!(
+            mentions(draft, &folder),
+            [
+                folder.join("src/main.rs"),
+                folder.join("README.md"),
+                folder.join("src/My Notes.txt"),
+            ]
+        );
+        assert_eq!(
+            mentions("@src is a folder, @ is nothing", &folder),
+            [] as [PathBuf; 0]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The security rule: a mention never points an agent outside the
+    /// chat's folder, by `..`, by a full path or through a link.
+    #[test]
+    fn a_mention_never_reaches_outside_the_folder() {
+        let dir = tree("escape");
+        let folder = dir.join("project");
+        let outside = dir.join("secret.txt");
+        assert!(outside.is_file());
+        let _ = std::os::unix::fs::symlink(&outside, folder.join("link.txt"));
+        let _ = std::os::unix::fs::symlink(&dir, folder.join("up"));
+        let absolute = format!("@{}", outside.display());
+        for draft in [
+            "@../secret.txt",
+            "@src/../../secret.txt",
+            "@/etc/hosts",
+            absolute.as_str(),
+            "@link.txt",
+            "@up/secret.txt",
+            "@~/.ssh/config",
+        ] {
+            assert_eq!(mentions(draft, &folder), [] as [PathBuf; 0], "{draft}");
+        }
+        // `..` that stays inside is fine, and so is a full path to a file inside.
+        let inside = format!(
+            "@src/../README.md @{}",
+            folder.join("src/main.rs").display()
+        );
+        assert_eq!(
+            mentions(&inside, &folder),
+            [folder.join("README.md"), folder.join("src/main.rs")]
+        );
+        for prefix in ["../", "../se", "src/../../", "/etc/"] {
+            assert_eq!(complete(prefix, &folder, 10), [] as [String; 0], "{prefix}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn typing_after_an_at_sign_asks_for_a_completion() {
+        assert_eq!(typing("look at @src/ma"), Some("src/ma"));
+        assert_eq!(typing("@"), Some(""));
+        assert_eq!(typing("first\n@R"), Some("R"));
+        assert_eq!(typing("look at @src/main.rs then"), None);
+        assert_eq!(typing("mail me@example.org"), None);
+        assert_eq!(typing("no mention"), None);
+        assert_eq!(mention_text("src/main.rs"), "@src/main.rs");
+        assert_eq!(mention_text("src/My Notes.txt"), "@\"src/My Notes.txt\"");
+    }
+
+    #[test]
+    fn a_completion_lists_matches_and_skips_build_folders() {
+        let dir = tree("complete");
+        let folder = dir.join("project");
+        assert_eq!(complete("", &folder, 10), ["README.md", "src/"]);
+        assert_eq!(complete(".", &folder, 10), [".env"]);
+        assert_eq!(
+            complete("src/", &folder, 10),
+            ["src/My Notes.txt", "src/chat/", "src/main.rs"]
+        );
+        assert_eq!(
+            complete("src/m", &folder, 10),
+            ["src/My Notes.txt", "src/main.rs"]
+        );
+        // A bare name is looked for below, nearest first, never in `target`.
+        assert_eq!(complete("main", &folder, 10), ["src/main.rs"]);
+        assert_eq!(complete("mod", &folder, 10), ["src/chat/mod.rs"]);
+        assert_eq!(
+            complete("r", &folder, 10),
+            ["README.md", "src/main.rs", "src/chat/mod.rs"]
+        );
+        assert_eq!(complete("r", &folder, 1), ["README.md"]);
+        assert_eq!(complete("r", &folder, 0), [] as [String; 0]);
+        assert_eq!(complete("nothing", &folder, 10), [] as [String; 0]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
