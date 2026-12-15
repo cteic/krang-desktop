@@ -821,14 +821,25 @@ it. `type = "worklog"` in a layout adds one as a pane.
 
 | Part | What it does | Where it is kept |
 | --- | --- | --- |
-| Timer | Start and Stop on a project, one at a time, right after a restart | `worklog.jsonl` |
+| Timer | Pomodoro, Deep work or Stopwatch on a project, with Pause, one at a time, right after a restart | `timer.json`, then `worklog.jsonl` |
+| Breaks | A cover over the app's window with a countdown, 3 skips a day, one postponement and an emergency exit | `breaks.jsonl`, `[breaks]` in `settings.toml` |
+| Day plan | Target hours, a stop time and a mode, shown against the hours worked, with one nudge at the stop time | `dayplan.jsonl` |
+| Import | The menu-bar timer's sessions, on a button press, each once | `worklog.jsonl`, with the session's id as `source` |
+| Output | Your hours beside agent run time, turns, tokens, cost and local commits, for the day and its week. Export as Markdown | Read from `worklog.jsonl`, `ledger.jsonl` and `git log`. `exports/` |
 | Entries | Add, correct or delete an entry on any day | `worklog.jsonl`, one line per change |
 | Hours | Today, this week from Monday, and each project | Summed from the entries |
 | Calendar | The day's events from a private `.ics` link, read only | `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
 | Plan | A click on a free time plans an hour. Done makes it an entry | `worklog.jsonl` |
 
 - Hours come only from what you start, stop or type. Agent chat turns are
-  listed apart as a count and are never added.
+  listed apart and are never added.
+- The break cover is this app's window only. It does not lock the Mac,
+  take the keyboard or need a macOS permission, and quitting always works.
+- A ledger line now keeps how long its turn ran, as `"seconds"`. A line
+  without it shows as "no length", never as zero.
+- Commits are authored as you whoever typed them, so the output table
+  attributes only those made in a session worktree. Lines of code are
+  shown as git counted them and are not a measure of work.
 - Nothing is rewritten: a correction or a deletion is a new line, and the
   earlier one stays in the file.
 - A calendar's link is a secret. The app shows the calendar's name only,
@@ -838,7 +849,8 @@ it. `type = "worklog"` in a layout adds one as a pane.
   first time only, and a time in a zone other than the Mac's own is not
   converted. The tab counts both under the day.
 - `KRANG_NOW`, in seconds since 1970, sets the tab's clock for tests and
-  pictures. `KRANG_SELFTEST_SHOW=worklog` goes to the tab.
+  pictures. `KRANG_SELFTEST_SHOW=worklog` goes to the tab, `=break` puts
+  the timer on a break, and `=output` shows the output tables.
 
 ## kd: drive the app from a terminal pane
 

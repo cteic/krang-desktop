@@ -11,7 +11,11 @@ Everything is in the app's state folder, beside the saved workspace.
 | File | What it holds |
 | --- | --- |
 | `worklog.jsonl` | Every entry, timer and planned block, one line per change |
-| `settings.toml` | The calendars you named, under `[[calendars]]` |
+| `timer.json` | The work timer as it stands: the open block or break, the skips used today, the chosen mode |
+| `breaks.jsonl` | One line per break taken, skipped, postponed or aborted, and per eye prompt |
+| `dayplan.jsonl` | The day plans, one line per save. The newest line for a day wins |
+| `exports/worklog-<day>.md` | A day you exported as Markdown |
+| `settings.toml` | The calendars you named, under `[[calendars]]`, and the break settings, under `[breaks]` |
 | `calendars/<name>.ics` | The last good copy of each calendar, readable by you only |
 | `calendars/<name>.fetched` | When that copy was fetched |
 
@@ -90,8 +94,9 @@ Two limits change what you see, and the tab counts both under the day:
 
 ## Hours
 
-- **Timer.** Pick a project, press Start. One timer runs at a time. It is
-  kept by its start time, so it is right after a restart.
+- **Timer.** Pick a project and a mode, press Start. One timer runs at a
+  time. It is kept by its start time, so it is right after a restart. See
+  "The timer and its breaks" below.
 - **Add an entry.** A day, a start, and an end time (`17:00`) or a length
   (`1h30`, `45m`, `1.5h`). An end at or before the start is refused: the
   app does not guess that you meant the next day. Use a length for that.
@@ -100,8 +105,123 @@ Two limits change what you see, and the tab counts both under the day:
 - **Totals** are for today and for this week, which starts on Monday. An
   entry over midnight is split between its two days.
 - **Agents** lists the chat turns that ended in each project on the shown
-  day. It is a count. The token ledger does not say how long a turn ran,
-  so no length is shown and nothing is added to your hours.
+  day. It is a count, and nothing is added to your hours. **Output** shows
+  how long those turns ran.
+
+## The timer and its breaks
+
+| Mode | Work | Break after |
+| --- | --- | --- |
+| Pomodoro | 25 min | 5 min |
+| Deep work | 90 min | 20 min |
+| Stopwatch | Until you stop it | None |
+
+- **Pause** stops the clock, **Resume** starts it again. Paused time is
+  kept on the entry and left out of its length. Example: 09:00 to 09:35
+  with 10 minutes paused is a 25 minute entry.
+- A finished work period is saved as one entry with its mode. Then the
+  break starts by itself. When the break ends, nothing starts by itself.
+- **Stop** during work saves the block as it is. Start and Stop do not end
+  a break. A break ends by running out, or by one of three ways out.
+
+| Way out | What it does | Limit |
+| --- | --- | --- |
+| Skip | Ends the break and opens the next work block | 3 a day. The button says how many are left |
+| Postpone 5 min | Opens a block. The break comes back after 5 minutes of work, or at once if you stop | Once per break |
+| Emergency exit | Type `exit` and press Enter. The break ends as aborted and the timer goes idle | None. It uses no skip and always works |
+
+Each of these is one line in `breaks.jsonl`, such as
+`{"what":"skipped","mode":"pomodoro","start":1772443500,"end":1772443560}`.
+
+**The cover.** During a break the app's window is covered: a countdown,
+the three ways out, and how many agents are running. Clicks, shortcuts,
+the command palette and typing into a terminal do not reach the app.
+Agents keep running. A permission request that arrives during a break
+waits under the cover and is never answered for you.
+
+What the cover does not do, by design:
+
+- It covers this app's window only. Other apps, other screens and other
+  desktops stay usable.
+- It does not lock the Mac, capture the keyboard or ask for any macOS
+  permission.
+- Quitting the app always works. The break is still on its clock when the
+  app opens again.
+
+A notification is sent when work ends, when a break ends and at an eye
+prompt. With the cover off, the notice ends "Nothing enforces it: the
+cover is off", the timer says "Breaks are not enforced", and the timer's
+own row holds the same three ways out.
+
+```toml
+[breaks]
+overlay = true          # false: no cover, breaks are a notice only
+eye_breaks = false      # true: a prompt every 20 minutes of work to look 20 feet away for 20 seconds
+skips_a_day = 3
+postpone_minutes = 5
+```
+
+An eye prompt is not a break: it covers nothing and is left out when a
+break is under 5 minutes away. A key the app does not know under `[breaks]`
+is refused, the defaults are used, and the timer says why.
+
+## The day plan
+
+**Set today's plan** under the timer takes target hours (`7.5`), a stop time
+(`18:00`) and a mode for today. The timer section then shows hours against
+it: "5 h 10 min of 7 h 30 min, stop at 18:00". Reaching the target shows
+one clear line. At the stop time, with a block or break open, the app
+sends one notification that day. It is a nudge: nothing is stopped or
+locked.
+
+## Import from Tráth
+
+**Import from Tráth** reads the menu-bar timer's log at
+`~/Library/Application Support/ie.cteic.trath/sessions.jsonl`. The file is
+read only when you press the button, and nothing is written to it.
+
+- Each session becomes one entry with its mode, its note and its paused
+  time. The entry keeps the session's id as `"source":"trath:<id>"`.
+- A session already imported is skipped, so pressing twice adds nothing.
+  An imported entry you deleted here stays deleted.
+- A Tráth project tag that matches a project's folder name goes to that
+  project. Any other tag is put at the front of the note.
+- The line under the button counts what happened: "Imported 3 sessions
+  from Tráth. 2 lines could not be read."
+
+## Output: your hours beside the agents' run time
+
+**Output** in the tab's top row swaps the day for two tables, the shown
+day and its week from Monday. Each row is a project, in name order.
+
+| Column | Where it comes from |
+| --- | --- |
+| Your hours | Your worklog entries |
+| Agent run time | The sum of the lengths of the chat turns in the token ledger |
+| Turns | Ledger lines. Those with no length are counted apart: "3 (1 with no length)" |
+| Tokens in, tokens out, cost | What each agent's CLI reported. A cost no CLI gave shows "not given" |
+| Commits, files, lines | `git log` on the local repository, every branch, by the repository's own `user.email`, merges left out. No network |
+| Agent time per hour of yours | Agent run time divided by your hours. "no ratio" when either side is missing |
+
+Read these with care:
+
+- **A turn's length** is kept from this version on, as `"seconds"` on the
+  ledger line. An older line has none. It counts as a turn, adds nothing
+  to the run time, and is never shown as zero.
+- **Commits are authored as you whoever typed them.** An agent's commit
+  cannot be told from yours by its author. A commit made in a session
+  worktree that is still on disk is counted as "in sessions". The rest are
+  not attributed to anyone.
+- **Lines are what git counted.** They do not measure how much was done,
+  and the table ranks nothing.
+- Git is read off the window's thread when the view opens, and again with
+  **Count commits again**. A project that cannot be counted is named with
+  the reason.
+
+**Export this day as Markdown** writes `exports/worklog-2026-03-02.md` in
+the state folder: the entries, the breaks, the day's table, and a footer
+that counts skips, postponements, eye prompts, emergency exits and turns
+with no length recorded.
 
 ## Plan the day
 
@@ -116,4 +236,10 @@ away. Until it is done a planned block counts for nothing.
 - Dragging a block to move or stretch it. A planned block is always an
   hour: remove it and add an entry for another length.
 - Other zones, monthly and yearly repeats.
-- A week view, an export of hours, rates and invoices.
+- A cover over every screen. See "The cover" above for what it covers.
+- A long break after several Pomodoros, and blocking of other apps or
+  websites during work.
+- Issues moved to in review per day. The tracker reader gives an issue's
+  status but no date for a status change, so the day cannot be known.
+- A week view of the timeline, an export of more than one day, rates and
+  invoices.
