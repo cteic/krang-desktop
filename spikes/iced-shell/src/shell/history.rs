@@ -462,6 +462,56 @@ pub fn list_for(dir: &Path, project: &str) -> Vec<Entry> {
     entries
 }
 
+/// The headings [`grouped`] sorts conversations under, in order.
+pub const GROUPS: [&str; 5] = ["Today", "Yesterday", "This week", "This month", "Older"];
+
+const DAY: i64 = 24 * 60 * 60;
+
+/// How far this machine's clock is from UTC at a moment, in seconds.
+fn local_offset(at: u64) -> i64 {
+    let Ok(at) = libc::time_t::try_from(at) else {
+        return 0;
+    };
+    // SAFETY: both pointers are to values that live through the call, and
+    // `localtime_r` writes only to the second.
+    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+    let filled = !unsafe { libc::localtime_r(&at, &mut parts) }.is_null();
+    #[allow(clippy::useless_conversion)]
+    let offset = i64::from(parts.tm_gmtoff);
+    if filled { offset } else { 0 }
+}
+
+/// The sidebar's headings over a list, by when each conversation last
+/// changed on this machine's clock. A heading with nothing under it is
+/// left out, and the order within a heading is the list's own.
+pub fn grouped(entries: &[Entry], now: u64) -> Vec<(&'static str, Vec<Entry>)> {
+    grouped_at(entries, now, local_offset(now))
+}
+
+/// [`grouped`] for a clock `offset` seconds ahead of UTC. Today and
+/// Yesterday are calendar days. This week is the five days before those
+/// and This month the rest of the last thirty, so neither empties when a
+/// calendar week or month turns over.
+pub fn grouped_at(entries: &[Entry], now: u64, offset: i64) -> Vec<(&'static str, Vec<Entry>)> {
+    let day =
+        |at: u64| (i64::try_from(at).unwrap_or(i64::MAX).saturating_add(offset)).div_euclid(DAY);
+    let today = day(now);
+    let mut groups: Vec<(&'static str, Vec<Entry>)> =
+        GROUPS.iter().map(|label| (*label, Vec::new())).collect();
+    for entry in entries {
+        let place = match today - day(entry.updated) {
+            ..=0 => 0,
+            1 => 1,
+            2..=6 => 2,
+            7..=29 => 3,
+            _ => 4,
+        };
+        groups[place].1.push(entry.clone());
+    }
+    groups.retain(|(_, entries)| !entries.is_empty());
+    groups
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,5 +899,70 @@ mod list_tests {
         assert_eq!(titles(&list_for(&dir, "/Users/demo/src/siopa")), ["c-2"]);
         assert_eq!(list_for(&dir, "eile"), []);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_sidebar_groups_by_day_on_the_local_clock() {
+        let entry = |title: &str, updated: u64| Entry {
+            title: title.into(),
+            updated,
+            ..Entry::default()
+        };
+        let day = 24 * 60 * 60;
+        // Noon UTC on day 1,000.
+        let now = 1_000 * day + 12 * 60 * 60;
+        let entries = [
+            entry("ahead", now + 60),
+            entry("this morning", now - 11 * 60 * 60),
+            entry("last night", now - 13 * 60 * 60),
+            entry("two days", now - 2 * day),
+            entry("six days", now - 6 * day),
+            entry("a week", now - 7 * day),
+            entry("29 days", now - 29 * day),
+            entry("30 days", now - 30 * day),
+            entry("never", 0),
+        ];
+        let shown = |offset: i64| -> Vec<(&str, Vec<String>)> {
+            grouped_at(&entries, now, offset)
+                .into_iter()
+                .map(|(label, entries)| {
+                    (
+                        label,
+                        entries.into_iter().map(|entry| entry.title).collect(),
+                    )
+                })
+                .collect()
+        };
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| String::from(*name)).collect()
+        };
+        assert_eq!(
+            shown(0),
+            [
+                ("Today", names(&["ahead", "this morning"])),
+                ("Yesterday", names(&["last night"])),
+                ("This week", names(&["two days", "six days"])),
+                ("This month", names(&["a week", "29 days"])),
+                ("Older", names(&["30 days", "never"])),
+            ]
+        );
+        // Two hours west it is 10:00, so 11 hours ago was yesterday too.
+        assert_eq!(shown(-2 * 60 * 60)[0], ("Today", names(&["ahead"])));
+        assert_eq!(
+            shown(-2 * 60 * 60)[1],
+            ("Yesterday", names(&["this morning", "last night"]))
+        );
+        // Eleven hours east it is 23:00, and all three were today.
+        assert_eq!(
+            shown(11 * 60 * 60)[0],
+            ("Today", names(&["ahead", "this morning", "last night"]))
+        );
+        // Empty headings are left out, and the real clock is usable.
+        assert_eq!(grouped_at(&entries[..1], now, 0).len(), 1);
+        assert_eq!(
+            grouped(&[entry("now", now_seconds())], now_seconds())[0].0,
+            "Today"
+        );
+        assert!(local_offset(now).abs() <= 14 * 60 * 60 + 60 * 60);
     }
 }
