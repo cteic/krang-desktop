@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::chat::Agent;
 
 pub mod briefing;
+pub mod checkin;
 pub mod estimate;
 pub mod fit;
 pub mod plan;
