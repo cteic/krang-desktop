@@ -317,6 +317,16 @@ impl ChatPane {
 
     /// The note at the right of the pane's status line: what the agent is
     /// doing, and what the chat has cost.
+    /// What the agent is doing, for the rail: running, or failed last
+    /// turn. None when it is waiting for the person.
+    pub fn activity(&self) -> Option<Step> {
+        match (self.transcript.status, self.run.is_some()) {
+            (_, true) => Some(Step::Running),
+            (Status::Error, _) => Some(Step::Failed),
+            _ => None,
+        }
+    }
+
     pub fn status_note(&self) -> String {
         let state = match (self.transcript.status, self.run.is_some()) {
             (_, true) => "Running",

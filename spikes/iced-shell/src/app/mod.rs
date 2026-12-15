@@ -2432,6 +2432,18 @@ impl App {
             .unwrap_or_else(|| tab.title.clone())
     }
 
+    /// What the agents in a tab are doing: running wins over failed.
+    fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
+        let states = tab
+            .grid
+            .iter()
+            .filter_map(|(_, id)| match &self.panes.get(id)?.body {
+                Body::Chat(chat) => chat.activity(),
+                _ => None,
+            });
+        states.max_by_key(|state| *state == style::Step::Running)
+    }
+
     fn tab_label(&self, tab: &Tab) -> String {
         style::clip_end(&self.tab_name(tab), measure::TAB_TITLE_CHARS)
     }
@@ -2446,6 +2458,26 @@ impl App {
             };
             let current = tab.focus == Some(pane);
             let (kind, _, _) = self.pane_status(*id);
+            // A chat is named by its issue or its agent, so the rail says
+            // who is working on what.
+            let chat = match self.panes.get(id) {
+                Some(Pane {
+                    title,
+                    body: Body::Chat(chat),
+                }) => Some((
+                    title
+                        .clone()
+                        .unwrap_or_else(|| chat.agent.label().to_string()),
+                    chat.activity(),
+                )),
+                _ => None,
+            };
+            let (name, activity) = match chat {
+                Some((name, activity)) => {
+                    (style::clip_end(&name, measure::TAB_TITLE_CHARS), activity)
+                }
+                None => (kind.to_string(), None),
+            };
             let mut label = row![].spacing(space::M).align_y(iced::Alignment::Center);
             if current {
                 label = label.push(
@@ -2455,15 +2487,21 @@ impl App {
                 );
             }
             label = label.push(
-                text(kind)
+                text(name)
                     .size(size::LABEL)
                     .font(if current {
                         style::ui_strong()
                     } else {
                         style::ui()
                     })
-                    .style(style::inherit),
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None),
             );
+            if let Some(activity) = activity {
+                label = label
+                    .push(Space::new().width(Length::Fill))
+                    .push(style::dot(activity));
+            }
             items = items.push(
                 button(label)
                     .width(Length::Fill)
@@ -2538,7 +2576,15 @@ impl App {
         .padding(space::NONE)
         .style(style::quiet)
         .on_press(Message::CloseTab(index));
-        row![select, close]
+        // A tab that is not shown still says its agent is working.
+        let busy = self.tab_activity(tab).filter(|_| !selected).map(|state| {
+            container(style::dot(state))
+                .padding(Padding::from([space::NONE, space::S]))
+                .into()
+        });
+        row![select]
+            .extend(busy)
+            .push(close)
             .spacing(space::XXS)
             .align_y(iced::Alignment::Center)
             .into()
