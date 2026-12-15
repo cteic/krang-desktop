@@ -255,3 +255,67 @@ impl Drop for Tool {
         self.close();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::permit::{Reply, TOO_LATE};
+    use crate::kd::protocol::VERSION;
+
+    fn request(command: Command) -> Request {
+        Request {
+            v: VERSION,
+            pane: 3,
+            token: String::from("secret"),
+            command,
+        }
+    }
+
+    fn permit() -> Command {
+        Command::Permit {
+            tool: String::from("Bash"),
+            input: serde_json::json!({ "command": "rm -rf build" }),
+            id: String::from("toolu_01"),
+        }
+    }
+
+    #[test]
+    fn a_permit_request_nobody_answers_is_a_no_and_the_window_is_told() {
+        let (calls, mut window) = tokio::sync::mpsc::unbounded_channel();
+        let answer = ask_window(&calls, request(permit()), Duration::from_millis(50));
+        assert_eq!(Verdict::read(&answer), Verdict::deny(TOO_LATE));
+        let (Ok(asked), Ok(lapsed)) = (window.try_recv(), window.try_recv()) else {
+            panic!("the window was not told twice");
+        };
+        assert!(!asked.lapsed && lapsed.lapsed && lapsed.same(&asked));
+        // A yes that comes after the time ran out does not arrive, and the
+        // pane is told so.
+        assert!(!asked.send(&Verdict::Allow));
+        assert!(!lapsed.send(&Verdict::Allow));
+    }
+
+    #[test]
+    fn the_windows_answer_reaches_the_asker_once() {
+        for verdict in [Verdict::Allow, Verdict::deny("The person said no.")] {
+            let (calls, mut window) = tokio::sync::mpsc::unbounded_channel();
+            let sent = verdict.clone();
+            let person = std::thread::spawn(move || {
+                let call: ToolCall = window.blocking_recv()?;
+                let first = call.send(&sent);
+                // A second answer, whatever it says, goes nowhere.
+                Some(first && !call.send(&Verdict::Allow) && !call.clone().send(&Verdict::Allow))
+            });
+            let answer = ask_window(&calls, request(permit()), Duration::from_secs(5));
+            assert_eq!(Verdict::read(&answer), verdict);
+            assert_eq!(person.join().ok(), Some(Some(true)));
+        }
+        // Another command still gets the short wait and its own error.
+        let (reply, answer) = sync_channel(1);
+        let call = ToolCall {
+            request: request(Command::Panes),
+            reply: Arc::new(Mutex::new(Some(reply))),
+            lapsed: false,
+        };
+        assert_eq!(call.wait(&answer, Duration::from_millis(20)), None);
+    }
+}

@@ -140,3 +140,6 @@ impl ChatPane {
         self.refresh();
     }
 }
+
+#[cfg(test)]
+mod tests;

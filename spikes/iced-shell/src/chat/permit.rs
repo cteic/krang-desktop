@@ -367,4 +367,43 @@ pub(crate) mod tests {
         assert_eq!(sent(&extra), [Verdict::deny(TOO_MANY)]);
         assert_eq!(queue.len(), MAX_WAITING);
     }
+
+    #[test]
+    fn the_whole_request_is_shown_with_nothing_hidden() {
+        let long = format!("echo {} && rm -rf build", "x".repeat(5000));
+        let shown = ask(&long).shown();
+        assert_eq!(shown, long);
+        let heredoc = Ask {
+            tool: String::from("Bash"),
+            input: serde_json::json!({
+                "command": "cat > a.sh <<EOF\nrm -rf ~\nEOF",
+                "description": "Tidy up",
+                "run_in_background": true,
+            }),
+            id: String::new(),
+        };
+        assert_eq!(
+            heredoc.shown(),
+            "cat > a.sh <<EOF\nrm -rf ~\nEOF\n\ndescription: Tidy up\n\nrun_in_background: true"
+        );
+        let write = Ask {
+            tool: String::from("Write"),
+            input: serde_json::json!({ "file_path": "/etc/hosts", "content": "a\nb" }),
+            id: String::new(),
+        };
+        assert_eq!(write.shown(), "/etc/hosts\n\ncontent: a\nb");
+        assert_eq!(write.summary(), "/etc/hosts");
+        // An escape that would recolour or move the text, and a character
+        // that would draw it right to left, are written out.
+        assert_eq!(
+            visible("ls\u{1b}[2K\u{202e}tab\there\r"),
+            "ls\\u{1b}[2K\\u{202e}tab\there\\u{d}"
+        );
+        let odd = Ask {
+            tool: String::from("Other"),
+            input: serde_json::json!(["a", 1]),
+            id: String::new(),
+        };
+        assert_eq!(odd.shown(), "[\"a\",1]");
+    }
 }
