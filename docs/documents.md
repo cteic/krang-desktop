@@ -51,6 +51,8 @@ The pane compares the disk with what it last read before every save.
 - While the question is open, the pane opens no other file over the edits.
 - If you close the pane or the app instead of answering, your edits go to
   `unsaved/<name>-1.md` in the state folder, and the file is not touched.
+  The next start says how many are there, and **Open the rescued edits** in
+  the command palette shows them. Delete a copy when you are done with it.
 - There is no watcher. The pane looks when it gets the keyboard, when the
   window comes to the front, when a chat's reply ends, on Cmd+R and before
   each save.

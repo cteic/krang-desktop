@@ -41,6 +41,14 @@ pub fn settings_refusal(error: &toml::de::Error) -> String {
     shown.join("\n")
 }
 
+/// The folder of edits kept when a pane closed before they were saved, and
+/// how many it holds. None when there are none.
+pub fn rescued(dir: &Path) -> Option<(PathBuf, usize)> {
+    let folder = dir.join("unsaved");
+    let count = std::fs::read_dir(&folder).ok()?.flatten().count();
+    (count > 0).then_some((folder, count))
+}
+
 /// Writes edits that could not be saved to a file of their own, in the
 /// `unsaved` folder beside the saved workspace. A copy is never replaced.
 pub fn keep_unsaved(dir: &Path, path: &str, text: &str) -> std::io::Result<PathBuf> {
@@ -140,6 +148,8 @@ mod tests {
         let keep = |text: &str| keep_unsaved(&dir, "docs/My Plan.md", text).ok();
         let (first, second) = (keep("one"), keep("two"));
         assert_eq!(first, Some(dir.join("unsaved/my-plan-1.md")));
+        assert_eq!(rescued(&dir), Some((dir.join("unsaved"), 2)));
+        assert_eq!(rescued(&dir.join("none")), None);
         assert_eq!(second, Some(dir.join("unsaved/my-plan-2.md")));
         let text = first.and_then(|file| std::fs::read_to_string(file).ok());
         assert_eq!(text.as_deref(), Some("one"));

@@ -399,6 +399,12 @@ impl App {
         }
         app.active = active.min(app.tabs.len() - 1);
         tasks.push(app.show_tab());
+        if let Some((_, count)) = app.state_dir.as_deref().and_then(store::rescued) {
+            tasks.push(app.say(format!(
+                "{count} rescued {} not looked at yet. Cmd+K, then \"rescued\", opens them.",
+                if count == 1 { "edit is" } else { "edits are" }
+            )));
+        }
         if let Some(selftest) = app.selftest.as_mut() {
             tasks.push(selftest.start());
         }
@@ -2072,7 +2078,11 @@ impl App {
     }
 
     fn new_tab(&mut self, kind: NewPane) -> Task<Message> {
-        let spec = self.new_tab_spec(kind);
+        self.open_tab(self.new_tab_spec(kind))
+    }
+
+    /// Adds a tab at the end and shows it.
+    fn open_tab(&mut self, spec: TabSpec) -> Task<Message> {
         let (tab, task) = self.build_tab(spec);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -2144,6 +2154,26 @@ impl App {
     }
 
     /// Shows a line about what just happened, for a few seconds.
+    /// The folder of edits kept when their pane closed unsaved.
+    fn open_rescued(&mut self) -> Task<Message> {
+        let Some((folder, _)) = self.state_dir.as_deref().and_then(store::rescued) else {
+            return self.say(String::from("There are no rescued edits."));
+        };
+        let kind = PaneKind::Files {
+            directory: Some(folder.to_string_lossy().into_owned()),
+            expanded: Vec::new(),
+            hidden: false,
+        };
+        self.open_tab(TabSpec {
+            title: String::from("Rescued edits"),
+            named: true,
+            tree: Tree::Pane(PaneSpec { title: None, kind }),
+            focus: Some(0),
+            maximized: false,
+            project: None,
+        })
+    }
+
     fn say(&mut self, notice: String) -> Task<Message> {
         self.notices += 1;
         let number = self.notices;
@@ -2709,6 +2739,7 @@ impl App {
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
+                    Some(Command::RescuedEdits) => self.open_rescued(),
                     None => self.focus_task(),
                 };
             }

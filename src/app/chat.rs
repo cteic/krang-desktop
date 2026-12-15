@@ -885,10 +885,14 @@ impl ChatPane {
         ))
         .spacing(space::S)
         .align_y(iced::Alignment::Center);
-        // Send keeps its size in a narrow pane; the choices beside it clip.
-        let controls = row![container(controls).width(Length::Fill).clip(true), send]
-            .spacing(space::S)
-            .align_y(iced::Alignment::Center);
+        // Send keeps its size in a narrow pane. The choices beside it go on
+        // a second line, so what the agent may do is always readable.
+        let controls = row![
+            container(controls.wrap()).width(Length::Fill).clip(true),
+            send
+        ]
+        .spacing(space::S)
+        .align_y(iced::Alignment::End);
         container(column![input, controls].spacing(space::XS))
             .padding(space::M)
             .style(style::composer_card(focused))

@@ -33,12 +33,14 @@ pub enum Command {
     OpenProject,
     /// Choose one of the documents of the project on show.
     OpenDocument,
+    /// The edits kept when a pane closed before they were saved.
+    RescuedEdits,
     NewChat,
     /// Go to one of the tabs that are always in the rail.
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 45] = [
+pub const COMMANDS: [(Command, &str); 46] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
@@ -162,6 +164,7 @@ pub const COMMANDS: [(Command, &str); 45] = [
     (Command::MoveTabLeft, "Move the tab left"),
     (Command::MoveTabRight, "Move the tab right"),
     (Command::SaveLayout, "Save the tab as a layout"),
+    (Command::RescuedEdits, "Open the rescued edits"),
 ];
 
 /// The commands to offer when only `available` agents are installed. A
