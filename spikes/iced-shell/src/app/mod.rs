@@ -12,6 +12,7 @@ mod projects;
 mod reviews;
 mod scroll;
 pub mod selftest;
+mod sessions;
 mod shortcuts;
 mod terminal;
 mod tool;
@@ -35,7 +36,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::chat::handoff;
 use crate::chat::runner::RunEvent;
-use crate::chat::state::{self, State};
+use crate::chat::state;
 use crate::files::kind::{Kind, Opens};
 use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
@@ -101,6 +102,8 @@ pub enum Message {
     /// Time passed, for a worklog's running timer.
     WorklogTick,
     Dashboard(u64, DashboardMessage),
+    /// From the sessions list, or a shortcut that acts on it.
+    Sessions(sessions::SessionsMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -190,8 +193,8 @@ pub struct App {
     /// Whether the window is in front, which decides if a turn's end is
     /// worth a notification.
     window_focused: bool,
-    /// The chats that are running, failed or waiting, for the dashboard.
-    live: Vec<dashboard::Live>,
+    /// Every open chat with its state, for the dashboard.
+    live: sessions::Board,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -326,7 +329,7 @@ impl App {
                 .unwrap_or_default(),
             switcher: None,
             window_focused: true,
-            live: Vec::new(),
+            live: sessions::Board::default(),
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -1751,36 +1754,63 @@ impl App {
         Task::batch([task, self.show_tab()])
     }
 
-    /// The chats that are doing something, for the dashboard. A chat held
-    /// to local models began on a sensitive issue, so its title is not
-    /// shown.
-    fn live_chats(&self) -> Vec<dashboard::Live> {
-        let mut live = Vec::new();
+    /// Every open chat with its state, for the sessions list. A chat held
+    /// to local models began on a sensitive issue: its title and what was
+    /// said in it are shown only while it is the focused pane.
+    fn sessions(&self) -> sessions::Board {
+        let focused = self.focused_id();
+        let mut rows = Vec::new();
         for tab in &self.tabs {
             for (_, id) in tab.grid.iter() {
                 let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
                     continue;
                 };
-                let state = match chat.state() {
-                    State::Running => dashboard::LiveState::Running,
-                    State::Blocked => dashboard::LiveState::Failed,
-                    State::NeedsInput => dashboard::LiveState::Waiting,
-                    State::Ready | State::Idle => continue,
+                let hidden = chat.local_only && focused != Some(*id);
+                let title = match self.pane_title(*id).filter(|_| !hidden) {
+                    Some(title) => title,
+                    None => String::from(sessions::HIDDEN_TITLE),
                 };
-                let title = if chat.local_only {
-                    String::from("Title hidden")
-                } else {
-                    history::title_of(&chat.transcript, None)
-                };
-                live.push(dashboard::Live {
-                    project: tab.project.clone(),
+                let last_line = state::last_line(&chat.transcript, sessions::LAST_LINE_CHARS);
+                rows.push(sessions::Session {
+                    pane: *id,
+                    state: chat.state(),
                     title,
                     agent: chat.agent,
-                    state,
+                    project: tab.project.clone(),
+                    timing: chat.timing(),
+                    last_line: last_line.filter(|_| !hidden),
                 });
             }
         }
-        live
+        sessions::Board::new(rows)
+    }
+
+    /// Brings a pane's tab to the front and gives the pane the keyboard.
+    /// A pane hidden behind a magnified one is shown again.
+    fn jump_to(&mut self, id: u64) -> Task<Message> {
+        let Some((index, pane)) = self.locate(id) else {
+            return Task::none();
+        };
+        self.active = index;
+        let tab = &mut self.tabs[index];
+        if tab.grid.maximized().is_some_and(|shown| shown != pane) {
+            tab.grid.restore();
+        }
+        tab.focus = Some(pane);
+        self.save();
+        self.show_tab()
+    }
+
+    fn sessions_message(&mut self, message: sessions::SessionsMessage) -> Task<Message> {
+        match message {
+            sessions::SessionsMessage::Jump(id) => self.jump_to(id),
+            sessions::SessionsMessage::Urgent => {
+                match self.sessions().most_urgent(self.focused_id()) {
+                    Some(id) => self.jump_to(id),
+                    None => self.say(String::from("No other chat needs you")),
+                }
+            }
+        }
     }
 
     /// The tab a pane is in.
@@ -2086,6 +2116,10 @@ impl App {
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
             Action::Projects => return self.open_switcher(),
+            Action::Sessions => return self.show_pinned(Pinned::Dashboard),
+            Action::UrgentChat => {
+                return self.sessions_message(sessions::SessionsMessage::Urgent);
+            }
             Action::NewTab => return self.new_tab(NewPane::Terminal),
             Action::NewChat => {
                 let agent = crate::chat::harness::preferred(&self.available);
@@ -2252,7 +2286,7 @@ impl App {
         let task = self.handle(message);
         self.sync_web();
         self.mark_seen();
-        self.live = self.live_chats();
+        self.live = self.sessions();
         task
     }
 
@@ -2402,6 +2436,7 @@ impl App {
                 return Task::batch(tasks);
             }
             Message::Dashboard(id, message) => return self.dashboard(id, message),
+            Message::Sessions(message) => return self.sessions_message(message),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());

@@ -5,7 +5,6 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{Issue, Readiness, listed, readiness};
-use crate::chat::Agent;
 use crate::shell::ledger::{Entry, Summary, Window};
 use crate::shell::projects::{Project, Projects};
 
@@ -420,32 +419,11 @@ pub fn project_rows<'a>(
         .collect()
 }
 
-/// What a chat in the window is doing now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LiveState {
-    Running,
-    /// Its last turn failed.
-    Failed,
-    /// It asked the person something and waits for the answer.
-    Waiting,
-}
-
-/// A chat in the window that the dashboard lists under "In progress". The
-/// window fills these in: a pane cannot see the other panes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Live {
-    /// The folder of the chat's project, when it has one.
-    pub project: Option<String>,
-    /// What the chat is about: its tab's or its pane's title.
-    pub title: String,
-    pub agent: Agent,
-    pub state: LiveState,
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::parse;
     use super::*;
+    use crate::chat::Agent;
 
     const LISTING: &str = r#"[
       {"id":"DEMO-1","title":"Fix blank dates","status":"todo","project":"demo-api",

@@ -16,6 +16,7 @@ use crate::shell::layout::expand_home;
 use crate::shell::ledger;
 use crate::style::{self, Step, measure, size, space};
 
+use super::sessions::Timing;
 use super::tool::ToolCall;
 use super::{Message, scroll};
 
@@ -527,6 +528,15 @@ impl ChatPane {
             asked: self.ended.is_some() && state::asked(&self.transcript),
             unread: self.unread,
         })
+    }
+
+    /// How long the turn has run, or how long ago the last one ended.
+    pub fn timing(&self) -> Timing {
+        match (self.run.is_some(), self.turn_began, self.ended) {
+            (true, Some(began), _) => Timing::Running(began.elapsed().as_secs()),
+            (false, _, Some(ended)) => Timing::Ended(ended.elapsed().as_secs()),
+            _ => Timing::Never,
+        }
     }
 
     /// The marker for the chat's state, for the rail. None when there is
