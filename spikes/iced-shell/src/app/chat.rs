@@ -7,7 +7,6 @@ use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
-use crate::chat::handoff;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::transcript::{Item, Status, Transcript};
@@ -20,6 +19,7 @@ use super::tool::ToolCall;
 use super::{Message, scroll};
 
 mod asking;
+mod choosing;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -39,6 +39,12 @@ pub enum ChatMessage {
     Retry,
     /// Start a new chat on another agent from a brief of this one.
     HandOff(Agent),
+    /// Open or shut the list of agents.
+    Agents,
+    /// An agent was picked in the list.
+    Pick(Agent),
+    /// A CLI was asked for its allowance; read what is kept again.
+    Allowance,
     /// The person's answer to the permission request on show. The number
     /// is the request the buttons were drawn for.
     Permit {
@@ -60,6 +66,11 @@ pub struct ChatPane {
     /// The chat was opened on a sensitive issue, so it stays on a model
     /// that runs on this machine.
     pub(super) local_only: bool,
+    /// Whether the list of agents is open.
+    pub(super) choosing: bool,
+    /// What is kept of each agent's allowance, read when the list opens
+    /// and when a turn ends.
+    pub(super) standing: Vec<(Agent, crate::shell::spend::standing::Standing)>,
     /// When the turn now running, or the one that just ended, began.
     pub(super) turn_began: Option<std::time::Instant>,
     /// The model to ask for. None leaves the agent on its own default.
@@ -114,6 +125,8 @@ impl ChatPane {
             agent,
             available: Agent::ALL.to_vec(),
             local_only: false,
+            choosing: false,
+            standing: Vec::new(),
             turn_began: None,
             model: None,
             local_default,
@@ -244,43 +257,16 @@ impl ChatPane {
         }
     }
 
-    /// The agents this chat may be handed to. The pane's own list already
-    /// leaves out hosted agents when the chat is held to local models, and
-    /// the window checks again on the click.
-    fn handoff_targets(&self) -> Vec<Agent> {
-        let said = self
-            .transcript
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::User { .. }));
-        if !said || self.is_running() {
-            return Vec::new();
+    /// Keeps the limits Claude Code prints after a reply, as printed.
+    fn keep_allowance(&self, line: &str) {
+        if self.agent != Agent::Claude || !line.contains("rate_limit_event") {
+            return;
         }
-        handoff::targets(self.agent, &self.available, false, |_| true)
-    }
-
-    /// One quiet line under a chat that has something to hand on.
-    fn handoff_view(&self) -> Option<Element<'_, ChatMessage>> {
-        let targets = self.handoff_targets();
-        if targets.is_empty() {
-            return None;
+        let quota = crate::chat::quota::parse_claude_rate_limit(line);
+        if let (Some(quota), Some(dir)) = (quota, crate::shell::store::state_dir()) {
+            let now = ledger::now_seconds();
+            let _ = crate::shell::spend::history::record(&dir, Agent::Claude, &quota, now);
         }
-        let mut line = row![text("Hand off to").size(size::META).style(style::muted)]
-            .spacing(space::S)
-            .align_y(iced::Alignment::Center);
-        for agent in targets {
-            line = line.push(
-                button(text(agent.label()).size(size::META).style(style::inherit))
-                    .padding(Padding::from([space::XXS, space::M]))
-                    .style(style::quiet)
-                    .on_press(ChatMessage::HandOff(agent)),
-            );
-        }
-        Some(
-            container(line.wrap())
-                .padding(Padding::from([space::NONE, space::M]))
-                .into(),
-        )
     }
 
     /// The files a message names with @, read for what each is. A file
@@ -394,6 +380,7 @@ impl ChatPane {
         }
         let ended = match event.output {
             RunOutput::Line(line) => {
+                self.keep_allowance(&line);
                 for agent_event in self.agent.parse_line(&line) {
                     if let AgentEvent::Done(usage) = &agent_event {
                         self.record(*usage);
@@ -698,8 +685,8 @@ impl ChatPane {
             .map(|label| control(label, self.can_switch_model(), ChatMessage::NextModel).into());
         let controls = row![control(
             self.agent.label(),
-            self.can_switch_agent(),
-            ChatMessage::NextAgent
+            !self.is_running(),
+            ChatMessage::Agents
         )]
         .extend(model)
         .push(control(
@@ -801,7 +788,8 @@ impl ChatPane {
             foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
         }
         foot = foot.extend(self.permit_view());
-        foot = foot.extend(self.handoff_view());
+        foot = foot.extend(self.limit_view());
+        foot = foot.extend(self.choose_view());
         let total = usage_line(&self.transcript.total);
         foot = foot.push(self.composer(id, focused)).push(
             container(
@@ -938,28 +926,6 @@ mod tests {
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
         pane.keep_where(|agent| agent == Agent::Local);
         assert_eq!(pane.available, vec![Agent::Local]);
-    }
-
-    #[test]
-    fn a_chat_with_something_said_offers_the_other_agents_to_hand_to() {
-        let mut pane = ChatPane::new(
-            Agent::Claude,
-            None,
-            Mode::ReadOnly,
-            false,
-            Transcript::default(),
-        );
-        pane.available = vec![Agent::Claude, Agent::Codex, Agent::Local];
-        // Nothing said yet: there is nothing to hand on.
-        assert_eq!(pane.handoff_targets(), Vec::new());
-        pane.transcript.send(String::from("why?"));
-        pane.transcript.items.push(Item::Error {
-            text: String::from("usage limit reached"),
-        });
-        assert_eq!(pane.handoff_targets(), vec![Agent::Codex, Agent::Local]);
-        // A chat held to local models offers no hosted agent.
-        pane.keep_where(|agent| agent.runs_locally());
-        assert_eq!(pane.handoff_targets(), vec![Agent::Local]);
     }
 
     #[test]

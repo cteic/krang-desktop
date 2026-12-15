@@ -663,6 +663,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        // Opens the first chat's list of agents.
+        Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
+            Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
+            None => Task::none(),
+        },
         // Hands the first chat to Codex, as the button under it does.
         Ok("handoff") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => {

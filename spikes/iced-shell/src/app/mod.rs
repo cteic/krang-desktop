@@ -528,6 +528,7 @@ impl App {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
                 chat.model = model;
                 chat.available = self.available.clone();
+                chat.read_standing(store::state_dir().as_deref(), usage::now());
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -2628,6 +2629,20 @@ impl App {
         match message {
             ChatMessage::Draft(action) => chat.draft.perform(action),
             ChatMessage::HandOff(to) => return self.hand_off(id, to),
+            ChatMessage::Pick(to) if !chat.can_switch_agent() => {
+                chat.pick(to);
+                return self.hand_off(id, to);
+            }
+            ChatMessage::Pick(to) => chat.pick(to),
+            ChatMessage::Agents => {
+                if chat.toggle_choosing() {
+                    chat.read_standing(store::state_dir().as_deref(), usage::now());
+                    return ask_allowance(id, self.available.clone());
+                }
+            }
+            ChatMessage::Allowance => {
+                chat.read_standing(store::state_dir().as_deref(), usage::now());
+            }
             ChatMessage::Retry => {
                 if chat.retry() {
                     return Task::done(Message::Chat(id, ChatMessage::Send));
@@ -3673,6 +3688,39 @@ fn reveal(path: &std::path::Path) {
     } else if let Some(parent) = path.parent() {
         let _ = open::that_detached(parent);
     }
+}
+
+/// How old a kept reading may be before the CLI is asked again.
+const ALLOWANCE_FRESH: u64 = 5 * 60;
+
+/// Asks the CLIs that have a command for it what allowance is left, off
+/// the window's thread, then has the chat read what is kept. Asking
+/// spends no turn. A reading under five minutes old is not asked for again.
+fn ask_allowance(id: u64, available: Vec<crate::chat::Agent>) -> Task<Message> {
+    use crate::shell::spend::history;
+    let now = usage::now();
+    let asked = move || {
+        let Some(dir) = store::state_dir() else {
+            return;
+        };
+        let kept = history::read(&dir);
+        for agent in available {
+            let fresh = history::latest(&kept, agent)
+                .is_some_and(|reading| now.saturating_sub(reading.at) < ALLOWANCE_FRESH);
+            if fresh {
+                continue;
+            }
+            if let Ok(Some(quota)) = crate::chat::quota::ask(agent, usage::ASK_TIMEOUT) {
+                let _ = history::record(&dir, agent, &quota, now);
+            }
+        }
+    };
+    Task::perform(
+        async move {
+            let _ = tokio::task::spawn_blocking(asked).await;
+        },
+        move |()| Message::Chat(id, ChatMessage::Allowance),
+    )
 }
 
 #[cfg(test)]
