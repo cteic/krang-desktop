@@ -9,6 +9,8 @@
 //! temporary file and renamed, so a crash mid-write leaves the last good
 //! list. A file that does not parse is moved aside, never written over.
 
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 
 use super::{Issue, Readiness, agents_where, readiness};
@@ -227,6 +229,39 @@ pub fn state(
     }
 }
 
+pub fn queue_file(dir: &Path) -> PathBuf {
+    dir.join("plan-queue.json")
+}
+
+fn aside_file(dir: &Path) -> PathBuf {
+    dir.join("plan-queue.unreadable.json")
+}
+
+/// The saved queue. A missing file is an empty queue. A file that does
+/// not parse is an error, and the file is left where it is.
+pub fn load(dir: &Path) -> Result<Queue, String> {
+    let text = match std::fs::read_to_string(queue_file(dir)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Queue::default()),
+        Err(error) => return Err(format!("plan-queue.json was not read: {error}")),
+    };
+    serde_json::from_str(&text).map_err(|error| format!("plan-queue.json does not parse: {error}"))
+}
+
+/// Writes the queue to a temporary file and renames it over the old one.
+/// An old file that does not parse is first moved to
+/// `plan-queue.unreadable.json`, so nothing a person might mend is lost.
+pub fn save(dir: &Path, queue: &Queue) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if load(dir).is_err() {
+        std::fs::rename(queue_file(dir), aside_file(dir))?;
+    }
+    let json = serde_json::to_vec_pretty(queue).map_err(std::io::Error::other)?;
+    let temporary = dir.join("plan-queue.json.tmp");
+    std::fs::write(&temporary, json)?;
+    std::fs::rename(temporary, queue_file(dir))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +399,33 @@ mod tests {
         // It stays started when the issue closes.
         issues.remove(1);
         assert_eq!(state(&queue, &issues, 1), State::Started);
+    }
+
+    #[test]
+    fn the_list_survives_a_round_trip_and_an_unreadable_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("krang-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load(&dir), Ok(Queue::default()));
+        let (issues, mut queue) = (issues(), Queue::default());
+        assert_eq!(add(&mut queue, &issues, 0, Agent::Claude), Ok(()));
+        queue.set_note("DEMO-1", "first");
+        let started = Started {
+            at: 9,
+            path: "/Users/demo/wt".into(),
+            branch: Some("fix/a".into()),
+        };
+        queue.mark_started("DEMO-1", started);
+        assert!(save(&dir, &queue).is_ok());
+        assert_eq!(load(&dir), Ok(queue.clone()));
+        assert!(!dir.join("plan-queue.json.tmp").exists());
+        // A half-written or hand-broken file is an error, and saving over
+        // it keeps what was there.
+        assert!(std::fs::write(queue_file(&dir), "{\"items\":[{\"iss").is_ok());
+        assert!(load(&dir).is_err_and(|error| error.contains("does not parse")));
+        assert!(save(&dir, &queue).is_ok());
+        assert_eq!(load(&dir), Ok(queue));
+        let kept = std::fs::read_to_string(aside_file(&dir)).unwrap_or_default();
+        assert_eq!(kept, "{\"items\":[{\"iss");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
