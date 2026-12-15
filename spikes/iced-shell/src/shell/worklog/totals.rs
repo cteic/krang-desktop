@@ -32,7 +32,15 @@ pub struct Totals {
 pub fn overlap(record: &Record, from: i64, to: i64, now: u64) -> u64 {
     let start = (record.start as i64).max(from);
     let end = (record.end.unwrap_or(now) as i64).min(to);
-    (end - start).max(0) as u64
+    let within = (end - start).max(0) as u64;
+    let whole = record.end.unwrap_or(now).saturating_sub(record.start);
+    if record.paused == 0 || whole == 0 {
+        return within;
+    }
+    // The file does not say when an entry was paused, so the pause is
+    // shared over the entry evenly. An entry inside the stretch loses all
+    // of its pause, which is exact.
+    within - (record.paused.min(whole) * within / whole)
 }
 
 pub fn totals(log: &Log, zone: &Zone, now: u64) -> Totals {
@@ -230,6 +238,26 @@ mod tests {
             text.push('\n');
         }
         Log::from_text(&text)
+    }
+
+    #[test]
+    fn paused_time_is_left_out_and_shared_evenly_over_midnight() {
+        // 22:00 on Monday to 02:00 on Tuesday, with an hour of pauses.
+        let late = Record {
+            id: 1,
+            start: MONDAY + 13 * HOUR,
+            end: Some(MONDAY + 17 * HOUR),
+            paused: HOUR,
+            ..Record::default()
+        };
+        let midnight = (MONDAY + 15 * HOUR) as i64;
+        let (from, to) = (midnight - 86_400, midnight + 86_400);
+        assert_eq!(overlap(&late, from, to, 0), 3 * HOUR, "all of it");
+        assert_eq!(overlap(&late, from, midnight, 0), 3 * HOUR / 2);
+        assert_eq!(overlap(&late, midnight, to, 0), 3 * HOUR / 2);
+        let text = serde_json::to_string(&late).unwrap();
+        let totals = totals(&Log::from_text(&text), &utc(), MONDAY + 14 * HOUR);
+        assert_eq!((totals.today, totals.week), (3 * HOUR / 2, 3 * HOUR));
     }
 
     #[test]

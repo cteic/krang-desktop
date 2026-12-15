@@ -55,12 +55,27 @@ pub struct Record {
     /// When this version was written.
     #[serde(default)]
     pub written: u64,
+    /// The timer's mode, for an entry the timer made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<timer::Mode>,
+    /// Seconds between the start and the end that were paused. The file
+    /// does not say when in the entry the pause was.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paused: u64,
+    /// Where an imported entry came from, such as `trath:0c6c`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+fn is_zero(seconds: &u64) -> bool {
+    *seconds == 0
 }
 
 impl Record {
     /// How long it lasted, or has lasted by `now` when it is running.
     pub fn seconds(&self, now: u64) -> u64 {
-        self.end.unwrap_or(now).saturating_sub(self.start)
+        let span = self.end.unwrap_or(now).saturating_sub(self.start);
+        span.saturating_sub(self.paused)
     }
 }
 
@@ -131,7 +146,8 @@ impl Log {
         self.live().find(|record| record.id == id)
     }
 
-    fn next_id(&self) -> u64 {
+    /// The id the next new record gets.
+    pub fn next_id(&self) -> u64 {
         self.records
             .iter()
             .map(|record| record.id)
@@ -176,8 +192,8 @@ impl Log {
             start: draft.start,
             end: Some(draft.end),
             note: draft.note,
-            deleted: false,
             written: now,
+            ..Record::default()
         })
     }
 
@@ -187,10 +203,20 @@ impl Log {
         if known.end.is_none() {
             return Err(String::from("Stop the timer before you correct it."));
         }
-        let kind = known.kind;
+        let (kind, mode, source) = (known.kind, known.mode, known.source.clone());
+        let paused = known.paused;
+        let changed = self.add(kind, draft, now)?;
         Ok(Record {
             id,
-            ..self.add(kind, draft, now)?
+            mode,
+            source,
+            // A pause longer than the corrected entry cannot be kept.
+            paused: if paused < changed.seconds(now) {
+                paused
+            } else {
+                0
+            },
+            ..changed
         })
     }
 
@@ -334,6 +360,35 @@ mod tests {
         assert_eq!((entry.start, entry.end), (100, Some(3700)));
         assert!(log.done(plan.id, 4100).is_err(), "it is an entry now");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_timed_entry_keeps_its_mode_and_leaves_its_pauses_out() {
+        // A line written before modes were kept reads as it always did.
+        let old = "{\"id\":1,\"kind\":\"entry\",\"project\":\"a\",\"start\":100,\"end\":700,\"written\":700}";
+        let log = Log::from_text(old);
+        let entry = log.get(1).cloned().unwrap();
+        assert_eq!((entry.mode, entry.paused, entry.seconds(0)), (None, 0, 600));
+        assert_eq!(serde_json::to_string(&entry).unwrap(), old);
+
+        let timed = Record {
+            id: 2,
+            mode: Some(timer::Mode::Pomodoro),
+            paused: 120,
+            source: String::from("trath:abc"),
+            ..entry
+        };
+        assert_eq!(timed.seconds(0), 480);
+        let mut log = Log::from_text(&serde_json::to_string(&timed).unwrap());
+        assert_eq!(log.get(2), Some(&timed));
+        // A correction keeps where the entry came from and its mode. Its
+        // pause goes when the new times are shorter than the pause.
+        let fixed = log.change(2, draft("a", 100, 900), 950).unwrap();
+        assert_eq!((fixed.mode, fixed.paused), (timed.mode, 120));
+        assert_eq!(fixed.source, "trath:abc");
+        log.put(fixed);
+        let short = log.change(2, draft("a", 100, 160), 960).unwrap();
+        assert_eq!((short.paused, short.seconds(0)), (0, 60));
     }
 
     #[test]
