@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::Log;
-use super::timer::{self, Mode, Outcome, Phase, Running, State};
+use super::timer::{self, Block, Effect, Event, Mode, Notice, Outcome, Phase, Running, State};
+use super::{Kind, Log, Record};
 use crate::chat::harness::SETTINGS_FILE;
 
 pub fn timer_file(dir: &Path) -> PathBuf {
@@ -199,10 +199,131 @@ pub fn keep_rest(dir: &Path, rest: &Rest) -> std::io::Result<()> {
     file.write_all(&line)
 }
 
+fn written<T>(result: std::io::Result<T>, file: &str) -> Result<T, String> {
+    result.map_err(|error| format!("{file} could not be written: {}.", error.kind()))
+}
+
+/// What the person or the clock asks of the timer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Start { project: String },
+    Pause,
+    Resume,
+    Stop,
+    Tick,
+    Skip,
+    Postpone,
+    Exit,
+}
+
+fn record(block: &Block, end: Option<u64>, now: u64) -> Record {
+    Record {
+        id: block.id,
+        kind: Kind::Entry,
+        project: block.project.clone(),
+        start: block.start,
+        end,
+        mode: Some(block.mode),
+        paused: block.paused,
+        written: now,
+        ..Record::default()
+    }
+}
+
+/// Sends one request to the timer in a state folder and does what it
+/// decides: worklog lines, break lines, then the timer's own file. `day`
+/// is the local day of `now`, which the skips are counted on. Gives the
+/// notices to show.
+pub fn send(
+    dir: &Path,
+    request: Request,
+    now: u64,
+    day: i64,
+    settings: &Settings,
+) -> Result<Vec<(Notice, Mode)>, String> {
+    let mut log = Log::read(dir);
+    let mut stored = settled(load(dir), &log);
+    let id = log.next_id();
+    let event = match request {
+        Request::Start { project } => Event::Start {
+            at: now,
+            mode: stored.mode,
+            id,
+            project,
+        },
+        Request::Pause => Event::Pause { at: now },
+        Request::Resume => Event::Resume { at: now },
+        Request::Stop => Event::Stop { at: now },
+        Request::Tick => Event::Tick { at: now },
+        Request::Skip => Event::Skip { at: now, day, id },
+        Request::Postpone => Event::Postpone { at: now, id },
+        Request::Exit => Event::Exit { at: now },
+    };
+    let step = timer::transition(&stored.timer, &event, &settings.timer());
+    if step.effects.is_empty() && step.state == stored.timer {
+        return Ok(Vec::new());
+    }
+    let mut notices = Vec::new();
+    for effect in step.effects {
+        match effect {
+            Effect::Opened(block) => {
+                written(log.keep(dir, record(&block, None, now)), "The worklog")?;
+            }
+            Effect::Saved(block) => {
+                let saved = record(&block, Some(block.end), now);
+                written(log.keep(dir, saved), "The worklog")?;
+            }
+            Effect::Dropped(id) => {
+                if let Ok(gone) = log.delete(id, now) {
+                    written(log.keep(dir, gone), "The worklog")?;
+                }
+            }
+            Effect::Rest {
+                outcome,
+                mode,
+                project,
+                start,
+                end,
+            } => {
+                let rest = Rest {
+                    what: outcome.into(),
+                    mode,
+                    project,
+                    start,
+                    end,
+                };
+                written(keep_rest(dir, &rest), "The list of breaks")?;
+            }
+            Effect::Notify(notice, mode) => {
+                if notice == Notice::EyeRest {
+                    let rest = Rest {
+                        what: What::Eye,
+                        mode,
+                        project: String::new(),
+                        start: now,
+                        end: now + timer::eye::REST,
+                    };
+                    written(keep_rest(dir, &rest), "The list of breaks")?;
+                }
+                notices.push((notice, mode));
+            }
+        }
+    }
+    stored.timer = step.state;
+    written(save(dir, &stored), "The timer")?;
+    Ok(notices)
+}
+
+/// Chooses the mode the next block starts in.
+pub fn choose(dir: &Path, mode: Mode) -> Result<(), String> {
+    let mut stored = load(dir);
+    stored.mode = mode;
+    written(save(dir, &stored), "The timer")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::worklog::Record;
 
     pub fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("krang-session-{name}-{}", std::process::id()));
@@ -296,6 +417,146 @@ mod tests {
         );
         std::fs::write(breaks_file(&dir), format!("{text}half a li")).unwrap();
         assert_eq!(rests(&dir), (vec![rest], 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 09:00 UTC on Monday 2 March 2026, and the day it is in.
+    const NINE: u64 = 1_772_442_000;
+    const DAY: i64 = 20_514;
+    const API: &str = "/Users/demo/src/demo-api";
+
+    fn ask(dir: &Path, request: Request, at: u64) -> Vec<(Notice, Mode)> {
+        send(dir, request, at, DAY, &Settings::default()).unwrap()
+    }
+
+    fn start() -> Request {
+        Request::Start {
+            project: API.to_string(),
+        }
+    }
+
+    fn on_break(dir: &Path) -> bool {
+        matches!(load(dir).timer.phase, Phase::Break(_))
+    }
+
+    #[test]
+    fn a_pomodoro_becomes_one_entry_and_its_break_one_line() {
+        let dir = scratch("flow");
+        choose(&dir, Mode::Pomodoro).unwrap();
+        assert!(ask(&dir, start(), NINE).is_empty());
+        let open = Log::read(&dir).running().cloned().unwrap();
+        assert_eq!((open.start, open.mode), (NINE, Some(Mode::Pomodoro)));
+
+        // Nothing is held in memory between two requests, so each one is
+        // a restart. The first tick comes ten seconds late.
+        let notices = ask(&dir, Request::Tick, NINE + 1510);
+        assert_eq!(notices, [(Notice::WorkDone, Mode::Pomodoro)]);
+        let log = Log::read(&dir);
+        let entries: Vec<&Record> = log.entries().collect();
+        assert_eq!((entries.len(), log.running()), (1, None));
+        assert_eq!(
+            (entries[0].id, entries[0].end),
+            (open.id, Some(NINE + 1500))
+        );
+        assert!(on_break(&dir) && rests(&dir).0.is_empty());
+
+        // A tick that changes nothing writes nothing.
+        let before = std::fs::read(super::super::file(&dir)).unwrap();
+        assert!(ask(&dir, Request::Tick, NINE + 1600).is_empty());
+        assert_eq!(std::fs::read(super::super::file(&dir)).unwrap(), before);
+
+        let notices = ask(&dir, Request::Tick, NINE + 1800);
+        assert_eq!(notices, [(Notice::BreakDone, Mode::Pomodoro)]);
+        let taken = Rest {
+            what: What::Taken,
+            mode: Mode::Pomodoro,
+            project: API.to_string(),
+            start: NINE + 1500,
+            end: NINE + 1800,
+        };
+        assert_eq!(rests(&dir), (vec![taken], 0));
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn each_way_out_of_a_break_is_kept_and_a_skip_opens_the_next_entry() {
+        let dir = scratch("ways-out");
+        choose(&dir, Mode::Pomodoro).unwrap();
+        ask(&dir, start(), NINE);
+        ask(&dir, Request::Tick, NINE + 1500);
+        ask(&dir, Request::Skip, NINE + 1560);
+        let next = Log::read(&dir).running().cloned().unwrap();
+        assert_eq!((next.id, next.start), (2, NINE + 1560));
+        assert_eq!(next.project, API);
+        assert_eq!(load(&dir).timer.skips, 1);
+
+        ask(&dir, Request::Tick, NINE + 3060);
+        assert!(on_break(&dir));
+        ask(&dir, Request::Postpone, NINE + 3120);
+        // Stopping while the break is owed brings the break back.
+        ask(&dir, Request::Stop, NINE + 3180);
+        assert!(on_break(&dir));
+        ask(&dir, Request::Exit, NINE + 3200);
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+
+        let kept: Vec<What> = rests(&dir).0.iter().map(|rest| rest.what).collect();
+        assert_eq!(kept, [What::Skipped, What::Postponed, What::Aborted]);
+        let log = Log::read(&dir);
+        let lengths: Vec<u64> = log.entries().map(|entry| entry.seconds(0)).collect();
+        assert_eq!(lengths, [1500, 1500, 60]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stray_press_leaves_no_entry_and_a_pause_is_left_out_of_one() {
+        let dir = scratch("pause");
+        ask(&dir, start(), NINE);
+        ask(&dir, Request::Stop, NINE);
+        assert_eq!(Log::read(&dir).entries().count(), 0);
+
+        ask(&dir, start(), NINE + 10);
+        ask(&dir, Request::Pause, NINE + 610);
+        ask(&dir, Request::Resume, NINE + 910);
+        ask(&dir, Request::Stop, NINE + 1210);
+        let log = Log::read(&dir);
+        let entry = log.entries().next().unwrap();
+        assert_eq!((entry.paused, entry.seconds(0)), (300, 900));
+        assert_eq!((entry.start, entry.end), (NINE + 10, Some(NINE + 1210)));
+        assert_eq!(entry.mode, Some(Mode::Stopwatch));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_eye_prompt_is_kept_as_its_own_line_and_is_not_a_break() {
+        let dir = scratch("eye");
+        let settings = Settings {
+            eye_breaks: true,
+            ..Settings::default()
+        };
+        send(&dir, start(), NINE, DAY, &settings).unwrap();
+        let notices = send(&dir, Request::Tick, NINE + 1200, DAY, &settings).unwrap();
+        assert_eq!(notices, [(Notice::EyeRest, Mode::Stopwatch)]);
+        let (kept, _) = rests(&dir);
+        assert_eq!((kept.len(), kept[0].what), (1, What::Eye));
+        assert_eq!((kept[0].start, kept[0].end), (NINE + 1200, NINE + 1220));
+        assert!(Log::read(&dir).running().is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_timer_with_only_a_worklog_line_is_stopped_into_an_entry() {
+        let dir = scratch("older");
+        let line = format!("{{\"id\":7,\"project\":\"{API}\",\"start\":{NINE}}}\n");
+        std::fs::write(super::super::file(&dir), line).unwrap();
+        ask(&dir, Request::Stop, NINE + 600);
+        let log = Log::read(&dir);
+        let entry = log.get(7).unwrap();
+        assert_eq!((entry.end, log.running()), (Some(NINE + 600), None));
+        // A second timer cannot be started over one that runs.
+        ask(&dir, start(), NINE + 700);
+        ask(&dir, start(), NINE + 800);
+        assert_eq!(Log::read(&dir).entries().count(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
