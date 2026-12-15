@@ -3895,7 +3895,9 @@ impl App {
         if let Some(switcher) = &self.switcher {
             layers = layers.push(self.switcher_view(switcher));
         }
-        if let Some(cover) = self.breaks.overlay(&self.live) {
+        let states: Vec<crate::chat::state::State> =
+            self.live.rows.iter().map(|row| row.state).collect();
+        if let Some(cover) = self.breaks.overlay(&states) {
             layers = layers.push(cover);
         }
         layers.into()

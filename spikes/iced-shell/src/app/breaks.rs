@@ -19,6 +19,7 @@ use std::time::Duration;
 use iced::widget::{button, column, container, opaque, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 
+use crate::chat::state::State;
 use crate::shell::ledger;
 use crate::shell::notify;
 use crate::shell::worklog::dayplan::{self, Plan};
@@ -28,7 +29,6 @@ use crate::shell::worklog::totals::{project_name, spell, totals};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text};
 use crate::style::{self, measure, size, space};
 use crate::term::view::Input;
-use crate::work::briefing::{Live, LiveState};
 
 use super::{App, Message};
 
@@ -91,9 +91,9 @@ pub fn words(notice: Notice, mode: Mode, enforced: bool) -> (String, String) {
 }
 
 /// How many chats are running, and how many wait on the person.
-pub fn agents(live: &[Live]) -> (usize, usize) {
-    let count = |state: LiveState| live.iter().filter(|chat| chat.state == state).count();
-    (count(LiveState::Running), count(LiveState::Waiting))
+pub fn agents(live: &[State]) -> (usize, usize) {
+    let count = |state: State| live.iter().filter(|chat| **chat == state).count();
+    (count(State::Running), count(State::NeedsInput))
 }
 
 /// What the cover says of the agents under it.
@@ -274,7 +274,7 @@ impl Breaks {
     }
 
     /// The cover, when a break is on and the settings ask for it.
-    pub fn overlay(&self, live: &[Live]) -> Option<Element<'_, Message>> {
+    pub fn overlay(&self, live: &[State]) -> Option<Element<'_, Message>> {
         let Phase::Break(rest) = &self.stored.timer.phase else {
             return None;
         };
@@ -397,7 +397,6 @@ mod tests {
 
     use super::*;
     use crate::app::shortcuts::Action;
-    use crate::chat::Agent;
     use crate::shell::worklog::Log;
     use crate::shell::worklog::session::What;
 
@@ -418,7 +417,7 @@ mod tests {
         breaks
     }
 
-    fn shows(breaks: &Breaks, live: &[Live], words: &str) -> bool {
+    fn shows(breaks: &Breaks, live: &[State], words: &str) -> bool {
         let cover = breaks.overlay(live).expect("no cover is up");
         simulator(cover).find(words).is_ok()
     }
@@ -440,15 +439,6 @@ mod tests {
         rests.iter().map(|rest| rest.what).collect()
     }
 
-    fn chat(state: LiveState) -> Live {
-        Live {
-            project: None,
-            title: String::from("Check the import"),
-            agent: Agent::Claude,
-            state,
-        }
-    }
-
     #[test]
     fn the_cover_counts_down_names_the_agents_and_holds_the_apps_keys() {
         let breaks = on_break("cover", "");
@@ -462,10 +452,10 @@ mod tests {
         ));
         assert!(shows(&breaks, &[], "No agent is running."));
         let live = [
-            chat(LiveState::Running),
-            chat(LiveState::Running),
-            chat(LiveState::Waiting),
-            chat(LiveState::Failed),
+            State::Running,
+            State::Running,
+            State::NeedsInput,
+            State::Blocked,
         ];
         assert!(shows(
             &breaks,
