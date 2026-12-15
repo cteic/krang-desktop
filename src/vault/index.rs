@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::{frontmatter, links};
+use crate::documents::rules::{self, Rules};
+use crate::documents::shelf::{LIMITS, Shelf};
 
 #[derive(Debug, Clone)]
 pub struct Note {
@@ -29,6 +31,9 @@ pub struct Index {
     backlinks: HashMap<String, BTreeSet<String>>,
     /// The folder held more than the index takes, so some notes are left out.
     pub truncated: bool,
+    /// The project's documents, when the folder was opened as a project. The
+    /// notes are then the Markdown files of that list and no others.
+    pub shelf: Option<Shelf>,
 }
 
 /// The most notes an index holds, and the most folders it looks in. A
@@ -128,10 +133,42 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 impl Index {
-    /// Reads every note. Files are read on all cores, since a large vault
-    /// spends most of its open time here.
+    /// Reads every note in a vault.
     pub fn open(root: &Path) -> Self {
         let (files, truncated) = markdown_files(root, MAX_NOTES, MAX_FOLDERS);
+        Self {
+            truncated,
+            ..Self::read(root, &files)
+        }
+    }
+
+    /// Reads a project's documents: what the rules list, and nothing that
+    /// git ignores or that another tool put there.
+    /// `settings` is the text of `settings.toml`, when there is one.
+    pub fn open_project(root: &Path, settings: &str) -> Self {
+        let (rules, problem) = match rules::configured(settings) {
+            Ok(rules) => (rules, None),
+            // The last line says what is wrong. Those before it quote the
+            // file, which has no room in a list.
+            Err(error) => (Rules::default(), error.lines().last().map(String::from)),
+        };
+        let mut shelf = Shelf::read(root, &rules, LIMITS);
+        shelf.problem = problem;
+        let documents = shelf.documents.iter().map(|document| &document.path);
+        let files: Vec<PathBuf> = documents
+            .filter(|path| path.ends_with(".md"))
+            .map(|path| root.join(path))
+            .collect();
+        Self {
+            truncated: shelf.cut,
+            shelf: Some(shelf),
+            ..Self::read(root, &files)
+        }
+    }
+
+    /// Files are read on all cores, since a large vault spends most of its
+    /// open time here.
+    fn read(root: &Path, files: &[PathBuf]) -> Self {
         let workers = std::thread::available_parallelism()
             .map_or(4, usize::from)
             .min(8);
@@ -157,7 +194,6 @@ impl Index {
         });
         let mut index = Index {
             root: root.to_path_buf(),
-            truncated,
             ..Index::default()
         };
         for note in notes {
