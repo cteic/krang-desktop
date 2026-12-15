@@ -181,12 +181,17 @@ pub fn list<'a>(
             Some(end) => format!("{start} to {}", clock_text(zone.wall(end as i64))),
             None => format!("{start}, running"),
         };
-        let one_line = |words: String| label(words).wrapping(text::Wrapping::None);
+        // One line each, cut off at the column's edge in a narrow window.
+        let cell = |words: String, portion: u16| {
+            container(label(words).wrapping(text::Wrapping::None))
+                .width(Length::FillPortion(portion))
+                .clip(true)
+        };
         let mut line = row![
-            one_line(span).width(Length::FillPortion(4)),
-            one_line(project_name(&entry.project)).width(Length::FillPortion(3)),
+            cell(span, 4),
+            cell(project_name(&entry.project), 3),
             container(meta(entry.note.as_str())).width(Length::FillPortion(3)),
-            one_line(spell(entry.seconds(now))).width(Length::FillPortion(3)),
+            cell(spell(entry.seconds(now)), 3),
         ]
         .spacing(space::L)
         .align_y(Alignment::Center);
@@ -197,9 +202,12 @@ pub fn list<'a>(
                 .style(style::toggle(editing == Some(entry.id)))
                 .on_press(Message::Worklog(id, WorklogMessage::Edit(entry.id)))
         });
-        if let Some(edit) = edit {
-            line = line.push(edit);
-        }
+        // The column is there without the button, so the rows line up.
+        let edit = match edit {
+            Some(edit) => container(edit),
+            None => container(Space::new()),
+        };
+        line = line.push(edit.width(Length::FillPortion(2)).align_x(Alignment::End));
         list = list.push(line);
     }
     if entries.is_empty() {

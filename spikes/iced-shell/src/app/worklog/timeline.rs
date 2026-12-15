@@ -303,6 +303,8 @@ pub fn view<'a>(id: u64, day: &Day<'a>) -> Element<'a, Message> {
         .id(scroll_id(id))
         .style(style::scrollbar)
         .height(Length::Fill);
+    // The names stand over the tracks, which leave room for a scrollbar.
+    let head = container(head).padding(Padding::default().right(space::XL));
     column![head, tracks].spacing(space::M).into()
 }
 

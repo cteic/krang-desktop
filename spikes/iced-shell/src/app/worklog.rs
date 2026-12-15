@@ -187,7 +187,8 @@ impl WorklogPane {
         let length = spell(record.seconds(self.now));
         let span = format!("{} to {}", self.clock(start), self.clock(end));
         let (what, note) = match (record.kind, record.end) {
-            (Kind::Plan, _) => (What::Planned(record.id), format!("{span} · planned")),
+            // Short, because the block also holds two buttons.
+            (Kind::Plan, _) => (What::Planned(record.id), format!("Plan {span}")),
             (Kind::Entry, Some(_)) => (What::Worked, format!("{span} · worked {length}")),
             (Kind::Entry, None) => {
                 let since = self.clock(start);
@@ -480,7 +481,8 @@ impl WorklogPane {
     fn entries(&self, id: u64) -> Element<'_, Message> {
         let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
         let editing = self.form.as_ref().and_then(|form| form.editing);
-        let add = button(label("Add an entry").style(style::inherit))
+        let add = label("Add an entry").wrapping(text::Wrapping::None);
+        let add = button(add.style(style::inherit))
             .padding(Padding::from([space::XXS, space::L]))
             .style(style::secondary)
             .on_press(Message::Worklog(id, WorklogMessage::Add));
@@ -960,7 +962,7 @@ END:VCALENDAR\n";
         let mut pane = pane("plan");
         // 11:15: slots are a quarter of an hour, and a block is an hour.
         click_slot(&mut pane, 11 * 60 + 15);
-        assert!(shows(&pane, "11:15 to 12:15 · planned"));
+        assert!(shows(&pane, "Plan 11:15 to 12:15"));
         assert_eq!(pane.log.plans().count(), 1);
         assert_eq!(pane.totals.week, 0, "a plan is not hours");
         assert!(shows(&pane, "No entries on this day."));
@@ -977,10 +979,10 @@ END:VCALENDAR\n";
         click_slot(&mut pane, 15 * 60);
         assert_eq!(pane.log.plans().count(), 2);
         let _ = pane.update(PANE, WorklogMessage::Delete(plan.id + 1));
-        assert!(!shows(&pane, "15:00 to 16:00 · planned"));
+        assert!(!shows(&pane, "Plan 15:00 to 16:00"));
 
         click(&mut pane, "Done");
-        assert!(!shows(&pane, "11:15 to 12:15 · planned"));
+        assert!(!shows(&pane, "Plan 11:15 to 12:15"));
         assert!(shows(&pane, "11:15 to 12:15 · worked 1 h"));
         assert!(shows(&pane, "11:15 to 12:15"), "it is in the day's entries");
         assert_eq!((pane.log.plans().count(), pane.totals.week), (0, 3600));
