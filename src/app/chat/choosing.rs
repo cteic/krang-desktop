@@ -112,10 +112,12 @@ impl ChatPane {
             };
             let standing = self.standing_of(agent).unwrap_or(&unknown);
             let (step, note) = match (choice, self.local_only) {
-                (Choice::Unavailable, true) => (
-                    Step::Quiet,
-                    String::from("Not offered: this chat stays on models on this Mac."),
-                ),
+                (Choice::Unavailable, true) => {
+                    let why = self.kept_out.iter().find(|(known, _)| *known == agent);
+                    let why = why.map_or("It is not installed.", |(_, why)| why.as_str());
+                    let told = format!("Not offered: this chat stays on models on this Mac. {why}");
+                    (Step::Quiet, told)
+                }
                 (Choice::Unavailable, false) => (Step::Quiet, String::from("Not installed.")),
                 _ => (
                     match standing.level {

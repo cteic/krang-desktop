@@ -43,4 +43,17 @@ Until you refresh, the list comes from `KRANG_LOCAL_MODELS`, a comma-separated l
 | Ollama has no models installed | Ollama answered with an empty list. Pull or import a model, then refresh. |
 | A tag is no longer installed | The chat keeps that tag until you choose another. Krang never switches a chat to a different model without telling you. |
 
-Use the same loopback setup above; choosing a tag is not an egress policy.
+In an ordinary chat, choosing a tag is not an egress policy: a hosted tag sends what you type to its host.
+
+### Chats that stay on this Mac
+
+A chat opened on a sensitive issue uses only models on this Mac. A model counts as one when all of these hold. Anything the app cannot read is a no.
+
+| Check | Example of a no | When |
+| --- | --- | --- |
+| The address is on this machine | `OLLAMA_HOST=models.example.com:11434` | When an agent is picked, and at each message |
+| The tag is not a cloud name | `gpt-oss:120b-cloud`, `glm-4.6:cloud` | When a model is picked, and at each message |
+| Ollama's list (`/api/tags`) has the tag and names no remote host for it | A model made with `FROM gpt-oss:120b-cloud` under a plain name | At each message, before it is sent |
+| The project has no settings of its own for the agent | `.qwen/settings.json` or `opencode.json` in the repository | At each message, for Qwen Code and OpenCode |
+
+The pane says why a model or an agent is refused, and nothing is sent. The same checks cover Local, Qwen Code and OpenCode. A server that is not Ollama, such as `llama-server`, has no `/api/tags`, so these chats cannot use it.

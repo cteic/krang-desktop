@@ -11,6 +11,7 @@ use crate::chat::local::Installed;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::state::{self, State};
+use crate::chat::stay;
 use crate::chat::transcript::{Item, Status, Transcript};
 use crate::chat::{Agent, KdLink, Mode, RunRequest};
 use crate::shell::layout::expand_home;
@@ -94,6 +95,11 @@ pub struct ChatPane {
     pub(super) model: Option<String>,
     local_default: String,
     local_choices: Vec<String>,
+    /// The tags Ollama said it passes on to another machine.
+    remote_tags: Vec<String>,
+    /// Why each agent that may run here is not offered, in a chat that
+    /// stays on this Mac.
+    kept_out: Vec<(Agent, String)>,
     /// What the last model check found that the owner should know.
     local_note: Option<String>,
     refreshing: bool,
@@ -159,6 +165,8 @@ impl ChatPane {
             model: None,
             local_default,
             local_choices,
+            remote_tags: Vec::new(),
+            kept_out: Vec::new(),
             local_note: None,
             refreshing: false,
             directory,
@@ -198,7 +206,13 @@ impl ChatPane {
     /// Keeps the chat on agents whose model runs on this machine, going
     /// by where each agent's settings send its requests now.
     pub fn keep_local(&mut self) {
-        self.keep_where(crate::chat::harness::runs_on_this_machine);
+        let endpoints = crate::chat::harness::Endpoints::read();
+        self.kept_out = Agent::ALL
+            .into_iter()
+            .filter_map(|agent| Some((agent, stay::not_offered(agent, &endpoints)?)))
+            .collect();
+        let out: Vec<Agent> = self.kept_out.iter().map(|(agent, _)| *agent).collect();
+        self.keep_where(|agent| !out.contains(&agent));
     }
 
     fn keep_where(&mut self, here: impl Fn(Agent) -> bool) {
@@ -221,10 +235,19 @@ impl ChatPane {
     }
 
     fn model_choices(&self) -> Vec<String> {
-        if self.agent == Agent::Local {
-            return self.local_choices.clone();
+        let mut choices = match self.agent {
+            Agent::Local => self.local_choices.clone(),
+            _ => self.agent.models(),
+        };
+        if self.local_only {
+            choices.retain(|tag| !self.hosted_tag(tag));
         }
-        self.agent.models()
+        choices
+    }
+
+    /// Whether a tag is known to be a model on another machine.
+    fn hosted_tag(&self, tag: &str) -> bool {
+        stay::cloud_tag(tag) || self.remote_tags.iter().any(|known| known == tag)
     }
 
     pub fn next_model(&mut self) {
@@ -295,6 +318,8 @@ impl ChatPane {
                 return;
             }
         };
+        let hosted = installed.iter().filter(|known| known.remote.is_some());
+        self.remote_tags = hosted.map(|known| known.tag.clone()).collect();
         let tags: Vec<String> = installed.into_iter().map(|known| known.tag).collect();
         let chosen = self.selected_model().map(String::from);
         let mut choices: Vec<String> = tags
@@ -320,6 +345,14 @@ impl ChatPane {
             choices.insert(0, tag);
         }
         self.local_choices = choices;
+        let mut hosted = tags;
+        hosted.retain(|tag| self.local_only && self.hosted_tag(tag));
+        if !hosted.is_empty() {
+            notes.push(format!(
+                "Not offered, because this chat stays on this Mac and Ollama runs them elsewhere: {}.",
+                hosted.join(", ")
+            ));
+        }
         self.local_note = (!notes.is_empty()).then(|| notes.join(" "));
     }
 
@@ -419,6 +452,22 @@ impl ChatPane {
     ) {
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
+        // Said before anything starts when the settings or the model's name
+        // are enough to know. The check the agent starts through, in
+        // `chat::stay`, asks Ollama itself.
+        let refusal = self.local_only.then(|| {
+            let endpoints = crate::chat::harness::Endpoints::read();
+            let hosted = request.model.as_ref().filter(|tag| self.hosted_tag(tag));
+            hosted
+                .map(|tag| format!("Ollama runs {tag} on another machine."))
+                .or_else(|| stay::refusal(self.agent, request.model.as_deref(), &endpoints))
+        });
+        if let Some(why) = refusal.flatten() {
+            let told = format!("This chat is local only. {why} Nothing was sent.");
+            self.transcript.start_failed(told);
+            self.refresh();
+            return;
+        }
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
         let args = self.agent.args(&request);
         // Files named with @ go to the agent the way it takes them. A chat
@@ -1208,7 +1257,7 @@ mod tests {
             pane.transcript.items.last(),
             Some(&Item::Error {
                 text: String::from(
-                    "This chat is local only, and Claude Code is not a model on this Mac. Nothing was sent."
+                    "This chat is local only. Claude Code is not a model on this Mac. Nothing was sent."
                 )
             })
         );
@@ -1354,6 +1403,44 @@ mod tests {
         assert_eq!(pane.model_label(), Some("qwen:9b"));
         pane.next_model();
         assert_eq!(pane.model_label(), Some("deepseek:8b"));
+    }
+
+    #[test]
+    fn a_chat_held_to_this_mac_is_not_offered_a_model_ollama_runs_elsewhere() {
+        let found = |tag: &str, remote: Option<&str>| Installed {
+            tag: String::from(tag),
+            remote: remote.map(String::from),
+        };
+        let installed = vec![
+            found("deepseek:8b", None),
+            found("gpt-oss:120b-cloud", None),
+            found("mine:1b", Some("https://ollama.com:443")),
+            found("qwen:9b", None),
+        ];
+        let mut pane = local_pane();
+        pane.keep_where(|agent| agent == Agent::Local);
+        pane.models_found(Ok(installed.clone()));
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            pane.next_model();
+            seen.extend(pane.model_label().map(String::from));
+        }
+        assert_eq!(seen, ["deepseek:8b", "qwen:9b", "deepseek:8b", "qwen:9b"]);
+        let note = pane.local_note.clone().unwrap_or_default();
+        assert!(note.contains("gpt-oss:120b-cloud, mine:1b"), "{note}");
+        // One chosen before the chat knew is refused at the send.
+        pane.model = Some(String::from("mine:1b"));
+        let (sender, _events) = tokio::sync::mpsc::unbounded_channel();
+        pane.draft = text_editor::Content::with_text("the figures");
+        pane.send(1, 1, None, &sender);
+        assert!(!pane.is_running());
+        let told =
+            "This chat is local only. Ollama runs mine:1b on another machine. Nothing was sent.";
+        assert!(matches!(pane.transcript.items.last(), Some(Item::Error { text }) if text == told));
+        // Any other chat may use them.
+        let mut free = local_pane();
+        free.models_found(Ok(installed));
+        assert_eq!(free.model_choices().len(), 3);
     }
 
     #[test]
