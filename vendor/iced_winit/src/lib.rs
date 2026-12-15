@@ -267,6 +267,21 @@ where
                 Event::EventLoopAwakened(winit::event::Event::AboutToWait),
             );
         }
+
+        // Krang: the quit patch, see `vendor/README.md`.
+        fn exiting(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+            let message = EXIT_MESSAGE
+                .lock()
+                .ok()
+                .and_then(|mut message| message.take())
+                .and_then(|message| message.downcast::<Message>().ok());
+
+            if let Some(message) = message {
+                self.user_event(event_loop, Action::Output(*message));
+                self.about_to_wait(event_loop);
+            }
+        }
+        // Krang: end of the quit patch.
     }
 
     impl<Message, F> Runner<Message, F>
@@ -472,6 +487,22 @@ where
         Ok(())
     }
 }
+
+// Krang: the quit patch, see `vendor/README.md`.
+static EXIT_MESSAGE: std::sync::Mutex<
+    Option<Box<dyn std::any::Any + Send>>,
+> = std::sync::Mutex::new(None);
+
+/// Sets the message the program is updated with when the system ends the
+/// event loop itself, as macOS does when the app is asked to quit. The
+/// process ends as soon as that update returns, so it must do all its work
+/// before then. `Message` must be the program's own message type.
+pub fn set_exit_message<Message: Send + 'static>(message: Message) {
+    if let Ok(mut slot) = EXIT_MESSAGE.lock() {
+        *slot = Some(Box::new(message));
+    }
+}
+// Krang: end of the quit patch.
 
 #[derive(Debug)]
 enum Event<Message: 'static> {

@@ -28,7 +28,7 @@ mod worklog;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::Event as TermSignal;
 use iced::widget::pane_grid::{self, PaneGrid};
@@ -86,6 +86,9 @@ pub struct Options {
 pub enum Message {
     WindowReady(window::Id, Option<ParentWindow>),
     CloseRequested(window::Id),
+    /// macOS is ending the process: Cmd+Q, the Dock, a logout. Nothing
+    /// runs after this message.
+    Quit,
     Shortcut(Action),
     Term(TermEvent),
     Terminal(u64, Input),
@@ -237,6 +240,8 @@ const RENAME_INPUT: &str = "tab-name-input";
 /// How many closed conversations the rail lists.
 const RECENT_CHATS: usize = 8;
 const PROJECT_INPUT: &str = "project-input";
+/// The longest quitting may take.
+const SHUT_WITHIN: Duration = Duration::from_secs(2);
 /// How long a notice stays up.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 const NOWHERE: &str = "no-widget";
@@ -249,6 +254,7 @@ fn window_size() -> (f32, f32) {
 }
 
 pub fn run(options: Options) -> iced::Result {
+    iced_winit::set_exit_message(Message::Quit);
     iced::application(move || App::boot(options.clone()), App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
@@ -825,6 +831,38 @@ impl App {
             version: WORKSPACE_VERSION,
             tabs,
             active: self.active,
+        }
+    }
+
+    /// Ends everything the window runs and saves, for every way out of the
+    /// app. When it returns no agent runs, every waiting permission
+    /// request was answered no, and the files are written. It takes
+    /// [`SHUT_WITHIN`] at most, whatever an agent does.
+    fn shut(&mut self) {
+        let end = Instant::now() + SHUT_WITHIN;
+        let mut groups = Vec::new();
+        for pane in self.panes.values_mut() {
+            if let Body::Chat(chat) = &mut pane.body {
+                groups.extend(chat.group());
+                chat.stop();
+            }
+        }
+        // Before the panes go, and once: a second way out, such as Cmd+Q
+        // while the window closes, must not save an empty window.
+        self.save();
+        self.persist = false;
+        for id in self.panes.keys().copied().collect::<Vec<_>>() {
+            self.keep_chat(id);
+            self.drop_pane(id);
+        }
+        if let Some(tool) = &self.tool {
+            tool.close();
+        }
+        // The last quarter is for the save, which has been going meanwhile.
+        crate::chat::runner::end_groups(&groups, end - SHUT_WITHIN / 4);
+        let left = end.saturating_duration_since(Instant::now());
+        if self.saver.as_ref().is_some_and(|saver| !saver.settle(left)) {
+            eprintln!("krang-desktop: the last save was not finished in time");
         }
     }
 
@@ -2549,16 +2587,10 @@ impl App {
                 }
             }
             Message::CloseRequested(id) => {
-                self.save();
-                if let Some(tool) = &self.tool {
-                    tool.close();
-                }
-                for id in self.panes.keys().copied().collect::<Vec<_>>() {
-                    self.keep_chat(id);
-                    self.drop_pane(id);
-                }
+                self.shut();
                 return window::close(id);
             }
+            Message::Quit => self.shut(),
             Message::Shortcut(action) => return self.shortcut(action),
             Message::Term(TermEvent { id, event }) => {
                 let visible = self.is_visible(id);

@@ -183,6 +183,30 @@ pub fn stop_group(group: i32) {
     }
 }
 
+/// Whether a group still has a member that runs.
+pub(crate) fn group_runs(group: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the group still has members.
+    unsafe { libc::killpg(group, 0) == 0 }
+}
+
+/// Waits for stopped groups to end, then kills what is left at `end`. For
+/// quitting: nothing an agent started may outlive the window.
+pub fn end_groups(groups: &[i32], end: std::time::Instant) {
+    let left = || groups.iter().copied().filter(|group| group_runs(*group));
+    while left().next().is_some() {
+        if std::time::Instant::now() >= end {
+            for group in left() {
+                // SAFETY: as in `stop_group`.
+                unsafe {
+                    libc::killpg(group, libc::SIGKILL);
+                }
+            }
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

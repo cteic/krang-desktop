@@ -420,3 +420,50 @@ fn how_long_a_save_holds_the_window() {
     let size = std::fs::metadata(folder.0.join("workspace.json")).map(|file| file.len());
     println!("workspace.json: {} KB", size.unwrap_or(0) / 1024);
 }
+
+#[test]
+fn quitting_stops_every_agent_refuses_what_waits_and_saves() {
+    use crate::chat::permit;
+    let folder = Folder::new("quit");
+    let mut app = folder.boot();
+    let polite = open(&mut app, Agent::Claude, "Fix the importer", None);
+    let stubborn = open(&mut app, Agent::Claude, "Sort the ledger", None);
+    chat(&mut app, stubborn).draft = iced::widget::text_editor::Content::with_text("and then");
+    let commands = [
+        "sleep 60 & wait",
+        "trap '' TERM; while :; do sleep 0.1; done",
+    ];
+    for (id, command) in [polite, stubborn].into_iter().zip(commands) {
+        chat(&mut app, id).run_for_test(command);
+    }
+    chat(&mut app, polite).mode = ChatMode::Edit;
+    let (call, answer) = ToolCall::for_test(polite);
+    app.permit(call);
+    let socket = app.tool.as_ref().map(|tool| tool.socket().to_path_buf());
+    let groups: Vec<i32> = [polite, stubborn]
+        .iter()
+        .filter_map(|id| chat(&mut app, *id).group())
+        .collect();
+    assert_eq!(groups.len(), 2);
+
+    let began = Instant::now();
+    let _ = app.update(Message::Quit);
+    assert!(began.elapsed() <= SHUT_WITHIN + std::time::Duration::from_millis(500));
+    // A killed process may take a moment to be collected.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for group in groups {
+        assert!(
+            !crate::chat::runner::group_runs(group),
+            "an agent still runs"
+        );
+    }
+    let said = answer.try_recv().map(|answer| kd::Verdict::read(&answer));
+    assert_eq!(said, Ok(kd::Verdict::deny(permit::STOPPED)));
+    assert!(socket.is_some_and(|socket| !socket.exists()));
+    // Asked twice, it does not save the empty window over the full one.
+    let _ = app.update(Message::Quit);
+    drop(app);
+    let app = folder.boot();
+    find(&app, "Fix the importer");
+    assert_eq!(find(&app, "Sort the ledger").typed(), "and then");
+}

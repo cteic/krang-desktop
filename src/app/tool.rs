@@ -325,6 +325,11 @@ impl Tool {
         Some((KdLink { cli, safe }, env))
     }
 
+    #[cfg(test)]
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
     /// Notes whether a break covers the window now.
     pub fn cover(&self, up: bool) {
         self.cover.set(up);

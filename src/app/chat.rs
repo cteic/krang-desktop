@@ -545,6 +545,11 @@ impl ChatPane {
         self.refresh();
     }
 
+    /// The process group of the agent now running.
+    pub(super) fn group(&self) -> Option<i32> {
+        self.run.as_ref().map(|run| run.group)
+    }
+
     pub fn stop(&mut self) {
         self.refuse_waiting(permit::STOPPED);
         if let Some(run) = self.run.take() {
@@ -625,6 +630,22 @@ impl ChatPane {
             (false, _, Some(ended)) => Timing::Ended(ended.elapsed().as_secs()),
             _ => Timing::Never,
         }
+    }
+
+    /// Runs a shell command as this chat's agent, in a group of its own.
+    #[cfg(test)]
+    pub(super) fn run_for_test(&mut self, command: &str) {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", command])
+            .process_group(0)
+            .spawn()
+            .expect("start sh");
+        let group = i32::try_from(child.id()).expect("a process id");
+        self.run = Some(Run { id: 0, group });
+        std::thread::spawn(move || child.wait());
+        // Long enough for the shell to read its command.
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 
     /// For a picture of the sessions list: puts the chat in a state that

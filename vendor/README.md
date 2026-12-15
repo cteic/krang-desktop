@@ -1,7 +1,7 @@
 # Vendored crates
 
 Two iced crates are copied from crates.io and patched through
-`[patch.crates-io]` in `Cargo.toml`. Each change is one marked block. Remove
+`[patch.crates-io]` in `Cargo.toml`. Each change is in marked blocks. Remove
 a crate and its patch entry once iced offers the same thing.
 
 ## iced_winit 0.14.1 (MIT): quiet launch on macOS
@@ -24,6 +24,23 @@ opened from a terminal leaves the keyboard where it was. This is the
 smallest change that does it: iced exposes no hook for the event loop
 builder, and winit offers the setting only on the builder. Not tested on a
 Mac yet.
+
+## iced_winit 0.14.1 (MIT): a last message when macOS quits the app
+
+In `src/lib.rs`, two blocks marked "the quit patch": `set_exit_message`, and
+`exiting` on the `Runner` in `run`.
+
+Cmd+Q, Quit in the Dock and a logout all call `terminate:`. macOS then ends
+the process itself: no window is asked to close, `run` never returns and
+nothing is dropped. winit does report it, through
+`ApplicationHandler::exiting`, and iced ignores that call. With the patch the
+message set by `set_exit_message` goes through the program's `update` there,
+and the process ends when it returns. The app uses it to stop its agents and
+save. When the last window closes by itself the loop is already exiting, so
+the message is not sent.
+
+Seen to work on 15 December 2026, by asking macOS to quit a window with
+agents running (`docs/evidence/JOURNAL.md`).
 
 ## iced_graphics 0.14.0 (MIT): open a large note without shaping it all
 
