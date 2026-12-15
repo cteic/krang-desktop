@@ -53,6 +53,8 @@ pub fn cause(text: &str) -> Option<Cause> {
         "unknown model",
         "invalid model",
         "pull the model",
+        "issue with the selected model",
+        "model is not supported",
     ]) {
         Some(Cause::Model)
     } else {
@@ -105,6 +107,14 @@ mod tests {
             cause("model not found, try pulling it first"),
             Some(Cause::Model)
         );
+        // The three below are what each CLI printed for an unknown model.
+        for said in [
+            "There's an issue with the selected model (no-such-model-x). It may not exist or you may not have access to it. Run --model to pick a different model.",
+            "The 'no-such-model-x' model is not supported when using Codex with a ChatGPT account.",
+            "invalid model selection (--model \"no-such-model-x\" --effort \"\"): model no-such-model-x is not recognized as a known model or custom model in settings",
+        ] {
+            assert_eq!(cause(said), Some(Cause::Model), "{said}");
+        }
         assert_eq!(cause("The fake agent was asked to fail"), None);
         let limit = advice(Agent::Codex, "usage limit reached").unwrap();
         assert!(limit.contains("Codex") && limit.contains("another agent"));
