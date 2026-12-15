@@ -88,6 +88,7 @@ pub enum Message {
     WindowFocus(bool),
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
+    Usage(u64, usage::UsageMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -2207,6 +2208,12 @@ impl App {
             Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
                 self.permit(call);
             }
+            Message::Usage(id, message) => {
+                if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return usage.update(id, message);
+                }
+            }
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -3252,7 +3259,7 @@ impl App {
                 Some(Body::Web(web)) => web.view(id),
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
-                Some(Body::Usage(usage)) => usage.view(),
+                Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
                 None => Space::new().into(),
             };
