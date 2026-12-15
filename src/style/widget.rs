@@ -131,55 +131,57 @@ pub fn pane(focused: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// A pane's status line: tinted with the quiet accent when the pane is
-/// focused. The pane itself already differs, paper against recess, so the
-/// line only has to confirm it.
-pub fn status_line(focused: bool) -> impl Fn(&Theme) -> container::Style {
-    move |theme| {
-        let tokens = tokens(theme);
-        let top = Radius::default().top(radius::L);
-        if focused {
-            container::Style {
-                text_color: Some(tokens.ink),
-                background: Some(Background::Color(tokens.accent_soft)),
-                border: Border {
-                    radius: top,
-                    ..Border::default()
-                },
-                ..container::Style::default()
-            }
-        } else {
-            container::Style {
-                text_color: Some(tokens.muted),
-                border: Border {
-                    radius: top,
-                    ..Border::default()
-                },
-                ..container::Style::default()
-            }
+/// How a pane's status line is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// The focused pane of several: tinted with the quiet accent, so the
+    /// pane with the keyboard is told apart from the rest.
+    Focused,
+    /// The only pane shown. There is nothing to tell it apart from, so the
+    /// line takes the pane's own colour.
+    Alone,
+    Quiet,
+}
+
+impl Line {
+    pub fn of(focused: bool, alone: bool) -> Self {
+        match (focused, alone) {
+            (true, true) => Line::Alone,
+            (true, false) => Line::Focused,
+            (false, _) => Line::Quiet,
+        }
+    }
+
+    fn colors(self, tokens: &Tokens) -> (Color, Color) {
+        match self {
+            Line::Focused => (tokens.accent_soft, tokens.ink),
+            Line::Alone => (tokens.paper, tokens.ink),
+            Line::Quiet => (tokens.recess, tokens.muted),
         }
     }
 }
 
+/// A pane's status line, see [`Line`].
+pub fn status_line(line: Line) -> impl Fn(&Theme) -> container::Style {
+    move |theme| status(theme, line, Radius::default().top(radius::L))
+}
+
 /// The right end of a status line. It is opaque, so a long context never
 /// shows through the controls drawn over it.
-pub fn status_end(focused: bool) -> impl Fn(&Theme) -> container::Style {
-    move |theme| {
-        let tokens = tokens(theme);
-        let (background, ink) = if focused {
-            (tokens.accent_soft, tokens.ink)
-        } else {
-            (tokens.recess, tokens.muted)
-        };
-        container::Style {
-            text_color: Some(ink),
-            background: Some(Background::Color(background)),
-            border: Border {
-                radius: Radius::default().top_right(radius::L),
-                ..Border::default()
-            },
-            ..container::Style::default()
-        }
+pub fn status_end(line: Line) -> impl Fn(&Theme) -> container::Style {
+    move |theme| status(theme, line, Radius::default().top_right(radius::L))
+}
+
+fn status(theme: &Theme, line: Line, radius: Radius) -> container::Style {
+    let (background, ink) = line.colors(tokens(theme));
+    container::Style {
+        text_color: Some(ink),
+        background: Some(Background::Color(background)),
+        border: Border {
+            radius,
+            ..Border::default()
+        },
+        ..container::Style::default()
     }
 }
 

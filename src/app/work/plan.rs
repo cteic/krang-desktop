@@ -33,6 +33,8 @@ pub enum PlanMessage {
     Up(String),
     Down(String),
     Remove(String),
+    /// Show the agents a queued issue may go to, or put them away.
+    Choose(String),
     /// Give a queued issue to another agent.
     Give(String, Agent),
 }
@@ -109,6 +111,8 @@ pub struct Plan {
     pub loaded: Loaded,
     /// Why the last change was refused, or why the queue was not saved.
     pub refused: Option<String>,
+    /// The item whose other agents are shown, by issue id.
+    pub choosing: Option<String>,
     /// Where the queue is saved. None in a test, which saves nothing.
     pub dir: Option<PathBuf>,
 }
@@ -120,6 +124,7 @@ impl Plan {
             queue: Queue::default(),
             loaded: Loaded::empty(now(), Zone::system()),
             refused: None,
+            choosing: None,
             dir: store::state_dir(),
         }
     }
@@ -133,6 +138,7 @@ impl Plan {
             queue: Queue::default(),
             loaded: Loaded::empty(TEST_NOW, Zone::fixed("UTC", 0)),
             refused: None,
+            choosing: None,
             dir: None,
         }
     }
@@ -156,6 +162,11 @@ impl Plan {
         let changed = match message {
             PlanMessage::Show(showing) => {
                 self.showing = showing;
+                return;
+            }
+            PlanMessage::Choose(id) => {
+                let shown = self.choosing.as_deref() == Some(id.as_str());
+                self.choosing = (!shown).then_some(id);
                 return;
             }
             PlanMessage::Loaded(loaded) => {
@@ -190,6 +201,7 @@ impl Plan {
         };
         // A refusal stays on show until the next change to the queue.
         self.refused = None;
+        self.choosing = None;
         match changed {
             Ok(()) => self.save(),
             Err(why) => self.refused = Some(why),

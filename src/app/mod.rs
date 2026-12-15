@@ -2701,6 +2701,8 @@ impl App {
                     Some(Command::MoveTabRight) => self.move_tab(1),
                     Some(Command::SaveLayout) => self.save_layout(),
                     Some(Command::OpenProject) => self.open_switcher(),
+                    Some(Command::NewChat) => self.shortcut(Action::NewChat),
+                    Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     None => self.focus_task(),
                 };
             }
@@ -3484,7 +3486,7 @@ impl App {
         row![
             button(name)
                 .width(Length::Fill)
-                .padding(Padding::from([space::S, space::M]))
+                .padding(Padding::from([space::S, space::L]))
                 .style(style::tab(current))
                 .on_press(Message::Project(ProjectMessage::Open(path.to_string()))),
             button(
@@ -3565,7 +3567,7 @@ impl App {
                 None if grouped => {
                     tabs = tabs.push(
                         container(text("No project").size(size::META).style(style::muted))
-                            .padding(Padding::from([space::S, space::M]).top(space::L)),
+                            .padding(Padding::from([space::S, space::L]).top(space::L)),
                     );
                 }
                 None => {}
@@ -3583,7 +3585,7 @@ impl App {
         if !recent.is_empty() {
             tabs = tabs.push(
                 container(text("Recent chats").size(size::META).style(style::muted))
-                    .padding(Padding::from([space::S, space::M]).top(space::L)),
+                    .padding(Padding::from([space::S, space::L]).top(space::L)),
             );
         }
         for entry in recent {
@@ -3732,6 +3734,7 @@ impl App {
         let tab = self.tab();
         let focus = tab.focus;
         let magnified = tab.grid.maximized().is_some();
+        let alone = magnified || tab.grid.len() == 1;
         // While a tab's name is typed no pane has the keyboard, so the
         // letters do not also reach a terminal.
         let typing_elsewhere = self.renaming.is_some();
@@ -3759,6 +3762,7 @@ impl App {
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
+            let line = style::Line::of(focused, alone);
             let act = |icon: Icon, action: Action| {
                 style::control(
                     style::icon(icon, focused),
@@ -3793,14 +3797,14 @@ impl App {
                 .align_y(iced::Alignment::Center),
             )
             .padding(Padding::default().left(space::L))
-            .style(style::status_end(focused));
+            .style(style::status_end(line));
             let compact = container(
                 row![magnify(), close()]
                     .spacing(space::XXS)
                     .align_y(iced::Alignment::Center),
             )
             .padding(Padding::default().left(space::L))
-            .style(style::status_end(focused));
+            .style(style::status_end(line));
             let title_bar = pane_grid::TitleBar::new(
                 // Clipped, so a long folder stops at the pane's edge. In a
                 // narrow pane the two controls that stay are drawn over
@@ -3816,7 +3820,7 @@ impl App {
             .controls(pane_grid::Controls::dynamic(full, compact))
             .always_show_controls()
             .padding(Padding::from([space::XS, space::M]).left(space::XL))
-            .style(style::status_line(focused));
+            .style(style::status_line(line));
             pane_grid::Content::new(body)
                 .title_bar(title_bar)
                 .style(style::pane(focused))

@@ -86,9 +86,13 @@ impl WorkPane {
         let others = row.issue.map_or_else(Vec::new, |open| {
             work::agents_where(open, facts.available, |agent| facts.runs_here(agent))
         });
-        for agent in others.into_iter().filter(|agent| *agent != row.item.agent) {
-            let give = send(PlanMessage::Give(issue.clone(), agent));
-            controls = controls.push(press(format!("Use {}", agent.label()), give));
+        let others: Vec<Agent> = others
+            .into_iter()
+            .filter(|agent| *agent != row.item.agent)
+            .collect();
+        if !others.is_empty() {
+            let choose = send(PlanMessage::Choose(issue.clone()));
+            controls = controls.push(press(String::from("Change agent"), choose));
         }
         controls = controls.push(press(
             String::from("Remove"),
@@ -118,7 +122,16 @@ impl WorkPane {
                 .into()
             }
         };
-        controls.push(start).wrap().into()
+        let controls = controls.push(start).wrap();
+        if self.plan.choosing.as_deref() != Some(row.item.issue.as_str()) {
+            return controls.into();
+        }
+        let mut choices = row![].spacing(space::M);
+        for agent in others {
+            let give = send(PlanMessage::Give(row.item.issue.clone(), agent));
+            choices = choices.push(press(format!("Use {}", agent.label()), give));
+        }
+        column![controls, choices.wrap()].spacing(space::S).into()
     }
 
     /// The plan: every word is made here from the rows, so nothing drawn

@@ -137,6 +137,8 @@ pub mod measure {
     pub const HOUR_NAME: f32 = 44.0;
     /// The widest a column of prose gets.
     pub const READING: f32 = 660.0;
+    /// The widest box the person's own message takes in that column.
+    pub const SAID: f32 = 550.0;
     pub const PALETTE: f32 = 520.0;
     pub const SWITCHER: f32 = 520.0;
     pub const COMPLETION: f32 = 300.0;

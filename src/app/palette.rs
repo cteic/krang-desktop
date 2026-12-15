@@ -1,5 +1,6 @@
 //! The command palette: every window action, and a pane of each kind.
 
+use super::Pinned;
 use crate::chat::Agent;
 use crate::vault::fuzzy;
 
@@ -30,14 +31,31 @@ pub enum Command {
     MoveTabRight,
     SaveLayout,
     OpenProject,
+    NewChat,
+    /// Go to one of the tabs that are always in the rail.
+    Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 39] = [
+pub const COMMANDS: [(Command, &str); 44] = [
+    (Command::NewChat, "New chat"),
+    (Command::OpenProject, "Open a project"),
+    (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
+    (Command::Show(Pinned::Usage), "Go to usage"),
+    (Command::Show(Pinned::Worklog), "Go to the worklog"),
+    (Command::Show(Pinned::Reviews), "Go to reviews"),
+    (
+        Command::NewTab(NewPane::Terminal),
+        "New tab with a terminal",
+    ),
+    (
+        Command::NewTab(NewPane::Editor),
+        "New tab with a Markdown editor",
+    ),
+    (Command::NewTab(NewPane::Files), "New tab with files"),
     (
         Command::Add(NewPane::Work, false),
         "Add a work pane on the right: Krang Work issues",
     ),
-    (Command::OpenProject, "Open a project"),
     (
         Command::Add(NewPane::Terminal, false),
         "Add a terminal pane on the right",
@@ -132,15 +150,6 @@ pub const COMMANDS: [(Command, &str); 39] = [
         Command::Add(NewPane::Reviews, false),
         "Add a reviews pane on the right: local branches and pull requests",
     ),
-    (
-        Command::NewTab(NewPane::Terminal),
-        "New tab with a terminal",
-    ),
-    (
-        Command::NewTab(NewPane::Editor),
-        "New tab with a Markdown editor",
-    ),
-    (Command::NewTab(NewPane::Files), "New tab with files"),
     (Command::ClosePane, "Close the pane"),
     (Command::CloseTab, "Close the tab"),
     (Command::Magnify, "Magnify the pane, or restore it"),
@@ -188,7 +197,14 @@ impl Palette {
         palette
     }
 
+    /// With nothing typed the commands keep the order they are declared in,
+    /// the everyday ones first. A typed query ranks them by how well they fit.
     pub fn filter(&mut self) {
+        self.selected = 0;
+        if self.query.trim().is_empty() {
+            self.matches.clone_from(&self.offered);
+            return;
+        }
         let ranked = fuzzy::rank(
             &self.query,
             self.offered.iter().map(|command| label(*command)),
@@ -203,7 +219,6 @@ impl Palette {
                     .map(|(command, _)| *command)
             })
             .collect();
-        self.selected = 0;
     }
 
     pub fn step(&mut self, by: i32) {
@@ -237,6 +252,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::RefreshFiles => Some("Cmd+R"),
         Command::ToggleHidden => Some("Cmd+Shift+."),
         Command::OpenProject => Some("Cmd+Shift+O"),
+        Command::NewChat => Some("Cmd+N"),
         _ => None,
     }
 }
@@ -254,6 +270,28 @@ mod tests {
         assert_eq!(palette.chosen(), Some(Command::Add(NewPane::Web, true)));
         palette.step(-1);
         assert!(palette.chosen().is_some());
+    }
+
+    #[test]
+    fn nothing_typed_lists_the_everyday_commands_first() {
+        let mut palette = Palette::new(&Agent::ALL);
+        assert_eq!(palette.chosen(), Some(Command::NewChat));
+        assert_eq!(palette.matches[1], Command::OpenProject);
+        let close = palette
+            .matches
+            .iter()
+            .position(|command| *command == Command::CloseTab);
+        assert!(
+            close > Some(20),
+            "closing a tab is not an everyday first row"
+        );
+        // Clearing a query brings the same order back.
+        palette.query = "worklog".into();
+        palette.filter();
+        assert_eq!(palette.chosen(), Some(Command::Show(Pinned::Worklog)));
+        palette.query.clear();
+        palette.filter();
+        assert_eq!(palette.chosen(), Some(Command::NewChat));
     }
 
     #[test]
@@ -327,6 +365,7 @@ mod tests {
         assert_eq!(pressed("w", true), Some(Action::CloseTab));
         assert_eq!(pressed("o", true), Some(Action::Projects));
         assert_eq!(keys(Command::OpenProject), Some("Cmd+Shift+O"));
+        assert_eq!(keys(Command::NewChat), Some("Cmd+N"));
         assert_eq!(keys(Command::Add(NewPane::Web, false)), None);
     }
 }

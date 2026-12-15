@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::widget::{Space, button, column, container, markdown, row, text, text_editor};
+use iced::widget::{button, column, container, markdown, row, text, text_editor};
 use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
@@ -662,17 +662,18 @@ impl ChatPane {
         focused: bool,
     ) -> Element<'a, ChatMessage> {
         match item {
-            Item::User { text: said } => row![
-                Space::new().width(Length::FillPortion(1)),
+            // As wide as what was said, up to most of the reading column.
+            Item::User { text: said } => container(
                 container(
                     text(said.as_str())
                         .size(size::PROSE)
-                        .line_height(style::leading::PROSE)
+                        .line_height(style::leading::PROSE),
                 )
                 .padding(Padding::from([space::L, space::XXL]))
-                .width(Length::FillPortion(5))
+                .max_width(measure::SAID)
                 .style(style::bubble(focused)),
-            ]
+            )
+            .align_right(Length::Fill)
             .into(),
             Item::Assistant {
                 text: said,

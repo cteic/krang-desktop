@@ -121,6 +121,8 @@ fn a_sensitive_issue_is_never_queued_for_a_hosted_agent() {
     add(&mut pane, "DEMO-14", Agent::Qwen);
     assert_eq!(order(&pane), ["DEMO-14"]);
     // The plan offers no hosted agent for it either.
+    let choose = PlanMessage::Choose(String::from("DEMO-14"));
+    let _ = pane.update(PANE, WorkMessage::Plan(choose));
     assert!(!shows(&pane, "Use Claude Code"));
     assert!(!shows(&pane, "Use Codex"));
     let give = PlanMessage::Give(String::from("DEMO-14"), Agent::Codex);
@@ -201,12 +203,16 @@ fn up_down_use_and_remove_change_the_queue_and_start_stays_manual() {
     // The first item cannot go higher: the click changes nothing.
     let _ = click(&mut pane, "Up");
     assert_eq!(order(&pane), ["DEMO-13", "DEMO-12", "TIDE-3"]);
+    // The other agents stay behind one button, and go away once one is used.
+    assert!(!shows(&pane, "Use Codex"));
+    let _ = click(&mut pane, "Change agent");
     let sent = click(&mut pane, "Use Codex");
     assert!(matches!(
         sent.as_slice(),
         [WorkMessage::Plan(PlanMessage::Give(id, Agent::Codex))] if id == "DEMO-13"
     ));
     assert_eq!(pane.plan.queue.items[0].agent, Agent::Codex);
+    assert!(!shows(&pane, "Use Claude Code"));
     // Start is the pane's own manual start, for the item's agent.
     let sent = click(&mut pane, "Start with Codex");
     assert!(matches!(
