@@ -23,10 +23,15 @@ pub struct Meter {
     pub group: String,
     pub name: String,
     pub window: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_fraction: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub utilization: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
 }
 

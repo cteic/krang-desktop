@@ -13,6 +13,12 @@
 #             through the real `kd mcp`, and obeys the answer
 #   anything else: a short Markdown reply with a code block and a tool call
 
+# `agy usage --json`: made-up limits, in the shape the real command prints.
+if [ "${1:-}" = usage ]; then
+  printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-21T07:00:00Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.5,"reset_time":"2026-12-15T14:00:00Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1}]}]}}}'
+  exit 0
+fi
+
 prompt=$(cat | tr '\n' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g')
 session="${KRANG_FAKE_SESSION:-fake-$$}"
 codex=false

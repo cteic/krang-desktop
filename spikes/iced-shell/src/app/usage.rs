@@ -7,8 +7,11 @@
 mod allowance;
 mod chart;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use iced::alignment::Horizontal;
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::chat::Agent;
@@ -32,6 +35,10 @@ pub enum UsageMessage {
     Span(Span),
     /// Show or hide the numbers under the daily chart.
     DailyNumbers(bool),
+    /// Ask each CLI that has a command for it what allowance is left.
+    RefreshAllowance,
+    /// The CLIs were asked. Each line is one that could not answer.
+    Allowance(Arc<Vec<String>>),
 }
 
 pub struct UsagePane {
@@ -47,6 +54,10 @@ pub struct UsagePane {
     refused: Option<String>,
     readings: Vec<Reading>,
     hits: Vec<Hit>,
+    /// Whether the CLIs are being asked now.
+    asking: bool,
+    /// What the last ask could not read.
+    failures: Vec<String>,
     figures: Figures,
 }
 
@@ -76,6 +87,8 @@ impl Default for UsagePane {
             refused: None,
             readings: Vec::new(),
             hits: Vec::new(),
+            asking: false,
+            failures: Vec::new(),
             figures: Figures::default(),
         };
         pane.refresh();
@@ -162,13 +175,23 @@ impl UsagePane {
         };
     }
 
-    pub fn update(&mut self, _id: u64, message: UsageMessage) -> Task<Message> {
+    pub fn update(&mut self, id: u64, message: UsageMessage) -> Task<Message> {
         match message {
             UsageMessage::Span(span) => {
                 self.span = span;
                 self.recount();
             }
             UsageMessage::DailyNumbers(shown) => self.daily_numbers = Some(shown),
+            UsageMessage::RefreshAllowance if !self.asking => {
+                self.asking = true;
+                return ask(id, clock().now);
+            }
+            UsageMessage::RefreshAllowance => {}
+            UsageMessage::Allowance(failures) => {
+                self.asking = false;
+                self.failures = failures.to_vec();
+                self.refresh();
+            }
         }
         Task::none()
     }
@@ -194,7 +217,21 @@ impl UsagePane {
                     .on_press(Message::Usage(id, UsageMessage::Span(span))),
             );
         }
-        head.into()
+        let note = match (self.asking, self.failures.is_empty()) {
+            (true, _) => String::from("Asking the CLIs..."),
+            (false, true) => String::new(),
+            (false, false) => format!("Not read: {}", self.failures.join(". ")),
+        };
+        let refresh = button(label("Refresh allowance").style(style::inherit))
+            .padding(Padding::from([space::XXS, space::L]))
+            .style(style::quiet)
+            .on_press_maybe(
+                (!self.asking).then_some(Message::Usage(id, UsageMessage::RefreshAllowance)),
+            );
+        head.push(Space::new().width(Length::Fill))
+            .push(meta(note))
+            .push(refresh)
+            .into()
     }
 
     fn tiles(&self) -> Element<'_, Message> {
@@ -326,6 +363,7 @@ impl UsagePane {
             let shown = self.daily_numbers.unwrap_or(self.span.days() <= 7);
             body = body
                 .push(self.tiles())
+                .push(allowance::observations(&figures.advice))
                 .push(chart::daily(id, &figures.days, self.span, shown));
             if figures.total.turns == 0 {
                 let window = self.span.label();
@@ -342,11 +380,7 @@ impl UsagePane {
                     .push(self.share());
             }
         }
-        body = body
-            .push(plans)
-            .push(allowance::observations(&figures.advice))
-            .push(rest)
-            .push(meta(SOURCES));
+        body = body.push(plans).push(rest).push(meta(SOURCES));
         scrollable(
             container(body)
                 .width(Length::Fill)
@@ -360,6 +394,41 @@ impl UsagePane {
 }
 
 const SOURCES: &str = "Counted by this app: turns, days, hours, projects. Printed by a CLI: tokens, cost, allowance. Typed by you: plans and prices. A figure a CLI does not print is not estimated.";
+
+/// How long one CLI may take to say what allowance is left.
+const ASK_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Asks each installed agent's CLI for its allowance, off the window's
+/// thread, and keeps what it printed with `now` as the time it was read.
+fn ask(id: u64, now: u64) -> Task<Message> {
+    let asked = move || {
+        let dir = crate::shell::store::state_dir();
+        let mut failures = Vec::new();
+        for agent in crate::chat::harness::available() {
+            let kept = match crate::chat::quota::ask(agent, ASK_TIMEOUT) {
+                Ok(Some(quota)) => match &dir {
+                    Some(dir) => history::record(dir, agent, &quota, now).map(|_| ()),
+                    None => Ok(()),
+                }
+                .map_err(|error| error.to_string()),
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
+            failures.extend(
+                kept.err()
+                    .map(|error| format!("{}: {error}", agent.label())),
+            );
+        }
+        failures
+    };
+    Task::perform(
+        async move {
+            let asked = tokio::task::spawn_blocking(asked);
+            asked.await.unwrap_or_else(|error| vec![error.to_string()])
+        },
+        move |failures| Message::Usage(id, UsageMessage::Allowance(Arc::new(failures))),
+    )
+}
 
 fn slot_of(agent: Agent) -> Option<usize> {
     Agent::ALL.iter().position(|known| *known == agent)

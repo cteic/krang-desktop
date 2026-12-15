@@ -32,6 +32,7 @@
 //! `KRANG_SELFTEST_GAP_MS` sets the wait between sends), so a transcript with a tool step, code, a cost and an error is
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
+//! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
@@ -667,6 +668,25 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             None => Task::none(),
         },
         Ok("permit") => permit(app, number),
+        // Presses "Refresh allowance" in the first usage pane.
+        // `usage-plans` scrolls the pane down to its subscriptions and
+        // `usage-end` to its end.
+        Ok(show @ ("allowance" | "usage-plans" | "usage-end")) => {
+            match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
+                Some(id) if show == "allowance" => {
+                    let refresh = super::usage::UsageMessage::RefreshAllowance;
+                    Task::done(Message::Usage(id, refresh))
+                }
+                Some(id) => iced::widget::operation::scroll_to(
+                    super::usage::UsagePane::scroll_id(id),
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(if show == "usage-end" { 1e6 } else { 900.0 }),
+                    },
+                ),
+                None => Task::none(),
+            }
+        }
         Ok(show @ ("work" | "work-start")) => {
             let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
                 Body::Work(work) => Some((*id, work.first_ready().cloned())),
