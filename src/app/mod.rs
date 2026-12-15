@@ -1356,7 +1356,7 @@ impl App {
         else {
             return Task::none();
         };
-        let tab = &mut self.tabs[tab_index];
+        let tab = &self.tabs[tab_index];
         let Some(pane) = tab
             .grid
             .iter()
@@ -1368,6 +1368,8 @@ impl App {
         if tab.grid.len() == 1 {
             return self.close_tab(tab_index);
         }
+        self.keep_chat(id);
+        let tab = &mut self.tabs[tab_index];
         if let Some((_, sibling)) = tab.grid.close(pane) {
             tab.focus = Some(sibling);
         }
@@ -1377,9 +1379,10 @@ impl App {
     }
 
     /// Ends what a pane runs: a terminal's shell, a chat's agent, a web view.
+    /// A closed chat stays in the history, so closing loses nothing. The
+    /// caller keeps it with `keep_chat` first, while the pane is still in
+    /// its tab, because the tab says which project the chat is in.
     fn drop_pane(&mut self, id: u64) {
-        // A closed chat stays in the history, so closing loses nothing.
-        self.keep_chat(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             match &mut pane.body {
                 Body::Chat(chat) => {
@@ -1450,8 +1453,16 @@ impl App {
                         })
                     })
                     .collect();
+                // A tab with no name of its own shows its pane's title.
+                let held = tab.grid.iter().any(|(_, id)| {
+                    matches!(self.panes.get(id).map(|pane| &pane.body),
+                        Some(Body::Chat(chat)) if chat.local_only)
+                });
                 kd::TabInfo {
-                    title: self.tab_name(tab),
+                    title: match held {
+                        true => String::from(sessions::HIDDEN_TITLE),
+                        false => self.tab_name(tab),
+                    },
                     active: index == self.active,
                     panes,
                 }
@@ -1623,9 +1634,13 @@ impl App {
         if index >= self.tabs.len() {
             return Task::none();
         }
-        let tab = self.tabs.remove(index);
-        for (_, id) in tab.grid.iter() {
-            self.drop_pane(*id);
+        let ids: Vec<u64> = self.tabs[index].grid.iter().map(|(_, id)| *id).collect();
+        for id in &ids {
+            self.keep_chat(*id);
+        }
+        self.tabs.remove(index);
+        for id in ids {
+            self.drop_pane(id);
         }
         if self.tabs.is_empty() {
             let (tab, task) = {
@@ -1636,6 +1651,10 @@ impl App {
             self.active = 0;
             self.save();
             return Task::batch([task, self.show_tab()]);
+        }
+        // The tabs after the closed one move up, the shown one with them.
+        if index < self.active {
+            self.active -= 1;
         }
         self.active = self.active.min(self.tabs.len() - 1);
         self.save();
@@ -2470,6 +2489,7 @@ impl App {
                     tool.close();
                 }
                 for id in self.panes.keys().copied().collect::<Vec<_>>() {
+                    self.keep_chat(id);
                     self.drop_pane(id);
                 }
                 return window::close(id);
@@ -2926,13 +2946,8 @@ impl App {
             ChatMessage::Allowance => {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
             }
-            ChatMessage::Retry => {
-                if chat.retry() {
-                    return Task::done(Message::Chat(id, ChatMessage::Send));
-                }
-            }
             ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
-            ChatMessage::Send | ChatMessage::NoteSend(_) => {
+            ChatMessage::Send | ChatMessage::Retry | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
                     .tool
@@ -2943,6 +2958,7 @@ impl App {
                     ChatMessage::NoteSend(number) => {
                         chat.send_note(number, id, run, link, &self.run_sender);
                     }
+                    ChatMessage::Retry => chat.retry(id, run, link, &self.run_sender),
                     _ => chat.send(id, run, link, &self.run_sender),
                 }
                 self.save();

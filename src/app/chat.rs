@@ -795,13 +795,17 @@ impl ChatPane {
         })
     }
 
-    /// Puts the last message back in the box, ready to send again.
-    pub fn retry(&mut self) -> bool {
-        let Some(prompt) = self.retryable().map(str::to_string) else {
-            return false;
-        };
-        self.draft = text_editor::Content::with_text(&prompt);
-        true
+    /// Sends the last message again. What is typed in the box stays there.
+    pub fn retry(
+        &mut self,
+        pane: u64,
+        run: u64,
+        kd: Option<(crate::chat::KdLink, Vec<(String, String)>)>,
+        sender: &tokio::sync::mpsc::UnboundedSender<RunEvent>,
+    ) {
+        if let Some(prompt) = self.retryable().map(str::to_string) {
+            self.send_prompt(prompt, pane, run, kd, sender);
+        }
     }
 
     /// The card a message is written in: the text, then who it goes to
@@ -1160,15 +1164,13 @@ mod tests {
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Claude);
         // Retry is offered only after a turn that failed or was stopped.
-        assert!(!pane.retry());
+        assert_eq!(pane.retryable(), None);
         pane.transcript.send(String::from("why?"));
         assert_eq!(pane.retryable(), None);
         pane.transcript.items.push(Item::Error {
             text: String::from("usage limit reached"),
         });
         assert_eq!(pane.retryable(), Some("why?"));
-        assert!(pane.retry());
-        assert_eq!(pane.draft.text().trim(), "why?");
         // A chat on a sensitive issue never moves to a hosted agent.
         pane.agent = Agent::Local;
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];

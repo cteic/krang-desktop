@@ -70,7 +70,7 @@ fn a_request_waits_for_the_persons_click_and_only_allow_says_yes() {
     let number = shown_number(&pane);
     pane.next_model();
     pane.next_agent();
-    assert!(!pane.retry());
+    assert_eq!(pane.retryable(), None);
     assert_eq!(verdict(&first), None);
     pane.answer(number, true);
     assert_eq!(verdict(&first), Some(Verdict::Allow));

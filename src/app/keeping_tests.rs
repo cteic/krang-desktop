@@ -150,3 +150,78 @@ fn a_workspace_an_older_build_saved_takes_the_mark_from_the_history() {
     let marks = marks.map(|text| find(&app, text).local_only);
     assert_eq!(marks, [true, false, true, false]);
 }
+
+#[test]
+fn retry_sends_the_last_message_and_leaves_what_is_typed() {
+    let folder = Folder::new("retry");
+    let mut app = folder.boot();
+    let id = open(&mut app, Agent::Claude, "", None);
+    let pane = chat(&mut app, id);
+    // Held to this Mac on a hosted agent, the send is refused after the
+    // message is written, so this test starts no program.
+    pane.local_only = true;
+    pane.transcript.send(String::from("the old question"));
+    pane.transcript.start_failed(String::from("no network"));
+    pane.draft = iced::widget::text_editor::Content::with_text("a new question, half typed");
+    let _ = app.update(Message::Chat(id, ChatMessage::Retry));
+    let pane = chat(&mut app, id);
+    assert_eq!(pane.draft.text().trim(), "a new question, half typed");
+    let asked = pane.transcript.items.iter().filter(|item| {
+        matches!(item, crate::chat::transcript::Item::User { text } if text == "the old question")
+    });
+    assert_eq!(asked.count(), 2);
+}
+
+#[test]
+fn a_closed_chat_keeps_its_project_in_the_history() {
+    let folder = Folder::new("project");
+    let mut app = folder.boot();
+    let project = Some("/Users/demo/src/demo-api");
+    let alone = open(&mut app, Agent::Claude, "Fix the importer", project);
+    let beside = open(&mut app, Agent::Claude, "Sort the ledger", project);
+    app.active = app.tab_of(beside).unwrap();
+    let spec = app.new_pane_spec(NewPane::Usage);
+    let _ = app.split_beside(beside, spec, false, true);
+    let _ = app.close_pane(alone);
+    let _ = app.close_pane(beside);
+    let kept = history::list(&folder.0);
+    assert_eq!(kept.len(), 2);
+    for entry in kept {
+        assert_eq!(
+            entry.project.as_deref(),
+            Some("demo-api"),
+            "{}",
+            entry.title
+        );
+    }
+}
+
+#[test]
+fn closing_a_tab_before_the_shown_one_leaves_that_one_shown() {
+    let folder = Folder::new("close");
+    let mut app = folder.boot();
+    for text in ["B", "C", "D"] {
+        open(&mut app, Agent::Claude, text, None);
+    }
+    app.active = 2;
+    let _ = app.update(Message::CloseTab(0));
+    assert_eq!(app.tab_name(app.tab()), "C");
+    // One after it changes nothing, and closing the last shows the one before.
+    let _ = app.update(Message::CloseTab(2));
+    assert_eq!(app.tab_name(app.tab()), "C");
+    let _ = app.update(Message::CloseTab(1));
+    assert_eq!(app.tab_name(app.tab()), "B");
+}
+
+#[test]
+fn another_agent_is_not_told_what_a_held_chat_is_called() {
+    let folder = Folder::new("titles");
+    let mut app = folder.boot();
+    let held = open(&mut app, Agent::Local, "Reconcile the figures", None);
+    chat(&mut app, held).keep_local();
+    let asking = open(&mut app, Agent::Claude, "Fix the importer", None);
+    let (answer, _unrun) = app.run_tool(asking, kd::Command::Panes);
+    let listed = answer.data.unwrap_or_default().to_string();
+    assert!(!listed.contains("Reconcile"), "{listed}");
+    assert!(listed.contains("Fix the importer"), "{listed}");
+}
