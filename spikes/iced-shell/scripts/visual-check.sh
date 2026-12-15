@@ -299,4 +299,5 @@ scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
 # A made-up chat in every state, listed on the dashboard and marked in the rail.
 scene sessions - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=sessions KRANG_NOW=$dashboard_now TZ=UTC
+scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NOW=$dashboard_now TZ=UTC
 exit $failed

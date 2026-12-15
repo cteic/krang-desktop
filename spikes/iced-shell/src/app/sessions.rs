@@ -428,6 +428,22 @@ pub(super) fn scene(app: &mut App) -> iced::Task<Message> {
     iced::Task::batch(tasks)
 }
 
+/// For a picture: the chats of [`scene`], with a note from one of them
+/// waiting as a card in another, which is put on show.
+pub(super) fn note_scene(app: &mut App) -> iced::Task<Message> {
+    let opened = scene(app);
+    let board = app.sessions();
+    let from = board.rows.iter().find(|row| row.agent == Agent::Codex);
+    let to = board.rows.first().map(|row| row.pane);
+    let text = "The reader is ported and its tests pass. The writer still reads the whole \
+                file: see [the notes](file:///Users/demo/notes.md) before you pick a format.";
+    let _ = app.leave_note(from.map(|row| row.pane), to, text);
+    match to {
+        Some(to) => iced::Task::batch([opened, app.jump_to(to)]),
+        None => opened,
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use iced_test::simulator;

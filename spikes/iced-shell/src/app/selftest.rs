@@ -35,7 +35,8 @@
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
 //! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
-//! shows the sessions list on the dashboard.
+//! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
+//! shows one of those chats with a note from another waiting as a card.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
@@ -672,6 +673,8 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
         // Opens a made-up chat in every state and shows the sessions list.
         Ok("sessions") => super::sessions::scene(app),
+        // The same chats, with a note from one waiting as a card in another.
+        Ok("note") => super::sessions::note_scene(app),
         // Opens the first chat's list of agents.
         Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
