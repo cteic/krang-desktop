@@ -106,7 +106,7 @@ The code is `src/work/queue.rs`.
   is the rule **Start with ...** uses, checked when the item is added,
   when its agent is changed, and each time the plan is drawn.
 - An issue is in the queue once.
-- **Up**, **Down**, **Use ...** and **Remove** change the order, the agent
+- **Up**, **Down**, **Change agent** and **Remove** change the order, the agent
   and the list.
 - An item whose issue later loses its approval, becomes blocked or is
   closed is never dropped. It moves under **No longer runnable** with the

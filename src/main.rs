@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use krang_desktop::app::{self, Options, selftest};
+use krang_desktop::shell::{only, store};
 
 const USAGE: &str = "usage: krang-desktop [--layout <file>]... [--fresh]";
 
@@ -46,5 +47,19 @@ fn main() -> iced::Result {
             },
         }
     }
+    // Held until the window closes. A folder that cannot be locked is no
+    // reason to refuse to start.
+    let _claim = match store::state_dir().map(|dir| only::claim(&dir)) {
+        Some(Ok(None)) => {
+            only::tell();
+            std::process::exit(1);
+        }
+        Some(Ok(claim)) => claim,
+        Some(Err(error)) => {
+            eprintln!("krang-desktop: the state folder could not be claimed: {error}");
+            None
+        }
+        None => None,
+    };
     app::run(options)
 }

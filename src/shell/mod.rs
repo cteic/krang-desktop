@@ -4,6 +4,7 @@ pub mod history;
 pub mod layout;
 pub mod ledger;
 pub mod notify;
+pub mod only;
 pub mod paths;
 pub mod projects;
 pub mod spend;

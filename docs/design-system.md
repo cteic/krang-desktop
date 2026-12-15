@@ -88,7 +88,7 @@ drawn on. Add a pair to the test when a style draws a new pair.
 **One accent, used small.** The accent marks a link, a running step, a
 badge, the focused field's outline, the divider being dragged and the bar
 beside the current pane in the rail. It never fills a wide surface. The
-focused pane's status line is `accent_soft` with `ink` text (12.3:1 dark,
+focused pane's status line, when other panes are beside it, is `accent_soft` with `ink` text (12.3:1 dark,
 14.2:1 light). A selected row is `line` with `ink` text (10.3:1 dark,
 11.7:1 light), in lists and in overlay panels alike.
 

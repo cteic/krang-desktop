@@ -14,8 +14,9 @@ in `ie.cteic.krang-desktop`. Every command here runs from the repo root.
 ## How it looks
 
 Tabs sit in a rail on the left, and the shown tab lists its panes. Each pane
-is a rounded surface. The focused pane is brighter, and its status line is
-filled with the accent colour.
+is a rounded surface. The focused pane is brighter. Beside other panes its
+status line is also filled with the accent colour. A pane that is alone has a
+plain line.
 
 | Dark | Light |
 | ---- | ----- |
@@ -314,6 +315,9 @@ Support/ie.cteic.krang-shell/workspace.json` as it changes and when the
 window closes, and comes back at the next start. `--fresh` starts empty.
 `KRANG_STATE_DIR` moves the folder, which the tests use. A window opened
 with `--layout` does not save.
+
+One copy of the app runs for each state folder. A second one says so and
+stops, because two would write over each other's saved work.
 
 Layouts saved from the app go in the `layouts` folder beside that file.
 

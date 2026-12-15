@@ -1623,3 +1623,18 @@ bundle are now `krang-desktop` and `Krang Desktop.app`.
   not mix.
 - The old ignore rule for `/docs/` is gone, because the app's docs live there.
 - After the move: lint clean, 666 library tests pass, the bundle builds.
+
+### Five interface fixes from looking at every picture
+
+These are design observations, not measurements. Each came from reading the
+24 dark pictures side by side.
+
+| Seen | Changed to |
+| ---- | ---------- |
+| The tinted title bar ran across a window with one pane, where it told nothing apart | Tinted only beside other panes |
+| The palette opened on "Close the tab", because an empty query was ranked by name length | It opens on "New chat" and "Open a project", in a fixed order |
+| The palette had no way to the four pinned tabs | "Go to the dashboard", usage, worklog and reviews |
+| Each planned item showed up to seven "Use ..." buttons | One "Change agent" button that shows them |
+| A short message of yours sat in a box 550 points wide | The box is as wide as its text |
+
+Project names in the rail also moved 2 points, to line up with the rest.
