@@ -280,7 +280,7 @@ pub fn load(id: u64) -> Task<Message> {
 impl super::super::App {
     /// The chats in the window and what each is doing, for the plan's
     /// check-in on the items the person started.
-    pub(in crate::app) fn sessions(&self) -> Vec<Session> {
+    pub(in crate::app) fn started_chats(&self) -> Vec<Session> {
         use crate::style::Step;
         let session = |pane: &super::super::Pane| {
             let Body::Chat(chat) = &pane.body else {
