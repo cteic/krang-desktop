@@ -1,0 +1,139 @@
+#!/bin/sh
+# Measures a release build on a Mac and takes its pictures, so a change can
+# be compared with the build before it. Every window opens with
+# KRANG_QUIET=1, a throwaway state folder and a demo home folder, so the run
+# neither takes the keyboard nor shows your files.
+#
+#   scripts/measure-macos.sh <out-dir> [binary]
+#
+# Writes <out-dir>/results.md and one PNG per picture. The binary defaults
+# to target/release/krang-shell; build it first.
+set -eu
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:?usage: scripts/measure-macos.sh <out-dir> [binary]}
+bin=${2:-"$here/target/release/krang-shell"}
+[ -x "$bin" ] || { echo "no binary at $bin: run cargo build --release" >&2; exit 1; }
+
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/home/src/demo-api/src" "$work/home/notes"
+printf '# Demo API\n\nA small service used for pictures.\n' > "$work/home/src/demo-api/README.md"
+printf 'fn main() {\n    println!("hello");\n}\n' > "$work/home/src/demo-api/src/main.rs"
+printf '# Plan\n\n- [ ] Ship the import fix\n' > "$work/home/notes/plan.md"
+
+export KRANG_QUIET=1
+export KRANG_WINDOW_SIZE=1280x800
+export KRANG_CLAUDE_BIN="$here/scripts/fake-agent"
+export KRANG_CODEX_BIN="$here/scripts/fake-agent"
+real_home=$HOME
+export HOME="$work/home"
+export SHELL=/bin/zsh
+: > "$HOME/.zshrc"
+
+cat > "$work/trio.toml" <<TOML
+title = "demo-api"
+
+[[panes]]
+id = "root"
+split = "vertical"
+children = ["files", "right"]
+sizes = [1, 3]
+
+[[panes]]
+id = "right"
+split = "vertical"
+children = ["chat", "shell"]
+sizes = [3, 2]
+
+[[panes]]
+id = "files"
+type = "files"
+directory = "$HOME/src/demo-api"
+
+[[panes]]
+id = "chat"
+type = "chat"
+agent = "claude"
+directory = "$HOME/src/demo-api"
+is_focused = true
+
+[[panes]]
+id = "shell"
+directory = "$HOME/src/demo-api"
+TOML
+
+value() { grep -m1 "^$1 " "$2" | cut -d' ' -f2-; }
+median() { sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'; }
+picture() { sips -s format png "$1" --out "$2" >/dev/null && rm -f "$1"; }
+
+results="$out/results.md"
+{
+  echo "# Measurements"
+  echo
+  echo "- Taken: $(date -u '+%Y-%m-%d %H:%M UTC')"
+  echo "- Commit: $(git -C "$here" rev-parse --short HEAD) ($(git -C "$here" rev-parse --abbrev-ref HEAD))"
+  echo "- Machine: $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.memsize | awk '{ print $1 / 1073741824 }') GB, macOS $(sw_vers -productVersion)"
+  echo "- Binary: $(stat -f %z "$bin" | awk '{ printf "%.1f MB", $1 / 1048576 }')"
+  echo
+  echo "| Measure | Value | How |"
+  echo "| --- | --- | --- |"
+} > "$results"
+row() { echo "| $1 | $2 | $3 |" >> "$results"; }
+
+# Start to first frame: one run to warm the file cache, then five.
+runs=""
+for n in 0 1 2 3 4 5; do
+  KRANG_STATE_DIR="$work/state-ff" KRANG_SELFTEST=first-frame "$bin" --fresh > "$work/ff.txt" 2>/dev/null
+  ms=$(value first_frame_ms "$work/ff.txt")
+  [ "$n" -gt 0 ] && runs="$runs $ms"
+done
+row "Warm start to first frame, median of 5" "$(echo $runs | tr ' ' '\n' | median) ms" "\`KRANG_SELFTEST=first-frame\`; runs:$runs"
+
+# Idle memory and CPU: one window held open, read after it settles.
+idle() {
+  name=$1
+  shift
+  KRANG_STATE_DIR="$work/state-$name" KRANG_SELFTEST=hold KRANG_SELFTEST_SECONDS=26 "$bin" "$@" >/dev/null 2>&1 &
+  pid=$!
+  sleep 12
+  cpu_a=$(ps -o cputime= -p "$pid" | tr -d ' ')
+  sleep 10
+  cpu_b=$(ps -o cputime= -p "$pid" | tr -d ' ')
+  rss=$(ps -o rss= -p "$pid" | awk '{ printf "%.0f", $1 / 1024 }')
+  wait "$pid" || true
+  echo "$rss MB|CPU time $cpu_a at 12 s, $cpu_b at 22 s"
+}
+got=$(idle one --fresh)
+row "Idle memory, a new window" "${got%%|*}" "\`ps\` RSS at 22 s; ${got#*|}"
+got=$(idle trio --layout "$work/trio.toml")
+row "Idle memory, files, chat and terminal" "${got%%|*}" "\`ps\` RSS at 22 s; ${got#*|}"
+
+# What comes back after a restart: the tabs self-test prints the tab names
+# it starts with, so a second run on the same state shows what was kept.
+KRANG_STATE_DIR="$work/state-tabs" KRANG_SELFTEST=tabs KRANG_SELFTEST_SECONDS=1 "$bin" > "$work/tabs1.txt" 2>/dev/null || true
+KRANG_STATE_DIR="$work/state-tabs" KRANG_SELFTEST=tabs KRANG_SELFTEST_SECONDS=1 "$bin" > "$work/tabs2.txt" 2>/dev/null || true
+left=$(value tabs_at_end "$work/tabs1.txt" | sed "s/ | /, /g")
+back=$(value tabs_at_start "$work/tabs2.txt" | sed "s/ | /, /g")
+[ "$left" = "$back" ] && same="all came back" || same="DIFFERENT"
+row "Tabs after a restart" "$same" "\`KRANG_SELFTEST=tabs\` twice on one state folder; left \`$left\`, restored \`$back\`"
+
+# Pictures, drawn by the app itself.
+for theme in dark light; do
+  KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-shot-$theme" KRANG_SELFTEST=hold KRANG_SELFTEST_SECONDS=2 \
+    KRANG_SELFTEST_SHOT="$work/new.bmp" "$bin" --fresh >/dev/null 2>&1 || true
+  picture "$work/new.bmp" "$out/new-window-$theme.png"
+  KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-show-$theme" KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS=2 \
+    KRANG_SELFTEST_SHOT="$work/chat.bmp" "$bin" --layout "$work/trio.toml" >/dev/null 2>&1 || true
+  picture "$work/chat.bmp" "$out/chat-$theme.png"
+  KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-pal-$theme" KRANG_SELFTEST=showcase KRANG_SELFTEST_SHOW=palette \
+    KRANG_SELFTEST_SECONDS=2 KRANG_SELFTEST_SHOT="$work/palette.bmp" "$bin" --layout "$work/trio.toml" >/dev/null 2>&1 || true
+  picture "$work/palette.bmp" "$out/palette-$theme.png"
+done
+
+export HOME=$real_home
+echo >> "$results"
+echo "Pictures: \`new-window\`, \`chat\` and \`palette\`, each in dark and light." >> "$results"
+cat "$results"
