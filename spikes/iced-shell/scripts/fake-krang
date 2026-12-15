@@ -1,8 +1,32 @@
 #!/bin/sh
-# A stand-in for `krang issue ls --json`, for showing the work pane without
-# a tracker. Every issue here is made up. Point the app at it:
+# A stand-in for `krang issue ls --json` and `krang briefing`, for showing
+# the work pane and the dashboard without a tracker. Every issue and every
+# word of the briefing here is made up. Point the app at it:
 #
 #   KRANG_WORK_BIN=scripts/fake-krang
+#
+# FAKE_KRANG_BRIEFING=fail makes `briefing` fail as a missing store does.
+if [ "${1:-}" = "briefing" ]; then
+  if [ "${FAKE_KRANG_BRIEFING:-}" = "fail" ]; then
+    echo "not_found: no work directory at /Users/demo/.krang/work; run krang work init" >&2
+    exit 1
+  fi
+  cat <<'TEXT'
+The import fix is the one thing to land today. The streaming writer can wait
+for it, and the upload retry waits on the writer.
+
+One result is ready for you to read: the notes on the import format. It is
+short, and accepting it frees the next piece of work.
+
+Nothing is due this week outside the demo. Keep the afternoon clear for the
+tide screen if the morning goes well.
+
+- Land the blank date fix
+- Read the import format notes
+- Decide on the column diff idea
+TEXT
+  exit 0
+fi
 cat <<'JSON'
 [
   {"id":"DEMO-12","title":"Keep rows with a blank date on import","status":"todo","project":"demo-api",
