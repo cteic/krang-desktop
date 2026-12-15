@@ -179,6 +179,8 @@ pub struct App {
     /// Whether the window is in front, which decides if a turn's end is
     /// worth a notification.
     window_focused: bool,
+    /// The chats that are running, failed or waiting, for the dashboard.
+    live: Vec<dashboard::Live>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -312,6 +314,7 @@ impl App {
                 .unwrap_or_default(),
             switcher: None,
             window_focused: true,
+            live: Vec::new(),
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -945,6 +948,33 @@ impl App {
                 iced::clipboard::write(copied),
                 self.say(String::from("Copied")),
             ]),
+            DashboardMessage::OpenUsage => self.show_pinned(Pinned::Usage),
+            // A project's work opens in a tab of its own, so the
+            // dashboard stays one pane.
+            DashboardMessage::OpenWork { folder, .. } => {
+                let known = folder
+                    .as_deref()
+                    .filter(|folder| self.projects.get(folder).is_some())
+                    .map(str::to_string);
+                let (tab, task) = self.build_tab(TabSpec {
+                    title: String::from("Work"),
+                    named: false,
+                    tree: Tree::Pane(PaneSpec {
+                        title: None,
+                        kind: PaneKind::Work {
+                            everything: folder.is_none(),
+                            directory: folder,
+                        },
+                    }),
+                    focus: Some(0),
+                    maximized: false,
+                    project: known,
+                });
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.save();
+                Task::batch([task, self.show_tab()])
+            }
             message => match self.panes.get_mut(&id) {
                 Some(Pane {
                     body: Body::Dashboard(pane),
@@ -1611,6 +1641,13 @@ impl App {
             Some(_) => notify::Kind::Failed,
             None => notify::Kind::Done,
         };
+        // The usage pane counts how often an agent's limit was reached.
+        let limit = failure.map(crate::chat::failure::cause)
+            == Some(Some(crate::chat::failure::Cause::Limit));
+        if let (true, Some(dir)) = (limit, store::state_dir()) {
+            let _ =
+                crate::shell::spend::history::record_hit(&dir, chat.agent, ledger::now_seconds());
+        }
         let settings = notify::settings();
         if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
             let title = history::title_of(&chat.transcript, None);
@@ -1627,6 +1664,7 @@ impl App {
             return None;
         };
         match self.panes.get(&only).map(|pane| &pane.body) {
+            Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
             _ => None,
         }
@@ -1655,6 +1693,38 @@ impl App {
         self.active = self.tabs.len() - 1;
         self.save();
         Task::batch([task, self.show_tab()])
+    }
+
+    /// The chats that are doing something, for the dashboard. A chat held
+    /// to local models began on a sensitive issue, so its title is not
+    /// shown.
+    fn live_chats(&self) -> Vec<dashboard::Live> {
+        let mut live = Vec::new();
+        for tab in &self.tabs {
+            for (_, id) in tab.grid.iter() {
+                let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
+                    continue;
+                };
+                let state = match chat.activity() {
+                    Some(style::Step::Running) => dashboard::LiveState::Running,
+                    Some(style::Step::Failed) => dashboard::LiveState::Failed,
+                    Some(style::Step::Waiting) => dashboard::LiveState::Waiting,
+                    _ => continue,
+                };
+                let title = if chat.local_only {
+                    String::from("Title hidden")
+                } else {
+                    history::title_of(&chat.transcript, None)
+                };
+                live.push(dashboard::Live {
+                    project: tab.project.clone(),
+                    title,
+                    agent: chat.agent,
+                    state,
+                });
+            }
+        }
+        live
     }
 
     /// The tab a pane is in.
@@ -2125,6 +2195,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.sync_web();
+        self.live = self.live_chats();
         task
     }
 
@@ -2224,10 +2295,16 @@ impl App {
                         }
                         // A finished turn may have claimed or submitted an issue.
                         let ids: Vec<u64> = self.panes.keys().copied().collect();
-                        let again = ids
+                        let again: Vec<Task<Message>> = ids
                             .into_iter()
-                            .map(|id| self.work(id, WorkMessage::Refresh));
-                        return Task::batch(again.collect::<Vec<_>>());
+                            .map(|id| match self.panes.get(&id).map(|pane| &pane.body) {
+                                Some(Body::Dashboard(_)) => {
+                                    self.dashboard(id, DashboardMessage::TurnEnded)
+                                }
+                                _ => self.work(id, WorkMessage::Refresh),
+                            })
+                            .collect();
+                        return Task::batch(again);
                     }
                 }
             }
@@ -2826,7 +2903,7 @@ impl App {
             }
             Body::Usage(usage) => (
                 "Usage",
-                String::from("tokens and cost by agent"),
+                String::from("tokens, plans and allowance"),
                 usage.status_note(),
             ),
         };
@@ -3302,7 +3379,7 @@ impl App {
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
-                    dashboard.view(id, self.mode, focused, &self.projects, &[])
+                    dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
                 None => Space::new().into(),
             };
@@ -3492,20 +3569,23 @@ fn open_vault(root: PathBuf) -> Task<Message> {
 /// A tab that is always on offer at the top of the rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pinned {
+    Dashboard,
     Usage,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 1] = [Pinned::Usage];
+    const ALL: [Pinned; 2] = [Pinned::Dashboard, Pinned::Usage];
 
     fn label(self) -> &'static str {
         match self {
+            Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
         }
     }
 
     fn kind(self) -> PaneKind {
         match self {
+            Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
         }
     }
