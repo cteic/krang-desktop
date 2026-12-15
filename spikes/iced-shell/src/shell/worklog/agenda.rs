@@ -5,6 +5,8 @@
 //! named zone is NOT converted, because the app carries no zone database:
 //! it is drawn at the wall time the calendar wrote, and says its zone.
 
+use std::collections::HashMap;
+
 use super::ics::{Event, Feed, Stamp};
 use super::recur;
 use super::zone::{DAY, Zone};
@@ -92,6 +94,14 @@ impl Feed {
     pub fn on_day(&self, zone: &Zone, day: i64) -> Vec<Shown> {
         let (from, to) = (zone.day_start(day), zone.day_start(day + 1));
         let mut shown = Vec::new();
+        // The repeats that another event replaces, by the event's id. A
+        // cancelled replacement still takes its repeat away.
+        let mut replaced: HashMap<&str, Vec<&Stamp>> = HashMap::new();
+        for event in self.events.iter().filter(|event| !event.uid.is_empty()) {
+            if let Some(stamp) = &event.replaces {
+                replaced.entry(&event.uid).or_default().push(stamp);
+            }
+        }
         for event in self.events.iter().filter(|event| !event.cancelled) {
             let all_day = matches!(event.start, Stamp::Day(_));
             let length = length(event, zone);
@@ -117,10 +127,8 @@ impl Feed {
                 None => vec![first],
             };
             // A repeat that another event replaces is left to that event.
-            let replaced = self.events.iter().filter_map(|other| {
-                let same = !event.uid.is_empty() && other.uid == event.uid;
-                other.replaces.as_ref().filter(|_| same && rule.is_some())
-            });
+            let replaced = replaced.get(event.uid.as_str()).filter(|_| rule.is_some());
+            let replaced = replaced.into_iter().flatten().copied();
             let excluded: Vec<i64> = event
                 .excluded
                 .iter()

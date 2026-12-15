@@ -83,6 +83,8 @@ pub struct WorklogPane {
     refused: Option<String>,
     /// The last good copy of each calendar.
     feeds: Vec<Cached>,
+    /// How many events of those copies the viewer does not read in full.
+    gaps: Gaps,
     fetching: bool,
     /// When a fetch was last started, so a failing one is not retried at
     /// every tick.
@@ -94,6 +96,17 @@ pub struct WorklogPane {
     /// The shown day's entries, as the timeline draws them.
     mine: Vec<Item>,
     whole: bool,
+}
+
+/// What the viewer does not read in full, counted over every calendar.
+#[derive(Debug, Clone, Copy, Default)]
+struct Gaps {
+    /// Repeating events with a rule that is not read.
+    rules: usize,
+    /// Events in a zone that is not converted.
+    zones: usize,
+    /// Events whose start could not be read.
+    starts: usize,
 }
 
 /// How old a calendar's copy may be before it is fetched again, in seconds.
@@ -125,6 +138,7 @@ impl WorklogPane {
             calendars: Vec::new(),
             refused: None,
             feeds: Vec::new(),
+            gaps: Gaps::default(),
             fetching: false,
             attempted: None,
             failures: Vec::new(),
@@ -231,6 +245,13 @@ impl WorklogPane {
         };
         let cached = |calendar| self.dir.as_deref().map(|dir| feeds::cached(dir, calendar));
         self.feeds = self.calendars.iter().filter_map(cached).collect();
+        // Counted once here and not at every frame.
+        let count = |of: &dyn Fn(&Cached) -> usize| self.feeds.iter().map(of).sum::<usize>();
+        self.gaps = Gaps {
+            rules: count(&|cached| cached.feed.unread_rules()),
+            zones: count(&|cached| cached.feed.unconverted(&self.zone)),
+            starts: count(&|cached| cached.feed.unread),
+        };
         self.agenda();
     }
 
@@ -596,23 +617,24 @@ impl WorklogPane {
                 "Not fetched: {failed}. The last good copy is shown."
             )));
         }
-        let count = |of: &dyn Fn(&Cached) -> usize| self.feeds.iter().map(of).sum::<usize>();
-        let rules = count(&|cached| cached.feed.unread_rules());
+        let Gaps {
+            rules,
+            zones,
+            starts,
+        } = self.gaps;
         if rules > 0 {
             notes = notes.push(meta(format!(
                 "Repeating events with a rule this app does not read: {rules}. Only the first time of each is shown."
             )));
         }
-        let zones = count(&|cached| cached.feed.unconverted(&self.zone));
         if zones > 0 {
             notes = notes.push(meta(format!(
                 "Events in another time zone, not converted: {zones}. Each is drawn at its own clock time and names its zone."
             )));
         }
-        let unread = count(&|cached| cached.feed.unread);
-        if unread > 0 {
+        if starts > 0 {
             notes = notes.push(meta(format!(
-                "Events left out because their start could not be read: {unread}."
+                "Events left out because their start could not be read: {starts}."
             )));
         }
         notes.into()
