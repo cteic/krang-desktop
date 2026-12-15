@@ -1,12 +1,20 @@
 //! Qwen Code, headless, pointed at the local Ollama. It is an agent with
 //! tools, like Claude Code, and its `--output-format stream-json` has the
-//! same shape as Claude Code's, so Claude's reader reads it.
+//! same shape as Claude Code's, so Claude's reader reads it. Two things
+//! differ, see [`parse_line`]. Checked against `qwen` 0.30.1 on 15
+//! December 2026.
 //!
 //! The model and the host come from `KRANG_QWEN_MODEL` and `OLLAMA_HOST`.
 //! A turn on the owner's own machine costs nothing, so a turn that gives no
 //! price is counted at $0.
+//!
+//! Qwen Code's own settings can outrank the base URL given here: an entry
+//! under `modelProviders` with the model's id wins over the flag. See
+//! `harness::runs_here` for what that means for a sensitive issue.
 
-use super::event::AgentEvent;
+use serde_json::Value;
+
+use super::event::{AgentEvent, Usage, str_at};
 use super::{KdLink, Mode, RunRequest};
 
 pub const DEFAULT_MODEL: &str = "qwen3.6:35b-a3b-coding-mxfp8";
@@ -43,6 +51,8 @@ fn args_for(request: &RunRequest, model: &str, base_url: &str) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "--output-format".into(),
         "stream-json".into(),
+        // Without this a message arrives whole, when it is finished.
+        "--include-partial-messages".into(),
         "--auth-type".into(),
         "openai".into(),
         "--openai-base-url".into(),
@@ -107,23 +117,59 @@ pub fn base_url_for(host: Option<&str>) -> String {
     format!("{host}/v1")
 }
 
+/// What one model call used, from the message it produced. A message
+/// that only thinks reports zeros and is not counted.
+fn call_usage(message: &Value) -> Option<Usage> {
+    let tokens = |key: &str| {
+        message
+            .pointer(&format!("/message/usage/{key}"))
+            .and_then(Value::as_u64)
+    };
+    let (input, output) = (tokens("input_tokens"), tokens("output_tokens"));
+    (input.unwrap_or(0) + output.unwrap_or(0) > 0).then_some(Usage {
+        cost_usd: Some(0.0),
+        input_tokens: input,
+        output_tokens: output,
+    })
+}
+
+/// Reads one line with Claude Code's reader, then mends what differs.
+///
+/// The `result` line's usage counts the whole session, so on a resumed
+/// session it repeats every earlier turn. Each model call is counted from
+/// its own `assistant` message instead, and the result's total is dropped.
+///
+/// A failed turn says why under `error.message`, where Claude Code has
+/// `errors`.
 pub fn parse_line(line: &str) -> Vec<AgentEvent> {
-    super::claude::parse_line(line)
+    let value: Option<Value> = serde_json::from_str(line.trim()).ok();
+    let mut events: Vec<AgentEvent> = super::claude::parse_line(line)
         .into_iter()
         .map(|event| match event {
-            AgentEvent::Done(mut usage) => {
-                usage.cost_usd = usage.cost_usd.or(Some(0.0));
-                AgentEvent::Done(usage)
-            }
+            AgentEvent::Done(_) => AgentEvent::Done(Usage::default()),
+            AgentEvent::Error(said) => AgentEvent::Error(
+                value
+                    .as_ref()
+                    .and_then(|value| value.pointer("/error/message"))
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.trim().is_empty())
+                    .map_or(said, String::from),
+            ),
             other => other,
         })
-        .collect()
+        .collect();
+    let message = value
+        .as_ref()
+        .filter(|value| str_at(value, "type") == Some("assistant"));
+    if let Some(usage) = message.and_then(call_usage) {
+        events.push(AgentEvent::Done(usage));
+    }
+    events
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::event::Usage;
 
     fn request(mode: Mode, trusted: bool, kd: Option<KdLink>) -> RunRequest {
         RunRequest {
@@ -153,8 +199,8 @@ mod tests {
         assert!(args.contains(&String::from("--safe-mode")));
         assert!(!args.contains(&String::from("--mcp-config")));
         assert_eq!(
-            args[..12].join(" "),
-            "--output-format stream-json --auth-type openai --openai-base-url http://h/v1 \
+            args[..13].join(" "),
+            "--output-format stream-json --include-partial-messages --auth-type openai --openai-base-url http://h/v1 \
              --openai-api-key ollama --model m --approval-mode plan"
         );
     }
@@ -179,20 +225,59 @@ mod tests {
         assert!(!args.iter().any(|arg| arg == "--safe-mode"));
     }
 
+    /// A real resumed turn from 0.30.1 with partial messages on, with the
+    /// ids replaced and most of the thinking pieces left out.
+    const RESUMED: &str = r#"{"type":"system","subtype":"init","uuid":"s-1","session_id":"s-1","cwd":"/Users/demo/shop","tools":["read_file","glob"],"mcp_servers":[],"model":"demo-coder:7b","permission_mode":"plan","qwen_code_version":"0.30.1"}
+{"type":"stream_event","uuid":"e-1","session_id":"s-1","parent_tool_use_id":null,"event":{"type":"goal_state","goal_state":{"v":2,"goal":null,"activity":"idle"}}}
+{"type":"stream_event","uuid":"e-2","session_id":"s-1","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The"}}}
+{"type":"assistant","uuid":"m-1","session_id":"s-1","parent_tool_use_id":null,"message":{"id":"m-1","type":"message","role":"assistant","model":"demo-coder:7b","content":[{"type":"thinking","thinking":"The user asks which file I read.","signature":""}],"stop_reason":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+{"type":"stream_event","uuid":"e-3","session_id":"s-1","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"README"}}}
+{"type":"stream_event","uuid":"e-4","session_id":"s-1","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":".md"}}}
+{"type":"assistant","uuid":"m-2","session_id":"s-1","parent_tool_use_id":null,"message":{"id":"m-2","type":"message","role":"assistant","model":"demo-coder:7b","content":[{"type":"text","text":"README.md"}],"stop_reason":null,"usage":{"input_tokens":7490,"output_tokens":33,"cache_read_input_tokens":0,"total_tokens":7523}}}
+{"type":"result","subtype":"success","uuid":"r-1","session_id":"s-1","is_error":false,"terminal_reason":"completed","duration_ms":26562,"duration_api_ms":26495,"num_turns":1,"result":"README.md","usage":{"input_tokens":22227,"output_tokens":175,"cache_read_input_tokens":0,"total_tokens":22402},"permission_denials":[]}"#;
+
     #[test]
-    fn a_local_turn_with_no_price_costs_nothing() {
-        let line = r#"{"type":"result","subtype":"success","session_id":"s","usage":{"input_tokens":5,"output_tokens":7}}"#;
-        let done = parse_line(line).into_iter().find_map(|event| match event {
-            AgentEvent::Done(usage) => Some(usage),
-            _ => None,
-        });
+    fn a_resumed_turn_counts_its_own_call_and_not_the_whole_session() {
+        let events: Vec<AgentEvent> = RESUMED.lines().flat_map(parse_line).collect();
         assert_eq!(
-            done,
-            Some(Usage {
-                cost_usd: Some(0.0),
-                input_tokens: Some(5),
-                output_tokens: Some(7),
-            })
+            events,
+            [
+                AgentEvent::Session("s-1".into()),
+                AgentEvent::TextDelta("README".into()),
+                AgentEvent::TextDelta(".md".into()),
+                AgentEvent::Text("README.md".into()),
+                AgentEvent::Done(Usage {
+                    cost_usd: Some(0.0),
+                    input_tokens: Some(7490),
+                    output_tokens: Some(33),
+                }),
+                AgentEvent::Session("s-1".into()),
+                // The result's 22,227 tokens include the turn before.
+                AgentEvent::Done(Usage::default()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_turn_says_what_the_model_server_said() {
+        // Real: a model Ollama does not have. Exit code 1.
+        let failed = r#"{"type":"result","subtype":"error_during_execution","uuid":"r-2","session_id":"s-2","is_error":true,"terminal_reason":"api_error","duration_ms":631,"duration_api_ms":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0},"permission_denials":[],"error":{"message":"[API Error: 404 model 'no-such-model:1b' not found]"}}"#;
+        assert_eq!(
+            parse_line(failed),
+            [
+                AgentEvent::Session("s-2".into()),
+                AgentEvent::Error("[API Error: 404 model 'no-such-model:1b' not found]".into()),
+            ]
+        );
+        // With no message of its own, Claude Code's wording stands.
+        let bare = r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#;
+        assert_eq!(
+            parse_line(bare),
+            [AgentEvent::Error("error_max_turns".into())]
+        );
+        assert_eq!(
+            parse_line("not an event"),
+            [AgentEvent::Note("not an event".into())]
         );
     }
 }
