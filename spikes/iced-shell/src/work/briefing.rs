@@ -4,7 +4,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::{Issue, Readiness, readiness};
+use super::{Issue, Readiness, listed, readiness};
+use crate::chat::Agent;
+use crate::shell::ledger::{Entry, Summary, Window};
+use crate::shell::projects::{Project, Projects};
 
 /// Stands in for the title of a sensitive issue.
 pub const HIDDEN: &str = "Title hidden";
@@ -222,6 +225,223 @@ pub fn ready(issues: &[Issue], limit: usize) -> Vec<&Issue> {
     ready
 }
 
+/// The date and hour on the wall, for the dashboard's first line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub year: i64,
+    /// From 1 to 12.
+    pub month: usize,
+    pub day: u64,
+    /// From 0, a Monday, to 6.
+    pub weekday: usize,
+    pub hour: u64,
+}
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// Seconds since 1970 as a local date. `offset` is the seconds the local
+/// time is ahead of UTC.
+pub fn clock(seconds: u64, offset: i64) -> Clock {
+    let local = seconds.saturating_add_signed(offset);
+    let days = local / DAY;
+    // Days to a date, counting eras of 400 years from 1 March of year 0.
+    let shifted = days + 719_468;
+    let (era, day_of_era) = (shifted / 146_097, shifted % 146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    Clock {
+        year: i64::try_from(year).unwrap_or_default(),
+        month: usize::try_from(month).unwrap_or(1),
+        day: day_of_year - (153 * shifted_month + 2) / 5 + 1,
+        // 1 January 1970 was a Thursday.
+        weekday: usize::try_from((days + 3) % 7).unwrap_or_default(),
+        hour: local % DAY / 3600,
+    }
+}
+
+impl Clock {
+    pub fn greeting(&self) -> &'static str {
+        match self.hour {
+            5..12 => "Good morning",
+            12..18 => "Good afternoon",
+            _ => "Good evening",
+        }
+    }
+
+    /// The date in words, as in `Monday 2 March 2026`.
+    pub fn date(&self) -> String {
+        const DAYS: [&str; 7] = [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ];
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let month = MONTHS[(self.month.max(1) - 1) % 12];
+        format!(
+            "{} {} {month} {}",
+            DAYS[self.weekday % 7],
+            self.day,
+            self.year
+        )
+    }
+}
+
+/// What the chats did since local midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Today {
+    pub turns: u64,
+    pub tokens: u64,
+    /// The share of the tokens, from 0 to 1, that ran on a model on this
+    /// machine. None when no tokens were counted.
+    pub local: Option<f64>,
+}
+
+/// Sums the ledger's turns of today. The day starts at local midnight, not
+/// 24 hours ago as the usage pane's first window does.
+pub fn today(entries: &[Entry], now: u64, offset: i64) -> Today {
+    let midnight = now - now.saturating_add_signed(offset) % DAY;
+    let todays: Vec<Entry> = entries
+        .iter()
+        .filter(|entry| entry.at >= midnight)
+        .cloned()
+        .collect();
+    let summary = Summary::of(&todays, Window::All, now);
+    let tokens = summary.tokens();
+    let local: u64 = summary
+        .rows
+        .iter()
+        .filter(|row| row.agent.runs_locally())
+        .map(|row| row.tokens())
+        .sum();
+    Today {
+        turns: summary.rows.iter().map(|row| row.turns).sum(),
+        tokens,
+        // Token counts stay far below 2^52, where f64 stops being exact.
+        local: (tokens > 0).then(|| local as f64 / tokens as f64),
+    }
+}
+
+/// A count with commas between groups of three, as in 12,580.
+pub fn count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+impl Today {
+    /// The dashboard's one line about today.
+    pub fn line(&self) -> String {
+        let turns = match self.turns {
+            0 => return String::from("No chat turns yet today."),
+            1 => String::from("1 chat turn"),
+            turns => format!("{} chat turns", count(turns)),
+        };
+        let local = match self.local {
+            Some(share) => format!(", {:.0}% on local models", share * 100.0),
+            None => String::new(),
+        };
+        format!("{turns} and {} tokens today{local}.", count(self.tokens))
+    }
+}
+
+/// Whether a tracker project belongs to a project folder of this name, by
+/// the rule `listed` uses: `demo` holds `demo` and `demo-launch`.
+fn holds(folder: &str, slug: &str) -> bool {
+    slug == folder
+        || slug
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('-'))
+}
+
+/// The folder of the project a tracker project belongs to, when the app
+/// knows one: the longest name that matches.
+pub fn folder_of<'a>(slug: &str, projects: &'a Projects) -> Option<&'a str> {
+    let named = |project: &&Project| holds(&project.name(), slug);
+    let best = projects
+        .list
+        .iter()
+        .filter(named)
+        .max_by_key(|project| project.name().len());
+    best.map(|project| project.path.as_str())
+}
+
+/// A project on the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRow<'a> {
+    pub project: &'a Project,
+    /// How many open issues it has. None while the issues are not known.
+    pub open: Option<usize>,
+}
+
+/// The first few projects in the sidebar's order, favourites first, each
+/// with its count of open issues.
+pub fn project_rows<'a>(
+    projects: &'a Projects,
+    issues: Option<&[Issue]>,
+    limit: usize,
+) -> Vec<ProjectRow<'a>> {
+    let ordered = projects.ordered().into_iter().take(limit);
+    ordered
+        .map(|project| ProjectRow {
+            project,
+            open: issues.map(|issues| listed(issues, Some(&project.name())).len()),
+        })
+        .collect()
+}
+
+/// What a chat in the window is doing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveState {
+    Running,
+    /// Its last turn failed.
+    Failed,
+    /// It asked the person something and waits for the answer.
+    Waiting,
+}
+
+/// A chat in the window that the dashboard lists under "In progress". The
+/// window fills these in: a pane cannot see the other panes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Live {
+    /// The folder of the chat's project, when it has one.
+    pub project: Option<String>,
+    /// What the chat is about: its tab's or its pane's title.
+    pub title: String,
+    pub agent: Agent,
+    pub state: LiveState,
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::parse;
@@ -331,5 +551,97 @@ mod tests {
         };
         assert_eq!(ids(5), ["DEMO-2", "DEMO-1"]);
         assert_eq!(ids(1), ["DEMO-2"]);
+    }
+
+    #[test]
+    fn seconds_become_a_local_date_and_a_greeting() {
+        // 2026-03-02 09:00 UTC, a Monday.
+        let at = 1_772_442_000;
+        let morning = clock(at, 0);
+        assert_eq!(morning.date(), "Monday 2 March 2026");
+        assert_eq!(morning.greeting(), "Good morning");
+        // Ten hours behind, it is still Sunday evening.
+        let behind = clock(at, -10 * 3600);
+        assert_eq!(behind.date(), "Sunday 1 March 2026");
+        assert_eq!(behind.greeting(), "Good evening");
+        assert_eq!(clock(at, 5 * 3600).greeting(), "Good afternoon");
+        assert_eq!(clock(0, 0).date(), "Thursday 1 January 1970");
+        // A leap day, and the last day of a year.
+        assert_eq!(clock(1_709_164_800, 0).date(), "Thursday 29 February 2024");
+        assert_eq!(clock(1_767_225_599, 0).date(), "Wednesday 31 December 2025");
+    }
+
+    fn turn(at: u64, agent: Agent, tokens: u64) -> Entry {
+        let usage = crate::chat::event::Usage {
+            cost_usd: None,
+            input_tokens: Some(tokens),
+            output_tokens: Some(0),
+        };
+        Entry {
+            at,
+            agent,
+            model: None,
+            directory: None,
+            usage,
+        }
+    }
+
+    #[test]
+    fn today_starts_at_local_midnight_and_counts_the_local_share() {
+        let now = 1_772_442_000;
+        let midnight = now - 9 * 3600;
+        let entries = [
+            turn(midnight - 1, Agent::Claude, 9000),
+            turn(midnight, Agent::Claude, 1000),
+            turn(now - 60, Agent::Local, 2500),
+            turn(now - 30, Agent::Qwen, 500),
+        ];
+        let today = today(&entries, now, 0);
+        assert_eq!((today.turns, today.tokens), (3, 4000));
+        assert_eq!(today.local, Some(0.75));
+        assert_eq!(
+            today.line(),
+            "3 chat turns and 4,000 tokens today, 75% on local models."
+        );
+        // Two hours ahead, midnight came two hours sooner.
+        assert_eq!(super::today(&entries, now, 2 * 3600).turns, 4);
+        let none = super::today(&[], now, 0);
+        assert_eq!(none.local, None);
+        assert_eq!(none.line(), "No chat turns yet today.");
+        assert_eq!(count(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn projects_carry_their_open_issues_and_a_tracker_project_finds_its_folder() {
+        let json = r#"{"list":[
+            {"path":"/src/demo-api","favourite":false,"opened":5},
+            {"path":"/src/tide-times","favourite":true,"opened":1},
+            {"path":"/src/demo","favourite":false,"opened":9}]}"#;
+        let projects: Projects = serde_json::from_str(json).unwrap_or_default();
+        let issues = issues();
+        let rows = |limit| -> Vec<(String, Option<usize>)> {
+            let rows = project_rows(&projects, Some(&issues), limit);
+            rows.iter()
+                .map(|row| (row.project.name(), row.open))
+                .collect()
+        };
+        // `demo` holds every `demo-api` issue too, as the work pane lists it.
+        assert_eq!(
+            rows(8),
+            [
+                (String::from("tide-times"), Some(2)),
+                (String::from("demo"), Some(6)),
+                (String::from("demo-api"), Some(6)),
+            ]
+        );
+        assert_eq!(rows(1).len(), 1);
+        assert_eq!(project_rows(&projects, None, 8)[0].open, None);
+        assert_eq!(folder_of("demo-api", &projects), Some("/src/demo-api"));
+        assert_eq!(
+            folder_of("demo-api-launch", &projects),
+            Some("/src/demo-api")
+        );
+        assert_eq!(folder_of("demo-web", &projects), Some("/src/demo"));
+        assert_eq!(folder_of("other", &projects), None);
     }
 }
