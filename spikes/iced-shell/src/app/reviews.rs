@@ -25,6 +25,9 @@ mod read;
 mod update;
 mod window;
 
+#[cfg(test)]
+mod tests;
+
 use read::read_local;
 
 /// The row whose details are open.
