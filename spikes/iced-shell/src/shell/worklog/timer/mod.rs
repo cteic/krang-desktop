@@ -8,6 +8,8 @@
 //! Example: a Pomodoro started at 09:00 that gets its first tick at 09:27
 //! is closed at 09:25.
 
+pub mod eye;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -325,17 +327,17 @@ fn finish_work(state: &State, running: &Running, at: u64, limit: u64) -> Step {
     tick_break(state, &rest, at, effects)
 }
 
-fn tick_running(state: &State, running: &Running, at: u64) -> Step {
+fn tick_running(state: &State, running: &Running, at: u64, settings: &Settings) -> Step {
     if running.paused_at.is_some() {
         return unchanged(state);
     }
     match running.limit() {
         Some(limit) if running.active(at) >= limit => finish_work(state, running, at, limit),
-        _ => unchanged(state),
+        _ => eye::tick(state, running, at, settings),
     }
 }
 
-fn running(state: &State, running: &Running, event: &Event) -> Step {
+fn running(state: &State, running: &Running, event: &Event, settings: &Settings) -> Step {
     let keep = |running: Running| step(state, Phase::Running(running), Vec::new());
     match *event {
         Event::Pause { at } if running.paused_at.is_none() => keep(Running {
@@ -352,7 +354,7 @@ fn running(state: &State, running: &Running, event: &Event) -> Step {
             None => unchanged(state),
         },
         Event::Stop { at } => step(state, Phase::Idle, vec![closed(running, at)]),
-        Event::Tick { at } => tick_running(state, running, at),
+        Event::Tick { at } => tick_running(state, running, at, settings),
         _ => unchanged(state),
     }
 }
@@ -360,7 +362,7 @@ fn running(state: &State, running: &Running, event: &Event) -> Step {
 /// The whole timer. A pure function: it holds no timers and reads no
 /// clock. Every timed event carries its own `at`. An event that changes
 /// nothing gives back an equal state and no effects.
-pub fn transition(state: &State, event: &Event, _settings: &Settings) -> Step {
+pub fn transition(state: &State, event: &Event, settings: &Settings) -> Step {
     match (&state.phase, event) {
         (
             Phase::Idle,
@@ -378,7 +380,7 @@ pub fn transition(state: &State, event: &Event, _settings: &Settings) -> Step {
         // A break ends by itself. Starting or stopping does not end it.
         (Phase::Break(rest), Event::Tick { at }) => tick_break(state, rest, *at, Vec::new()),
         (Phase::Break(_), _) => unchanged(state),
-        (Phase::Running(open), event) => running(state, open, event),
+        (Phase::Running(open), event) => running(state, open, event, settings),
     }
 }
 
@@ -404,6 +406,12 @@ pub(super) mod tests {
     }
 
     impl Harness {
+        pub fn eyes() -> Self {
+            let mut harness = Self::default();
+            harness.settings.eye_breaks = true;
+            harness
+        }
+
         pub fn send(&mut self, event: Event) {
             let step = transition(&self.state, &event, &self.settings);
             self.state = step.state;
