@@ -8,16 +8,46 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The ruleset on the default branch requires two checks by name:
+# "checks / Format, lint, typecheck, test" and
+# "checks / Rust fmt, clippy, test". Both names came from a shared workflow
+# whose first job installs a pnpm workspace. The repo has none now, so the
+# jobs live here and keep the names.
 jobs:
-  checks:
-    uses: cteic/foundry/.github/workflows/checks.yml@2e2913a83533c2fa8b37152e56c447b97196cb16
-    with:
-      node-version: '24'
-      format-command: pnpm format:check
-      lint-command: pnpm lint
-      typecheck-command: pnpm typecheck
-      test-command: pnpm test
-      build-command: pnpm build
-      rust: true
-      rust-working-directory: apps/desktop/src-tauri
-      rust-prepare-command: mkdir -p ../dist
+  node:
+    # Nothing to check: no JavaScript is left. Remove this job once the
+    # ruleset stops requiring its name.
+    name: checks / Format, lint, typecheck, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "No JavaScript in this repo. This job keeps a required check name."
+
+  rust:
+    name: checks / Rust fmt, clippy, test
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spikes/iced-shell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: spikes/iced-shell
+      - name: Format check
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
