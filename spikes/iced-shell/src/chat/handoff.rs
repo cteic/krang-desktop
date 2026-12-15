@@ -12,6 +12,11 @@
 //! `targets` who a chat may go to, opens a new chat, and puts the brief in
 //! its message box, not sent, so the person reads it first.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
 use super::Agent;
 use super::transcript::{Item, Status, Transcript};
 
@@ -485,6 +490,62 @@ fn tilde(text: &str, home: Option<&str>) -> String {
     }
     shown.push_str(rest);
     shown
+}
+
+/// One handoff, kept so the share of a chat that handoffs carry can be
+/// measured later. It holds counts only, never any of the chat's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub from: Agent,
+    pub to: Agent,
+    /// Seconds since the Unix epoch, when the brief was made.
+    pub at_seconds: u64,
+    pub turns_carried: usize,
+    pub turns_dropped: usize,
+    /// The length of the brief in characters.
+    pub characters: usize,
+}
+
+impl Record {
+    pub fn of(from: Agent, to: Agent, at_seconds: u64, brief: &Brief) -> Self {
+        Self {
+            from,
+            to,
+            at_seconds,
+            turns_carried: brief.turns_carried,
+            turns_dropped: brief.turns_dropped,
+            characters: length(&brief.text),
+        }
+    }
+}
+
+pub fn records_file(dir: &Path) -> PathBuf {
+    dir.join("handoffs.jsonl")
+}
+
+/// Adds one handoff to the end of `handoffs.jsonl` in the state folder.
+pub fn append(dir: &Path, record: &Record) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut line = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(records_file(dir))?;
+    file.write_all(&line)
+}
+
+/// Every handoff recorded, oldest first. A missing file is none, and a
+/// line that does not parse is skipped, so a half-written line after a
+/// crash costs one record and never the file.
+pub fn read(dir: &Path) -> Vec<Record> {
+    let Ok(text) = std::fs::read_to_string(records_file(dir)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -1062,5 +1123,66 @@ mod tests {
         };
         assert_eq!(call(), call());
         assert!(!call().is_empty());
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("krang-handoff-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_handoff_written_reads_back() {
+        let dir = scratch("roundtrip");
+        let transcript = long_chat(8, 300);
+        let whole = made(&transcript, DEFAULT_LIMIT).unwrap();
+        let trimmed = made(&transcript, 2000).unwrap();
+        let first = Record::of(Agent::Claude, Agent::Codex, 10, &whole);
+        let second = Record::of(Agent::Codex, Agent::Local, 20, &trimmed);
+        assert_eq!((first.turns_carried, first.turns_dropped), (8, 0));
+        assert_eq!(first.characters, length(&whole.text));
+        assert!(second.turns_dropped > 0 && second.characters <= 2000);
+        assert!(read(&dir).is_empty());
+        append(&dir, &first).unwrap();
+        append(&dir, &second).unwrap();
+        assert_eq!(read(&dir), vec![first, second]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_holds_counts_and_none_of_the_chat() {
+        let dir = scratch("counts");
+        let transcript = chat(vec![
+            asked("SECRET-REQUEST in ~/vault"),
+            said("SECRET-REPLY"),
+        ]);
+        let brief = made(&transcript, DEFAULT_LIMIT).unwrap();
+        append(&dir, &Record::of(Agent::Qwen, Agent::Local, 30, &brief)).unwrap();
+        let written = std::fs::read_to_string(records_file(&dir)).unwrap();
+        assert_eq!(
+            written,
+            format!(
+                "{{\"from\":\"qwen\",\"to\":\"local\",\"at_seconds\":30,\"turns_carried\":1,\"turns_dropped\":0,\"characters\":{}}}\n",
+                length(&brief.text)
+            )
+        );
+        assert!(!written.contains("SECRET") && !written.contains("vault"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_line_costs_only_itself() {
+        let dir = scratch("broken");
+        let brief = made(&long_chat(2, 0), DEFAULT_LIMIT).unwrap();
+        let good = Record::of(Agent::Claude, Agent::Codex, 40, &brief);
+        append(&dir, &good).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(records_file(&dir))
+            .unwrap();
+        file.write_all(b"{\"from\":\"claude\",\"to\"\n\n").unwrap();
+        append(&dir, &good).unwrap();
+        assert_eq!(read(&dir), vec![good, good]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
