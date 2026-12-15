@@ -77,7 +77,7 @@ The path of one request:
    | The pane closes, or the app quits | the pane: both stop the chat first | the same |
    | The agent's process ends | the pane | "The turn ended before the person answered." |
    | The queue is dropped any other way | the queue, as it goes | the same |
-   | Nobody answers in 25 minutes | the socket's thread, which then tells the pane | "The person did not answer in time, so the answer is no." |
+   | Nobody answers in 25 minutes, not counting breaks | the socket's thread, which then tells the pane | "The person did not answer in time, so the answer is no." |
    | The app is gone, the socket fails, or the answer cannot be read | `kd mcp` | "The request did not reach the person: ..." |
    | The request is over 64 KiB | `kd mcp`, before sending | the same, with the size limit |
    | More than eight wait in one pane | the pane | "Too many requests are waiting ..." |
@@ -153,6 +153,13 @@ The app's own limit is 25 minutes (`PERMIT_ANSWER_WITHIN` in
 the constant gets within a minute of 1800 seconds. When it runs out the
 agent gets a plain no with its reason, not an error, and the pane stops
 showing the request.
+
+Time under the break cover does not count, because nobody can answer then.
+A request asked 20 minutes ago when a 5 minute break begins still has its
+last 5 minutes after it. The whole wait stops at 28 minutes whatever the
+cover did (`PERMIT_LONGEST`), because Claude Code stops listening at 30. So
+a request that had waited 20 minutes when a 15 minute break begins does
+expire, at 28 minutes, under the cover.
 
 A second real turn had the stand-in answer allow after 1500 seconds, the
 app's limit. Claude Code took the answer and ran the command, so a click

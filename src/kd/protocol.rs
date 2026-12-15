@@ -86,6 +86,10 @@ pub enum Command {
 /// again, see `docs/permission-requests.md`.
 pub const PERMIT_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(25 * 60);
 
+/// The longest a permit request waits, with the time a break covered the
+/// window added on. It stays under the same 1800 seconds.
+pub const PERMIT_LONGEST: std::time::Duration = std::time::Duration::from_secs(28 * 60);
+
 /// The app's answer to a permit request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -410,7 +414,8 @@ mod tests {
     fn the_wait_for_an_answer_ends_before_claude_code_gives_up() {
         // Measured: "sent no response or progress for 1800s; aborting".
         let gives_up = std::time::Duration::from_secs(1800);
-        assert!(PERMIT_ANSWER_WITHIN + std::time::Duration::from_secs(60) < gives_up);
+        assert!(PERMIT_LONGEST + std::time::Duration::from_secs(60) < gives_up);
+        assert!(PERMIT_ANSWER_WITHIN < PERMIT_LONGEST);
     }
 
     #[test]

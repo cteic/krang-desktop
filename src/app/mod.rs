@@ -2516,6 +2516,9 @@ impl App {
         self.sync_web();
         self.mark_seen();
         self.mark_permits();
+        if let Some(tool) = &self.tool {
+            tool.cover(self.breaks.blocking());
+        }
         self.live = self.sessions();
         task
     }

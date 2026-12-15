@@ -4,20 +4,23 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::chat::KdLink;
 use crate::kd::protocol::{
-    Command, ENV_CLI, ENV_PANE, ENV_SOCKET, ENV_TOKEN, PERMIT_ANSWER_WITHIN, Request, Response,
-    Verdict, pane_name,
+    Command, ENV_CLI, ENV_PANE, ENV_SOCKET, ENV_TOKEN, PERMIT_ANSWER_WITHIN, PERMIT_LONGEST,
+    Request, Response, Verdict, pane_name,
 };
 use crate::kd::server::{self, Scope, Tokens};
 use crate::kd::shell_env;
 
 /// How long the socket's thread waits for the window to answer.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+
+/// How often a wait looks whether the break is over.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
 /// A request that carried its pane's secret, and where the answer goes.
 #[derive(Clone)]
@@ -68,6 +71,34 @@ impl ToolCall {
         drop(self.reply.lock().ok().and_then(|mut reply| reply.take()));
         answer.try_recv().ok()
     }
+
+    /// [`ToolCall::wait`] on a clock that stands still while a break covers
+    /// the window, up to the longest the agent itself waits.
+    fn wait_for_person(
+        &self,
+        answer: &Receiver<Response>,
+        patience: Patience,
+        cover: &Cover,
+    ) -> Option<Response> {
+        let (asked, (before, _)) = (Instant::now(), cover.read());
+        loop {
+            let (covered, up) = cover.read();
+            let allowed = patience.within + covered.saturating_sub(before);
+            let left = allowed
+                .min(patience.longest)
+                .saturating_sub(asked.elapsed());
+            if left.is_zero() {
+                return self.wait(answer, Duration::ZERO);
+            }
+            // With the cover up the time left stays the same, so a short
+            // time left is not asked about more than four times a second.
+            let floor = if up { LOOK_AGAIN } else { Duration::ZERO };
+            let end = patience.longest.saturating_sub(asked.elapsed());
+            if let Ok(response) = answer.recv_timeout(left.max(floor).min(end)) {
+                return Some(response);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -100,13 +131,61 @@ impl crate::chat::permit::Reply for ToolCall {
     }
 }
 
+/// How long a break has covered the window. Nobody can answer a request
+/// then, so that time does not count against the person.
+#[derive(Clone, Default)]
+pub struct Cover(Arc<Mutex<Covered>>);
+
+#[derive(Default)]
+struct Covered {
+    before: Duration,
+    since: Option<Instant>,
+}
+
+impl Cover {
+    /// Notes whether the cover is up now.
+    pub fn set(&self, up: bool) {
+        let Ok(mut covered) = self.0.lock() else {
+            return;
+        };
+        match (covered.since, up) {
+            (None, true) => covered.since = Some(Instant::now()),
+            (Some(since), false) => {
+                covered.before += since.elapsed();
+                covered.since = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The covered time so far, and whether the cover is up.
+    fn read(&self) -> (Duration, bool) {
+        self.0.lock().map_or((Duration::ZERO, false), |covered| {
+            let now = covered
+                .since
+                .map_or(Duration::ZERO, |since| since.elapsed());
+            (covered.before + now, covered.since.is_some())
+        })
+    }
+}
+
+/// How long the person has to answer a permit request.
+#[derive(Clone, Copy)]
+struct Patience {
+    /// With the window in front of them.
+    within: Duration,
+    /// With the covered time added on. The agent gives up after this.
+    longest: Duration,
+}
+
 /// Hands a request to the window and waits for the answer. A permit
 /// request waits for a person. When nobody answers in time the answer is
 /// no, and the window is told so the pane stops showing the request.
 fn ask_window(
     calls: &UnboundedSender<ToolCall>,
     request: Request,
-    permit_within: Duration,
+    patience: Patience,
+    cover: &Cover,
 ) -> Response {
     let permit = matches!(request.command, Command::Permit { .. });
     let (reply, answer) = sync_channel(1);
@@ -118,8 +197,12 @@ fn ask_window(
     if calls.send(call.clone()).is_err() {
         return Response::err("the app is closing");
     }
-    let within = if permit { permit_within } else { ANSWER_WITHIN };
-    match call.wait(&answer, within) {
+    let answered = if permit {
+        call.wait_for_person(&answer, patience, cover)
+    } else {
+        call.wait(&answer, ANSWER_WITHIN)
+    };
+    match answered {
         Some(response) => response,
         None if permit => {
             let _ = calls.send(ToolCall {
@@ -139,6 +222,7 @@ pub struct Tool {
     /// The zsh startup files are in the link's directory.
     wrapped: bool,
     tokens: Tokens,
+    cover: Cover,
 }
 
 impl Tool {
@@ -161,11 +245,17 @@ impl Tool {
             .and_then(Path::parent)
             .is_some_and(|bin| shell_env::write_zsh_dir(bin).is_ok());
         let serving = tokens.clone();
+        let cover = Cover::default();
+        let covering = cover.clone();
+        let patience = Patience {
+            within: PERMIT_ANSWER_WITHIN,
+            longest: PERMIT_LONGEST,
+        };
         std::thread::Builder::new()
             .name(String::from("kd-socket"))
             .spawn(move || {
                 server::serve(listener, serving, move |request| {
-                    ask_window(&calls, request, PERMIT_ANSWER_WITHIN)
+                    ask_window(&calls, request, patience, &covering)
                 });
             })
             .map_err(|error| error.to_string())?;
@@ -174,6 +264,7 @@ impl Tool {
             cli,
             wrapped,
             tokens,
+            cover,
         })
     }
 
@@ -234,6 +325,11 @@ impl Tool {
         Some((KdLink { cli, safe }, env))
     }
 
+    /// Notes whether a break covers the window now.
+    pub fn cover(&self, up: bool) {
+        self.cover.set(up);
+    }
+
     pub fn revoke(&self, pane: u64) {
         self.tokens.revoke(pane);
     }
@@ -279,10 +375,47 @@ mod tests {
         }
     }
 
+    fn within(milliseconds: u64) -> Patience {
+        Patience {
+            within: Duration::from_millis(milliseconds),
+            longest: Duration::from_secs(20),
+        }
+    }
+
+    #[test]
+    fn the_time_a_break_covers_the_window_does_not_count_against_the_person() {
+        let (calls, mut window) = tokio::sync::mpsc::unbounded_channel();
+        let cover = Cover::default();
+        cover.set(true);
+        let asking = {
+            let (calls, cover) = (calls.clone(), cover.clone());
+            std::thread::spawn(move || ask_window(&calls, request(permit()), within(400), &cover))
+        };
+        // The break outlasts the time there is to answer.
+        std::thread::sleep(Duration::from_millis(900));
+        let call: ToolCall = window.try_recv().unwrap();
+        assert!(window.try_recv().is_err(), "it expired under the cover");
+        cover.set(false);
+        assert!(call.send(&Verdict::Allow));
+        assert_eq!(Verdict::read(&asking.join().unwrap()), Verdict::Allow);
+        // The agent gives up at some point, cover or not.
+        cover.set(true);
+        let short = Patience {
+            longest: Duration::from_millis(80),
+            ..within(50)
+        };
+        let answer = ask_window(&calls, request(permit()), short, &cover);
+        assert_eq!(Verdict::read(&answer), Verdict::deny(TOO_LATE));
+        // With the break over the clock runs again.
+        cover.set(false);
+        let answer = ask_window(&calls, request(permit()), within(50), &cover);
+        assert_eq!(Verdict::read(&answer), Verdict::deny(TOO_LATE));
+    }
+
     #[test]
     fn a_permit_request_nobody_answers_is_a_no_and_the_window_is_told() {
         let (calls, mut window) = tokio::sync::mpsc::unbounded_channel();
-        let answer = ask_window(&calls, request(permit()), Duration::from_millis(50));
+        let answer = ask_window(&calls, request(permit()), within(50), &Cover::default());
         assert_eq!(Verdict::read(&answer), Verdict::deny(TOO_LATE));
         let (Ok(asked), Ok(lapsed)) = (window.try_recv(), window.try_recv()) else {
             panic!("the window was not told twice");
@@ -305,7 +438,7 @@ mod tests {
                 // A second answer, whatever it says, goes nowhere.
                 Some(first && !call.send(&Verdict::Allow) && !call.clone().send(&Verdict::Allow))
             });
-            let answer = ask_window(&calls, request(permit()), Duration::from_secs(5));
+            let answer = ask_window(&calls, request(permit()), within(5000), &Cover::default());
             assert_eq!(Verdict::read(&answer), verdict);
             assert_eq!(person.join().ok(), Some(Some(true)));
         }
