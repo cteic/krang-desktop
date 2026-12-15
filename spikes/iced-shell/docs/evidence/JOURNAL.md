@@ -972,3 +972,56 @@ for issues, and its files were never opened.
   hand the running chats to the pane.
 - Typed against a time zone other than UTC by test only. The date comes
   from the system's local time.
+## 2026-12-15: why the text looked wrong
+
+The owner said the font looked "wrong and weird looking all around". Five
+causes, each read from the code or the font database, not judged by eye.
+Pictures and the full table are in `2026-12-15-design/README.md`. The rules
+are in `docs/design-system.md`.
+
+- The text font was Helvetica Neue. The system font was never asked for.
+- Helvetica Neue has no semibold. cosmic-text 0.15 leaves a family unless a
+  face has exactly the weight asked for, so every strong label fell through
+  to Bold.
+- Ten text sizes, one of them 16.5 pixels.
+- Paragraphs at 1.3, the line height of a label.
+- Outlines 1.5 pixels wide on a screen with one pixel a point.
+
+The screen is 5120x1440 and not Retina. The 1280x800 pictures are what the
+owner sees.
+
+### What changed in the code
+
+- The app carries Inter and JetBrains Mono, three faces each, 2.0 MB. The
+  SemiBold face also answers to 700 and the Italic to 600 and 700, so no
+  request leaves the family. A test checks it.
+- Six sizes: 11, 12, 13, 15, 17, 22. Prose at 15 on a 24 pixel line.
+  Markdown headings in the strong weight.
+- Outlines 1 pixel, every button an 8 pixel corner.
+- The focused status line is tinted, not filled. Outlines and the chosen
+  palette row are quiet. Each is its own commit and can be dropped.
+- Shortcuts are written with the Mac's signs.
+- `KRANG_SCALE=2` draws two pixels a point.
+
+### Got wrong, first try
+
+- The system font. The database has it as "System Font", one variable
+  face. Text came out with display spacing and bold came out in Menlo Bold.
+- Inter with two weights. Markdown bold asks for 700 and got Menlo Bold.
+- A commit message gave contrast ratios from memory: 13.6:1 and 14.6:1.
+  The computed ones are 12.3:1 and 14.2:1. Amended before anything was
+  shared.
+- A 2x picture at 1280x800. The screen is 1440 pixels tall and the window
+  was cut to 5120x1279.
+- The first split scene for the pictures used a layout with no split in
+  it and drew one pane.
+
+### Not verified
+
+- A real Retina screen.
+- Italic text in a chat: registered and tested, in no picture.
+- The other apps' row heights, radii and selection colours. Font file
+  names and written documentation only.
+- The `work-start` picture now shows the chat that opens, where the old
+  one showed the line before it. Two runs matched, on a loaded machine.
+  It may depend on timing.
