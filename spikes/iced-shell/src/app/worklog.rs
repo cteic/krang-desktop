@@ -6,6 +6,7 @@
 mod controls;
 mod dayplan;
 mod entries;
+mod output;
 mod timeline;
 
 use std::path::PathBuf;
@@ -46,6 +47,8 @@ pub enum WorklogMessage {
     DayPlan(dayplan::PlanMessage),
     /// Add the sessions of the menu-bar timer that are not here yet.
     Import,
+    /// The view of hours beside agent run time.
+    Output(output::OutputMessage),
     /// Show another day.
     Day(i64),
     /// Open the form for a new entry on the shown day.
@@ -89,6 +92,16 @@ pub struct WorklogPane {
     trath: Option<PathBuf>,
     /// What the last import did.
     imported: Option<String>,
+    /// Whether the output view is on show in place of the day.
+    output: bool,
+    /// What git counted, and whether it is being counted now.
+    git: output::Git,
+    counting: bool,
+    /// Both sides for the shown day and for its week.
+    out_day: Vec<crate::shell::worklog::output::Row>,
+    out_week: Vec<crate::shell::worklog::output::Row>,
+    /// Where the last export went.
+    exported: Option<String>,
     /// The folders of the known projects, favourites first.
     projects: Vec<String>,
     /// The project the timer will run on. Empty is no project.
@@ -163,6 +176,12 @@ impl WorklogPane {
             plan_form: None,
             trath: None,
             imported: None,
+            output: false,
+            git: output::Git::default(),
+            counting: false,
+            out_day: Vec::new(),
+            out_week: Vec::new(),
+            exported: None,
             projects: Vec::new(),
             project: String::new(),
             problem: None,
@@ -245,6 +264,9 @@ impl WorklogPane {
         self.totals = totals::totals(&self.log, &self.zone, self.now);
         let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
         self.agents = totals::agent_work(&turns, &self.projects, &self.zone, self.day);
+        if self.output {
+            self.recount_output(&turns);
+        }
         let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
         let plans = totals::on_day(&self.log, Kind::Plan, &self.zone, self.day, self.now);
         let drawn = shown.iter().chain(&plans).map(|record| self.drawn(record));
@@ -471,6 +493,7 @@ impl WorklogPane {
             WorklogMessage::Project(project) => self.project = project,
             WorklogMessage::DayPlan(message) => self.plan_message(message),
             WorklogMessage::Import => self.import(),
+            WorklogMessage::Output(message) => task = self.output_message(id, message),
             WorklogMessage::Timer(request) => self.ask(request),
             WorklogMessage::Mode(mode) => {
                 self.problem = self
@@ -496,7 +519,7 @@ impl WorklogPane {
             }
         }
         self.recount();
-        task
+        Task::batch([task, self.count_if_stale(id)])
     }
 
     pub fn context(&self) -> String {
@@ -522,6 +545,13 @@ impl WorklogPane {
                 .size(size::SUBTITLE)
                 .font(style::ui_strong()),
             Space::new().width(Length::Fill),
+            button(label("Output").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::toggle(self.output))
+                .on_press(Message::Worklog(
+                    id,
+                    WorklogMessage::Output(output::OutputMessage::Show(!self.output))
+                )),
             button(label("From midnight").style(style::inherit))
                 .padding(Padding::from([space::XXS, space::L]))
                 .style(style::toggle(self.whole))
@@ -692,6 +722,13 @@ impl WorklogPane {
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
+        if self.output {
+            return container(column![self.head(id), self.output_view(id)].spacing(space::XL))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding::from([space::L, space::XL]))
+                .into();
+        }
         let mut side = column![
             self.timer(id),
             self.day_plan(id),
