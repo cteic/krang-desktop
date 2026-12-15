@@ -14,6 +14,7 @@ pub mod briefing;
 pub mod estimate;
 pub mod fit;
 pub mod queue;
+pub mod window;
 
 /// The variable that names another program to run as `krang`.
 pub const ENV_BIN: &str = "KRANG_WORK_BIN";
