@@ -2121,6 +2121,12 @@ impl App {
             ChatMessage::Link(url) => {
                 let _ = open::that_detached(url);
             }
+            ChatMessage::Copy(copied) => {
+                return Task::batch([
+                    iced::clipboard::write(copied),
+                    self.say(String::from("Copied")),
+                ]);
+            }
         }
         Task::none()
     }

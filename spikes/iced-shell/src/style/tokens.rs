@@ -58,6 +58,13 @@ pub struct Tokens {
     pub terminal: Terminal,
 }
 
+/// A block of code in a chat is dark in both modes, so one set of syntax
+/// colours reads on it. These are the Base16 Ocean background and text.
+pub const CODE_SURFACE: Color = hex(0x2b303b);
+pub const CODE_HEAD: Color = hex(0x343d46);
+pub const CODE_INK: Color = hex(0xc0c5ce);
+pub const CODE_MUTED: Color = hex(0xa7adba);
+
 const DARK_RECESS: Color = hex(0x17151b);
 const DARK_PAPER: Color = hex(0x201d26);
 const DARK_INK: Color = hex(0xece8f1);
@@ -314,6 +321,14 @@ mod tests {
 
     /// The least contrast for normal text in WCAG 2 level AA.
     const TEXT: f32 = 4.5;
+
+    #[test]
+    fn code_text_reads_on_the_code_surface() {
+        for ink in [CODE_INK, CODE_MUTED] {
+            assert!(contrast(ink, CODE_SURFACE) >= 4.5);
+            assert!(contrast(ink, CODE_HEAD) >= 4.5);
+        }
+    }
 
     #[test]
     fn contrast_matches_known_ratios() {

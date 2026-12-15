@@ -703,6 +703,70 @@ pub fn code_block<'a, Message: 'a>(code: &'a str, focused: bool) -> Element<'a, 
     .into()
 }
 
+/// A block of code in a chat: the language and a Copy button on a bar,
+/// then the code with its syntax colours, scrolling sideways.
+pub fn code_card<'a, Message: Clone + 'a>(
+    language: Option<&'a str>,
+    lines: &'a [markdown::Text],
+    settings: markdown::Settings,
+    on_copy: Message,
+    on_link: fn(markdown::Uri) -> Message,
+) -> Element<'a, Message> {
+    use super::tokens::{CODE_HEAD, CODE_INK, CODE_MUTED, CODE_SURFACE};
+    let on_code = |_: &Theme, status: button::Status| match status {
+        button::Status::Hovered | button::Status::Pressed => flat(CODE_INK, None, radius::S),
+        _ => flat(CODE_MUTED, None, radius::S),
+    };
+    let bar = row![
+        text(language.filter(|name| !name.is_empty()).unwrap_or("code"))
+            .font(mono())
+            .size(size::TAG)
+            .color(CODE_MUTED)
+            .width(Length::Fill),
+        button(text("Copy").size(size::META).style(inherit))
+            .padding(Padding::from([space::XXS, space::M]))
+            .style(on_code)
+            .on_press(on_copy),
+    ]
+    .align_y(iced::Alignment::Center);
+    let code = column(lines.iter().map(|line| {
+        iced::widget::rich_text(line.spans(settings.style))
+            .on_link_click(on_link)
+            .font(mono())
+            .size(size::MONO)
+            .color(CODE_INK)
+            .wrapping(text::Wrapping::None)
+            .into()
+    }));
+    let rounded = |color: Color, corners: border::Radius| {
+        move |_: &Theme| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: corners,
+                ..Border::default()
+            },
+            ..container::Style::default()
+        }
+    };
+    column![
+        container(bar)
+            .width(Length::Fill)
+            .padding(Padding::from([space::XS, space::XS]).left(space::XL))
+            .style(rounded(CODE_HEAD, border::Radius::default().top(radius::L))),
+        container(
+            scrollable(container(code).padding(Padding::from([space::L, space::XL])))
+                .direction(scroll_direction_across())
+                .style(scrollbar),
+        )
+        .width(Length::Fill)
+        .style(rounded(
+            CODE_SURFACE,
+            border::Radius::default().bottom(radius::L)
+        )),
+    ]
+    .into()
+}
+
 // Shared chrome.
 
 /// A horizontal hairline.

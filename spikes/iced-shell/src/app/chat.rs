@@ -27,6 +27,8 @@ pub enum ChatMessage {
     /// Ask the agent for the next model in its list from the next message on.
     NextModel,
     Link(String),
+    /// Put a reply, or one block of code from it, on the clipboard.
+    Copy(String),
 }
 
 struct Run {
@@ -328,7 +330,6 @@ impl ChatPane {
     pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
         let message = move |message: ChatMessage| Message::Chat(id, message);
         let settings = style::prose(mode, focused, size::PROSE);
-        let viewer = ProseViewer { focused };
 
         let mut items = column![].spacing(space::XL);
         for (index, item) in self.transcript.items.iter().enumerate() {
@@ -350,8 +351,8 @@ impl ChatPane {
                     let body: Element<'_, Message> =
                         match self.rendered.get(index).and_then(Option::as_ref) {
                             Some((_, content)) => {
-                                markdown::view_with(content.items(), settings, &viewer)
-                                    .map(move |url| message(ChatMessage::Link(url)))
+                                markdown::view_with(content.items(), settings, &ProseViewer)
+                                    .map(message)
                             }
                             None => Space::new().into(),
                         };
@@ -565,23 +566,22 @@ fn step<'a>(kind: Step, what: impl Into<Element<'a, Message>>) -> Element<'a, Me
 }
 
 /// Draws an agent's Markdown with the shell's own code blocks.
-struct ProseViewer {
-    focused: bool,
-}
+struct ProseViewer;
 
-impl<'a> markdown::Viewer<'a, String> for ProseViewer {
-    fn on_link_click(url: markdown::Uri) -> String {
-        url
+impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
+    fn on_link_click(url: markdown::Uri) -> ChatMessage {
+        ChatMessage::Link(url)
     }
 
     fn code_block(
         &self,
-        _settings: markdown::Settings,
-        _language: Option<&'a str>,
+        settings: markdown::Settings,
+        language: Option<&'a str>,
         code: &'a str,
-        _lines: &'a [markdown::Text],
-    ) -> Element<'a, String> {
-        style::code_block(code, self.focused)
+        lines: &'a [markdown::Text],
+    ) -> Element<'a, ChatMessage> {
+        let copy = ChatMessage::Copy(code.trim_end().to_string());
+        style::code_card(language, lines, settings, copy, ChatMessage::Link)
     }
 }
 
