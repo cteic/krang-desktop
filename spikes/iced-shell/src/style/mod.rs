@@ -12,8 +12,9 @@ pub mod widget;
 pub use tokens::{Mode, Terminal, Tokens, contrast, mix, readable, tokens};
 pub use widget::*;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use iced::advanced::graphics::text::cosmic_text::fontdb;
 use iced::font::{Family, Weight};
 use iced::{Font, Pixels};
 
@@ -144,12 +145,48 @@ pub mod measure {
     pub const PROJECT_PATH_CHARS: usize = 44;
 }
 
-/// Font families, tried in order. The first one installed is used.
+/// The typefaces the app carries, so text looks the same on every Mac:
+/// Inter for text and JetBrains Mono for data. Both are under the SIL Open
+/// Font License, Version 1.1: see `assets/fonts`.
 ///
-/// These are fonts macOS ships. To bundle a typeface instead, load its files
-/// at start-up and put its family name first in each list.
-pub const UI_FAMILIES: &[&str] = &["Helvetica Neue", "Helvetica"];
-pub const MONO_FAMILIES: &[&str] = &["Menlo", "Monaco"];
+/// Each face is listed with the heavier weights it also answers to. The
+/// text stack leaves a family unless one of its faces has exactly the
+/// weight asked for, and then draws the first exact match it finds
+/// elsewhere, which on macOS is Menlo Bold. So bold (700) is given to the
+/// semibold face, and the one italic stands in for the heavier italics.
+const BUNDLED: &[(&[u8], &[u16])] = &[
+    (include_bytes!("../../assets/fonts/Inter-Regular.ttf"), &[]),
+    (
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+        &[700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/Inter-Italic.ttf"),
+        &[600, 700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        &[],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+        &[700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-Italic.ttf"),
+        &[600, 700],
+    ),
+];
+
+/// Font families, tried in order. The first one found is used: the bundled
+/// face, then fonts macOS ships in case the bundled one fails to load.
+///
+/// The system font (SF Pro) is not in these lists. The font database lists
+/// it as one variable face named "System Font", and the text stack sets
+/// only its weight, never its optical size, so its small sizes come out
+/// with the spacing of a display cut.
+pub const UI_FAMILIES: &[&str] = &["Inter", "Helvetica Neue", "Helvetica"];
+pub const MONO_FAMILIES: &[&str] = &["JetBrains Mono", "Menlo", "Monaco"];
 
 #[derive(Debug, Clone, Copy)]
 struct Families {
@@ -157,22 +194,30 @@ struct Families {
     mono: Family,
 }
 
-/// Picks the first installed family from each list and makes the pair the
-/// system's answer to "sans-serif" and "monospace" too, so text a widget
-/// styles on its own, such as bold in highlighted source, matches the rest.
-/// Where none is installed, as on Linux, the generic families stand.
+/// Loads the bundled faces, picks the first family found from each list and
+/// makes the pair the system's answer to "sans-serif" and "monospace" too,
+/// so text a widget styles on its own, such as bold in highlighted source,
+/// matches the rest.
 fn installed() -> Families {
     let generic = Families {
         ui: Family::SansSerif,
         mono: Family::Monospace,
     };
-    if !cfg!(target_os = "macos") {
-        return generic;
-    }
     let Ok(mut system) = iced::advanced::graphics::text::font_system().write() else {
         return generic;
     };
     let database = system.raw().db_mut();
+    for (bytes, also) in BUNDLED {
+        let source = fontdb::Source::Binary(Arc::new(bytes.to_vec()));
+        for id in database.load_font_source(source) {
+            for weight in *also {
+                if let Some(mut face) = database.face(id).cloned() {
+                    face.weight = fontdb::Weight(*weight);
+                    database.push_face_info(face);
+                }
+            }
+        }
+    }
     let first = |wanted: &[&'static str]| {
         wanted.iter().copied().find(|name| {
             database
@@ -326,6 +371,30 @@ mod tests {
         assert_eq!(clip_start("~/src/demo", 20), "~/src/demo");
         assert_eq!(clip_start("~/src/demo/notes/today.md", 9), "…today.md");
         assert_eq!(clip_end("naïve café", 6).chars().count(), 6);
+    }
+
+    #[test]
+    fn every_weight_the_app_asks_for_is_a_bundled_face() {
+        let families = families();
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("the font system");
+        let database = system.raw().db();
+        for (family, name) in [(families.ui, "Inter"), (families.mono, "JetBrains Mono")] {
+            assert_eq!(family, Family::Name(name));
+            for style in [fontdb::Style::Normal, fontdb::Style::Italic] {
+                for weight in [400, 600, 700] {
+                    assert!(
+                        database.faces().any(|face| {
+                            face.families.iter().any(|(family, _)| family == name)
+                                && face.style == style
+                                && face.weight.0 == weight
+                        }),
+                        "{name} {style:?} {weight}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
