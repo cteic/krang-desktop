@@ -3,3 +3,4 @@
 //! copies one or writes one.
 
 pub mod rules;
+pub mod shelf;
