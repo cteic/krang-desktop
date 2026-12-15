@@ -63,6 +63,8 @@ pub enum Command {
     },
     /// List the window's tabs and panes.
     Panes,
+    /// List the window's other open chats and the state of each.
+    Sessions,
     /// Ask the person whether an agent may make one tool call. Only the
     /// asking pane's own Allow once button answers yes. `id` is the agent's
     /// id for the tool call.
@@ -187,6 +189,26 @@ pub struct Panes {
     pub tabs: Vec<TabInfo>,
 }
 
+/// One chat in the answer to `sessions`. It never holds what was said in
+/// the chat, and `title` is "Title hidden" for a chat the caller may not
+/// learn about, see `docs/sessions.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: String,
+    pub title: String,
+    pub agent: Agent,
+    /// The name of the chat's project, never its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// `needs_input`, `blocked`, `ready`, `running` or `idle`.
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sessions {
+    pub chats: Vec<SessionInfo>,
+}
+
 /// A pane's id as the environment and `kd panes` write it: `p3`.
 pub fn pane_name(id: u64) -> String {
     format!("p{id}")
@@ -235,7 +257,7 @@ pub fn decode_request(line: &[u8]) -> Result<Request, String> {
         Command::Title { text } => text
             .as_deref()
             .is_none_or(|text| text_is_plain(text) && text.chars().count() <= MAX_TITLE_CHARS),
-        Command::Panes => true,
+        Command::Panes | Command::Sessions => true,
         // A command to approve may hold new lines. The pane draws every
         // control character as text, see `chat::permit::visible`.
         Command::Permit { tool, id, .. } => text_is_plain(tool) && text_is_plain(id),
@@ -301,6 +323,7 @@ mod tests {
             },
             Command::Title { text: None },
             Command::Panes,
+            Command::Sessions,
             Command::Permit {
                 tool: String::from("Bash"),
                 input: serde_json::json!({ "command": "cat <<EOF\nhi\nEOF" }),

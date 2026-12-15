@@ -191,7 +191,7 @@ struct Tool {
 /// never include it.
 pub const PERMIT_TOOL: &str = "kd_permit";
 
-const TOOLS: [Tool; 7] = [
+const TOOLS: [Tool; 8] = [
     Tool {
         name: "kd_view",
         description: "Krang Shell pane tool: opens a file in an editor pane, or a folder in a files pane, beside the calling pane.",
@@ -215,6 +215,10 @@ const TOOLS: [Tool; 7] = [
     Tool {
         name: "kd_panes",
         description: "Krang Shell pane tool: lists the window's tabs and panes as JSON.",
+    },
+    Tool {
+        name: "kd_sessions",
+        description: "Krang Shell pane tool: lists the window's other open chats as JSON: id, title, agent, project and state (needs_input, blocked, ready, running or idle). A title you may not see reads Title hidden. It never returns what was said in a chat.",
     },
     Tool {
         name: PERMIT_TOOL,
@@ -529,6 +533,7 @@ mod tests {
                 "kd_chat",
                 "kd_title",
                 "kd_panes",
+                "kd_sessions",
                 "kd_permit"
             ]
         );
@@ -794,6 +799,7 @@ mod tests {
         assert!(map("kd_title", json!({ "clear": true, "text": "x" })).is_err());
         assert!(map("kd_title", json!({})).is_err());
         assert_eq!(map("kd_panes", json!({})), Ok(Command::Panes));
+        assert_eq!(map("kd_sessions", json!({})), Ok(Command::Sessions));
         assert!(map("kd_view", json!({})).is_err_and(|error| error.contains("path")));
         assert!(map("kd_view", json!({ "path": 3 })).is_err());
         assert!(map("kd_view", json!({ "path": "a", "down": "yes" })).is_err());

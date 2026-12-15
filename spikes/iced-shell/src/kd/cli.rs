@@ -19,6 +19,7 @@ kd drives the app from inside a terminal pane.
   kd title <text>                     set this pane's title
   kd title --clear                    clear it
   kd panes                            print the window's tabs and panes as JSON
+  kd sessions                         print the other open chats and their states as JSON
   kd mcp                              serve these commands as MCP tools on stdin and stdout
 
 New panes open to the right of the calling pane, or below it with --down.
@@ -213,6 +214,12 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Parsed, String> {
                 return Err(String::from("kd panes takes no arguments"));
             }
             Command::Panes
+        }
+        "sessions" => {
+            if !args.is_empty() {
+                return Err(String::from("kd sessions takes no arguments"));
+            }
+            Command::Sessions
         }
         other => return Err(format!("unknown command {other}")),
     };
@@ -487,6 +494,8 @@ mod tests {
         assert_eq!(parsed("view --help"), Ok(Parsed::Help));
         assert_eq!(sent("panes"), Some(Command::Panes));
         assert!(parsed("panes now").is_err());
+        assert_eq!(sent("sessions"), Some(Command::Sessions));
+        assert!(parsed("sessions all").is_err());
         assert!(parsed("badge done").is_err_and(|error| error.contains("badge")));
     }
 

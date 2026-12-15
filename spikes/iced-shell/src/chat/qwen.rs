@@ -220,7 +220,7 @@ mod tests {
         assert!(!args.iter().any(|arg| arg.contains("kd_term")));
         assert_eq!(
             server["includeTools"],
-            serde_json::json!(["kd_view", "kd_web", "kd_panes", "kd_title"])
+            serde_json::json!(["kd_view", "kd_web", "kd_panes", "kd_title", "kd_sessions"])
         );
         assert!(!args.iter().any(|arg| arg == "--safe-mode"));
     }

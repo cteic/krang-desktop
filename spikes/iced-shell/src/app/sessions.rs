@@ -9,6 +9,7 @@ use crate::chat::event::AgentEvent;
 use crate::chat::state::State;
 use crate::chat::transcript::Transcript;
 use crate::chat::{Agent, Mode};
+use crate::kd::protocol as kd;
 use crate::shell::layout::{PaneKind, PaneSpec, TabSpec, Tree};
 use crate::shell::projects::name_of;
 use crate::style::{self, measure, size, space};
@@ -84,6 +85,8 @@ pub struct Session {
     pub timing: Timing,
     /// The last line of the last reply. None when hidden or nothing is said.
     pub last_line: Option<String>,
+    /// The chat is held to models on this machine.
+    pub local_only: bool,
 }
 
 /// What the dashboard is handed: the rows, sorted.
@@ -129,6 +132,30 @@ impl Board {
             .find(|row| row.state != State::Idle && Some(row.pane) != here)
             .map(|row| row.pane)
     }
+}
+
+/// What `kd sessions` answers the chat in pane `caller`: every other
+/// chat, most urgent first. A hosted agent may be the one asking, so a
+/// title and a project are given only for a chat that is not local only
+/// and is in the caller's own project. What was said is never given.
+pub fn listing(board: &Board, caller: u64, own_project: Option<&str>) -> kd::Sessions {
+    let others = board.rows.iter().filter(|row| row.pane != caller);
+    let chats = others
+        .map(|row| {
+            let shown = !row.local_only && row.project.as_deref() == own_project;
+            kd::SessionInfo {
+                id: kd::pane_name(row.pane),
+                title: match shown {
+                    true => row.title.clone(),
+                    false => String::from(HIDDEN_TITLE),
+                },
+                agent: row.agent,
+                project: row.project.as_deref().filter(|_| shown).map(name_of),
+                state: String::from(row.state.word()),
+            }
+        })
+        .collect();
+    kd::Sessions { chats }
 }
 
 fn quiet<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -339,6 +366,7 @@ pub mod tests {
             project: Some(String::from("/Users/demo/src/demo-api")),
             timing,
             last_line: Some(format!("Last line of {title}.")),
+            local_only: false,
         }
     }
 
@@ -390,6 +418,34 @@ pub mod tests {
         assert_eq!(idle.headline(), None);
         let only = Board::new(vec![session(2, State::Ready, "Done", Timing::Ended(5))]);
         assert_eq!(only.most_urgent(Some(2)), None);
+    }
+
+    #[test]
+    fn a_calling_agent_learns_states_but_no_hidden_title_and_nothing_said() {
+        let mut rows = board().rows;
+        rows[0].project = Some(String::from("/Users/demo/src/tide-times"));
+        rows[1].local_only = true;
+        let board = Board::new(rows);
+        let own = Some("/Users/demo/src/demo-api");
+        let listed = listing(&board, 4, own);
+        let ids: Vec<&str> = listed.chats.iter().map(|chat| chat.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["p7", "p5", "p3", "p6", "p2", "p1"],
+            "the caller is left out"
+        );
+        // Another project's chat: no title and no project name.
+        assert_eq!(listed.chats[0].title, HIDDEN_TITLE);
+        assert_eq!(listed.chats[0].project, None);
+        assert_eq!(listed.chats[0].state, "needs_input");
+        // A local-only chat in the same project: no title.
+        assert_eq!(listed.chats[1].title, HIDDEN_TITLE);
+        assert_eq!(listed.chats[2].title, "Keep blank dates");
+        assert_eq!(listed.chats[2].project.as_deref(), Some("demo-api"));
+        let json = serde_json::to_string(&listed).unwrap_or_default();
+        assert!(!json.contains("Last line"), "{json}");
+        assert!(!json.contains("/Users/demo"), "{json}");
+        assert!(!json.contains("Pick a date format") && !json.contains("Port the importer"));
     }
 
     #[test]

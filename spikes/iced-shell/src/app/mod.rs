@@ -1420,9 +1420,15 @@ impl App {
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
                         };
+                        // A hosted agent may be the one asking.
+                        let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
+                        let title = match held {
+                            true => String::from(sessions::HIDDEN_TITLE),
+                            false => self.pane_title(id).unwrap_or_default(),
+                        };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
-                            title: self.pane_title(id).unwrap_or_default(),
+                            title,
                             kind: String::from(kind),
                             focused: index == self.active && focus == Some(id),
                         })
@@ -1478,6 +1484,15 @@ impl App {
             }
             kd::Command::Panes => {
                 let response = serde_json::to_value(self.panes_info())
+                    .map_or_else(|error| Response::err(error.to_string()), Response::data);
+                return (response, Task::none());
+            }
+            kd::Command::Sessions => {
+                let own = self
+                    .tab_of(pane)
+                    .and_then(|tab| self.tabs[tab].project.as_deref());
+                let listed = sessions::listing(&self.sessions(), pane, own);
+                let response = serde_json::to_value(listed)
                     .map_or_else(|error| Response::err(error.to_string()), Response::data);
                 return (response, Task::none());
             }
@@ -1779,6 +1794,7 @@ impl App {
                     project: tab.project.clone(),
                     timing: chat.timing(),
                     last_line: last_line.filter(|_| !hidden),
+                    local_only: chat.local_only,
                 });
             }
         }
