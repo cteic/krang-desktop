@@ -17,6 +17,7 @@ mod tool;
 mod usage;
 mod web;
 mod work;
+mod worklog;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -92,6 +93,9 @@ pub enum Message {
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
+    Worklog(u64, worklog::WorklogMessage),
+    /// Time passed, for a worklog's running timer.
+    WorklogTick,
     Dashboard(u64, DashboardMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
@@ -134,6 +138,7 @@ enum Body {
     Chat(ChatPane),
     Files(FilesPane),
     Usage(usage::UsagePane),
+    Worklog(Box<worklog::WorklogPane>),
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
 }
@@ -473,7 +478,7 @@ impl App {
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
-            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
+            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
         }
     }
 
@@ -532,6 +537,7 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Worklog => Body::Worklog(Box::default()),
             PaneKind::Dashboard => {
                 let (pane, load) = DashboardPane::new(id);
                 task = load;
@@ -678,6 +684,7 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Worklog(_) => PaneKind::Worklog,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
@@ -807,6 +814,7 @@ impl App {
             Body::Chat(chat) => history::title_of(&chat.transcript, None),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
+            Body::Worklog(_) => String::from("worklog"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
         })
@@ -1350,7 +1358,11 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
+                Body::Files(_)
+                | Body::Usage(_)
+                | Body::Work(_)
+                | Body::Dashboard(_)
+                | Body::Worklog(_) => {}
             }
         }
     }
@@ -1381,6 +1393,7 @@ impl App {
                             Body::Chat(_) => "chat",
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
+                            Body::Worklog(_) => "worklog",
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                         };
@@ -1669,6 +1682,7 @@ impl App {
         match self.panes.get(&only).map(|pane| &pane.body) {
             Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
+            Some(Body::Worklog(_)) => Some(Pinned::Worklog),
             _ => None,
         }
     }
@@ -2330,6 +2344,20 @@ impl App {
                     return usage.update(id, message);
                 }
             }
+            Message::Worklog(id, message) => {
+                if let Some(Body::Worklog(worklog)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return worklog.update(message);
+                }
+            }
+            Message::WorklogTick => {
+                for pane in self.panes.values_mut() {
+                    if let Body::Worklog(worklog) = &mut pane.body {
+                        let _ = worklog.update(worklog::WorklogMessage::Tick);
+                    }
+                }
+            }
             Message::Dashboard(id, message) => return self.dashboard(id, message),
             Message::Tool(call) => {
                 let (response, task) =
@@ -2926,6 +2954,12 @@ impl App {
                 iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::WebPump),
             );
         }
+        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_));
+        if self.panes.values().any(worklog) {
+            // A running timer's length is drawn in minutes.
+            let half_a_minute = std::time::Duration::from_secs(30);
+            subscriptions.push(iced::time::every(half_a_minute).map(|_| Message::WorklogTick));
+        }
         if self
             .selftest
             .as_ref()
@@ -2995,6 +3029,7 @@ impl App {
             Body::Dashboard(dashboard) => {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
+            Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -3471,6 +3506,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
+                Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
@@ -3665,15 +3701,17 @@ fn open_vault(root: PathBuf) -> Task<Message> {
 pub enum Pinned {
     Dashboard,
     Usage,
+    Worklog,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 2] = [Pinned::Dashboard, Pinned::Usage];
+    const ALL: [Pinned; 3] = [Pinned::Dashboard, Pinned::Usage, Pinned::Worklog];
 
     fn label(self) -> &'static str {
         match self {
             Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
+            Pinned::Worklog => "Worklog",
         }
     }
 
@@ -3681,6 +3719,7 @@ impl Pinned {
         match self {
             Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
+            Pinned::Worklog => PaneKind::Worklog,
         }
     }
 }

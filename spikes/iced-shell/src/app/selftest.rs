@@ -33,6 +33,7 @@
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
+//! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
@@ -663,6 +664,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
         // Opens the first chat's list of agents.
         Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
@@ -810,6 +812,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Terminal(_) => String::from("terminal"),
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
+            Body::Worklog(_) => String::from("worklog"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
