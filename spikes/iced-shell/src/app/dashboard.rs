@@ -9,9 +9,12 @@ use iced::widget::{Space, button, column, container, markdown, row, scrollable, 
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger::{self, Entry};
-use crate::style::{self, size, space};
-use crate::work::briefing::{self, Clock};
+use crate::shell::projects::name_of;
+use crate::style::{self, Step, measure, size, space};
+use crate::work::briefing::{self, Ask, Clock};
 use crate::work::{self, Issue};
+
+pub use crate::work::briefing::{Live, LiveState};
 
 use super::Message;
 
@@ -19,6 +22,9 @@ use super::Message;
 /// of the dashboard shows the same date on every run.
 pub const ENV_NOW: &str = "KRANG_NOW";
 
+/// How many rows a list shows before it says how many more there are.
+const ROWS: usize = 5;
+const PROJECTS: usize = 8;
 /// The widest the page is set, so a line stays readable in a wide pane.
 const PAGE: f32 = 860.0;
 /// The dashboard reads again on a tick only when what it holds is this old.
@@ -109,6 +115,47 @@ fn wall_clock() -> (u64, i64) {
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(words).size(size::LABEL)
+}
+
+fn quiet<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    text(words).size(size::META).style(style::muted)
+}
+
+/// A section's heading, with a count when the section is a list.
+fn heading<'a>(name: &'a str, count: Option<usize>) -> Element<'a, Message> {
+    let mut line = row![text(name).size(size::HEADING).font(style::ui_strong())]
+        .spacing(space::L)
+        .align_y(Alignment::End);
+    if let Some(count) = count.filter(|count| *count > 0) {
+        line = line.push(quiet(count.to_string()));
+    }
+    line.into()
+}
+
+/// One row of a list: what leads it in a column of its own, a title that
+/// takes the room left, and what it closes with.
+fn line<'a>(
+    lead: Element<'a, Message>,
+    title: iced::widget::Text<'a>,
+    close: Element<'a, Message>,
+) -> Element<'a, Message> {
+    row![
+        container(lead).width(measure::PROPERTY_KEY),
+        title.width(Length::Fill).wrapping(text::Wrapping::None),
+        close,
+    ]
+    .spacing(space::L)
+    .height(measure::ROW)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Text that closes a row, set in from the edge as far as a button's words
+/// are, so the rows of every list end on one line.
+fn end<'a>(words: iced::widget::Text<'a>) -> Element<'a, Message> {
+    container(words)
+        .padding(Padding::from([space::NONE, space::M]))
+        .into()
 }
 
 impl DashboardPane {
@@ -257,10 +304,155 @@ impl DashboardPane {
         body.into()
     }
 
-    pub fn view<'a>(&'a self, id: u64, mode: style::Mode, focused: bool) -> Element<'a, Message> {
+    /// One issue on one line: its id, its title unless that is hidden, and
+    /// where it belongs. `end` is what the line closes with.
+    fn issue_line<'a>(
+        &'a self,
+        issue: &'a Issue,
+        end: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let mut notes = row![].spacing(space::L).align_y(Alignment::Center);
+        if issue.sensitive {
+            notes = notes.push(text("sensitive").size(size::META).style(style::wait));
+        }
+        if let Some(project) = &issue.project {
+            notes = notes.push(quiet(project.as_str()));
+        }
+        let title = label(briefing::title(issue, self.reveal));
+        let id = text(issue.id.as_str())
+            .size(size::MONO)
+            .font(style::mono())
+            .style(style::muted);
+        line(
+            id.into(),
+            if issue.sensitive && !self.reveal {
+                title.style(style::muted)
+            } else {
+                title
+            },
+            notes.push(end).into(),
+        )
+    }
+
+    /// What every list that reads the tracker says while it has no issues.
+    fn unread<'a>(&'a self) -> Option<Element<'a, Message>> {
+        if self.issues.value.is_some() {
+            return None;
+        }
+        Some(match &self.issues.error {
+            Some(error) => container(label(format!("Krang Work did not answer: {error}")))
+                .padding(Padding::from([space::M, space::XL]))
+                .width(Length::Fill)
+                .style(style::well_bad)
+                .into(),
+            None => label("Reading the issues...").style(style::muted).into(),
+        })
+    }
+
+    fn needs_you(&self, id: u64) -> Element<'_, Message> {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        let needs = briefing::needs_you(issues);
+        let mut body = column![heading("Needs you", Some(needs.len()))].spacing(space::XS);
+        if let Some(unread) = self.unread() {
+            return body.push(unread).spacing(space::M).into();
+        }
+        if needs.is_empty() {
+            body = body.push(label("Nothing waits on you.").style(style::muted));
+        }
+        for (place, name) in Ask::HEADINGS.into_iter().enumerate() {
+            let group: Vec<_> = needs
+                .iter()
+                .filter(|need| need.ask.heading() == place)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            body = body.push(container(quiet(name)).padding(Padding::default().top(space::M)));
+            for need in group.iter().take(ROWS) {
+                let note = need.ask.note(&need.issue.id);
+                let end: Element<'_, Message> = if need.ask.is_command() {
+                    let copy = DashboardMessage::Copy(note.clone());
+                    button(
+                        text(note)
+                            .size(size::MONO)
+                            .font(style::mono())
+                            .style(style::inherit),
+                    )
+                    .padding(Padding::from([space::XXS, space::M]))
+                    .style(style::quiet)
+                    .on_press(Message::Dashboard(id, copy))
+                    .into()
+                } else {
+                    end(quiet(note))
+                };
+                body = body.push(self.issue_line(need.issue, end));
+            }
+            if group.len() > ROWS {
+                body = body.push(quiet(format!(
+                    "and {} more, in the work pane",
+                    group.len() - ROWS
+                )));
+            }
+        }
+        body.into()
+    }
+
+    fn in_progress<'a>(&'a self, live: &'a [Live]) -> Element<'a, Message> {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        let claimed = briefing::in_progress(issues);
+        let mut body =
+            column![heading("In progress", Some(claimed.len() + live.len()))].spacing(space::XS);
+        for chat in live {
+            let (step, state) = match chat.state {
+                LiveState::Running => (Step::Running, "running"),
+                LiveState::Failed => (Step::Failed, "failed"),
+                LiveState::Waiting => (Step::Quiet, "waiting"),
+            };
+            let lead = row![style::dot(step), quiet(state)]
+                .spacing(space::M)
+                .align_y(Alignment::Center);
+            let mut notes = row![].spacing(space::L).align_y(Alignment::Center);
+            if let Some(project) = &chat.project {
+                notes = notes.push(quiet(name_of(project)));
+            }
+            let agent = chat.agent.label();
+            body = body.push(line(
+                lead.into(),
+                label(chat.title.as_str()),
+                notes.push(end(label(agent))).into(),
+            ));
+        }
+        if let Some(unread) = self.unread() {
+            return body.push(unread).spacing(space::M).into();
+        }
+        if claimed.is_empty() && live.is_empty() {
+            body = body
+                .push(label("No agent has an issue, and no chat is running.").style(style::muted));
+        }
+        for (worker, issue) in claimed.iter().take(PROJECTS) {
+            body = body.push(self.issue_line(issue, end(label(worker.clone()))));
+        }
+        if claimed.len() > PROJECTS {
+            body = body.push(quiet(format!("and {} more", claimed.len() - PROJECTS)));
+        }
+        body.into()
+    }
+
+    /// `live` is the chats running, failed or waiting in the window now,
+    /// which the window collects because a pane cannot see the others.
+    pub fn view<'a>(
+        &'a self,
+        id: u64,
+        mode: style::Mode,
+        focused: bool,
+        live: &'a [Live],
+    ) -> Element<'a, Message> {
         let clock = briefing::clock(self.now, self.offset);
         let page = column![
             column![self.top(id, clock), self.briefing(mode, focused)].spacing(space::XXL),
+            style::hline(),
+            self.needs_you(id),
+            self.in_progress(live),
         ]
         .spacing(space::HUGE)
         .max_width(PAGE);
