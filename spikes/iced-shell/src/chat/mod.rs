@@ -1,6 +1,7 @@
 //! The chat pane's model: agents, their stream formats and the transcript.
 
 pub mod antigravity;
+pub mod attach;
 pub mod claude;
 pub mod codex;
 pub mod event;
