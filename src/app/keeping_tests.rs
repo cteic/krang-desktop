@@ -46,6 +46,12 @@ fn said(text: &str) -> Transcript {
     transcript
 }
 
+/// Waits for the thread that writes the workspace.
+fn settled(app: &App) -> bool {
+    let saver = app.saver.as_ref();
+    saver.is_none_or(|saver| saver.settle(std::time::Duration::from_secs(5)))
+}
+
 /// Opens a chat in a tab of its own and gives the pane's id.
 fn open(app: &mut App, agent: Agent, text: &str, project: Option<&str>) -> u64 {
     let id = app.next_id;
@@ -267,6 +273,7 @@ fn a_damaged_file_is_moved_aside_and_the_window_says_where() {
     std::fs::write(folder.0.join("projects.json"), damaged[1]).unwrap();
     let app = folder.boot();
     app.save();
+    assert!(settled(&app));
     app.save_projects();
     let kept = std::fs::read_dir(&folder.0).unwrap().flatten();
     let mut kept: Vec<PathBuf> = kept
@@ -300,6 +307,7 @@ fn a_damaged_file_that_cannot_be_moved_is_not_saved_over() {
     std::fs::set_permissions(&folder.0, mode(0o500)).unwrap();
     let app = folder.boot();
     app.save();
+    assert!(settled(&app));
     std::fs::set_permissions(&folder.0, mode(0o700)).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
     let told = app.notice.as_ref().map(|(_, told)| told.clone());
@@ -346,4 +354,69 @@ fn a_work_pane_is_free_again_when_a_start_comes_to_nothing() {
     assert!(!busy(&app));
     let told = app.notice.as_ref().map(|(_, told)| told.as_str());
     assert!(told.is_some_and(|told| told.contains("/tmp/demo-1")));
+}
+
+/// Ten chats of 500 items each, about what ten long working days leave
+/// open: short questions, tool calls and replies of a few paragraphs.
+fn ten_long_chats(app: &mut App) -> Vec<u64> {
+    let reply = "The reader keeps the row and leaves the date empty. ".repeat(20);
+    let ids: Vec<u64> = (0..10)
+        .map(|n| open(app, Agent::Claude, &format!("Question {n}"), None))
+        .collect();
+    for id in &ids {
+        let items = &mut chat(app, *id).transcript.items;
+        while items.len() < 500 {
+            let n = items.len();
+            items.push(match n % 5 {
+                0 => crate::chat::transcript::Item::User {
+                    text: format!("Now look at part {n} and tell me what breaks"),
+                },
+                _ => crate::chat::transcript::Item::Assistant {
+                    text: reply.clone(),
+                    streaming: false,
+                    unconfirmed: false,
+                    stopped: false,
+                },
+            });
+        }
+    }
+    ids
+}
+
+/// `cargo test --release --lib -- --ignored --nocapture how_long_a_save`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn how_long_a_save_holds_the_window() {
+    let folder = Folder::new("measure");
+    let mut app = folder.boot();
+    let ids = ten_long_chats(&mut app);
+    let median = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        let (middle, last) = (times.len() / 2, times.len() - 1);
+        format!(
+            "median {:.1} ms, worst {:.1} ms",
+            times[middle], times[last]
+        )
+    };
+    let timed = |work: &mut dyn FnMut()| {
+        let times = (0..30).map(|_| {
+            let start = Instant::now();
+            work();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        median(times.collect())
+    };
+    let (dir, whole) = (folder.0.clone(), app.workspace());
+    println!("held by a save: {}", timed(&mut || app.save()));
+    assert!(settled(&app));
+    println!(
+        "the write itself: {}",
+        timed(&mut || store::save(&dir, &whole).unwrap())
+    );
+    println!(
+        "history save of one chat: {}",
+        timed(&mut || app.keep_chat(ids[0]))
+    );
+    let size = std::fs::metadata(folder.0.join("workspace.json")).map(|file| file.len());
+    println!("workspace.json: {} KB", size.unwrap_or(0) / 1024);
 }

@@ -48,6 +48,7 @@ use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
 use crate::shell::projects::{self as registry, Projects};
+use crate::shell::saver::Saver;
 use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
@@ -209,6 +210,7 @@ pub struct App {
     /// The note the person is writing in the sessions list, and for which chat.
     note_draft: Option<(u64, String)>,
     persist: bool,
+    saver: Option<Saver>,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
     selftest: Option<selftest::SelfTest>,
@@ -366,6 +368,7 @@ impl App {
             recent: state_dir.as_deref().map(history::list).unwrap_or_default(),
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
+            saver: state_dir.clone().and_then(Saver::new),
             state_dir,
             default_vault,
             selftest: options.selftest.map(selftest::SelfTest::new),
@@ -825,14 +828,10 @@ impl App {
         }
     }
 
+    /// Hands the workspace as it is now to the thread that writes it.
     fn save(&self) {
-        if !self.persist {
-            return;
-        }
-        if let Some(dir) = &self.state_dir
-            && let Err(error) = store::save(dir, &self.workspace())
-        {
-            eprintln!("krang-desktop: could not save the workspace: {error}");
+        if let Some(saver) = self.saver.as_ref().filter(|_| self.persist) {
+            saver.save(self.workspace());
         }
     }
 
