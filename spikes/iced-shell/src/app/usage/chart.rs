@@ -9,7 +9,9 @@ use crate::shell::spend::{Day, Span, date};
 use crate::style::chart::{BAR, COLUMN, End, GAP, PLOT, Series, THIN, mark};
 use crate::style::{self, space};
 
-use super::{Message, UsageMessage, count, heading, label, meta, number, swatch, thousands};
+use super::{
+    Message, UsageMessage, count, heading, label, meta, number, number_head, swatch, thousands,
+};
 
 const WHOLE: u16 = 1000;
 
@@ -193,13 +195,6 @@ pub fn daily<'a>(id: u64, days: &'a [Day], span: Span, shown: bool) -> Element<'
         body = body.push(table);
     }
     body.into()
-}
-
-fn number_head<'a>(name: &'a str) -> Element<'a, Message> {
-    container(meta(name))
-        .width(Length::Fill)
-        .align_x(Alignment::End)
-        .into()
 }
 
 fn line<'a>(values: Vec<Element<'a, Message>>) -> Element<'a, Message> {

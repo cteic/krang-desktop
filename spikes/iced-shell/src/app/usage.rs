@@ -4,6 +4,7 @@
 //! Every figure says where it came from: counted by this app, printed by a
 //! CLI, or typed by the person. Nothing is estimated.
 
+mod allowance;
 mod chart;
 
 use iced::alignment::Horizontal;
@@ -13,6 +14,9 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::chat::Agent;
 use crate::shell::ledger::{self, Entry};
 use crate::shell::projects::Projects;
+use crate::shell::spend::advice::{self, Advice};
+use crate::shell::spend::history::{self, Hit, Reading};
+use crate::shell::spend::plans::{self, Plan, Report};
 use crate::shell::spend::{self, Clock, Day, Line, Share, Span, Tally};
 use crate::style::chart::{self as marks, End, Series};
 use crate::style::{self, size, space};
@@ -38,6 +42,11 @@ pub struct UsagePane {
     /// None shows the daily numbers for a week or less and hides them for
     /// 30 days, until the person chooses.
     daily_numbers: Option<bool>,
+    plans: Vec<(Agent, Plan)>,
+    /// Why `settings.toml` was not used for subscriptions, when it was not.
+    refused: Option<String>,
+    readings: Vec<Reading>,
+    hits: Vec<Hit>,
     figures: Figures,
 }
 
@@ -51,6 +60,8 @@ struct Figures {
     share: Share,
     hours: Vec<(usize, u64)>,
     days: Vec<Day>,
+    reports: Vec<Report>,
+    advice: Vec<Advice>,
 }
 
 impl Default for UsagePane {
@@ -61,6 +72,10 @@ impl Default for UsagePane {
             clock: clock(),
             span: Span::default(),
             daily_numbers: None,
+            plans: Vec::new(),
+            refused: None,
+            readings: Vec::new(),
+            hits: Vec::new(),
             figures: Figures::default(),
         };
         pane.refresh();
@@ -92,19 +107,51 @@ fn clock() -> Clock {
 }
 
 impl UsagePane {
-    /// Reads the ledger again.
+    /// Reads the ledger again, with the typed subscriptions and the kept
+    /// allowance readings. It starts no program.
     pub fn refresh(&mut self) {
         let dir = crate::shell::store::state_dir();
         self.entries = dir.as_deref().map(ledger::read).unwrap_or_default();
         let projects = dir.as_deref().map(Projects::load).unwrap_or_default();
         self.projects = projects.list.into_iter().map(|p| p.path).collect();
+        self.readings = dir.as_deref().map(history::read).unwrap_or_default();
+        self.hits = dir.as_deref().map(history::read_hits).unwrap_or_default();
+        (self.plans, self.refused) = match plans::load() {
+            Ok(plans) => (plans, None),
+            Err(refused) => (Vec::new(), Some(refused)),
+        };
         self.clock = clock();
         self.recount();
     }
 
     fn recount(&mut self) {
         let chosen = spend::within(&self.entries, self.span, self.clock);
+        // A card for each hosted agent the app knows something about.
+        let known = |agent: &Agent| {
+            let plan = self.plans.iter().find(|(known, _)| known == agent);
+            let used = self.entries.iter().any(|entry| entry.agent == *agent);
+            let read = history::latest(&self.readings, *agent).is_some();
+            (plan.is_some() || ((used || read) && !agent.runs_locally())).then(|| {
+                plans::report(
+                    *agent,
+                    plan.map(|(_, plan)| plan),
+                    &self.entries,
+                    self.clock,
+                )
+            })
+        };
+        let reports: Vec<Report> = Agent::ALL.iter().filter_map(known).collect();
+        let advice = advice::all(
+            &self.entries,
+            &reports,
+            &self.readings,
+            &self.hits,
+            &self.projects,
+            self.clock,
+        );
         self.figures = Figures {
+            reports,
+            advice,
             total: Tally::of(chosen.iter().copied()),
             agents: spend::by_agent(&chosen),
             models: spend::by_model(&chosen),
@@ -124,6 +171,10 @@ impl UsagePane {
             UsageMessage::DailyNumbers(shown) => self.daily_numbers = Some(shown),
         }
         Task::none()
+    }
+
+    pub fn scroll_id(id: u64) -> iced::widget::Id {
+        iced::widget::Id::from(format!("usage-{id}"))
     }
 
     pub fn status_note(&self) -> String {
@@ -192,8 +243,10 @@ impl UsagePane {
     /// One bar and one table row for each line, longest first.
     fn breakdown<'a>(title: &'a str, first: &'a str, lines: &'a [Line]) -> Element<'a, Message> {
         let most = lines.iter().map(|line| line.tally.tokens()).max();
-        let names = [first, "", "Tokens", "Turns", "In", "Out", "Printed cost"];
-        let mut table = column![cells(names.map(meta))].spacing(space::S);
+        let numbers = ["Tokens", "Turns", "In", "Out", "Printed cost"].map(number_head);
+        let [tokens, turns, input, output, cost] = numbers;
+        let names = [meta(first), meta(""), tokens, turns, input, output, cost];
+        let mut table = column![cells(names)].spacing(space::S);
         for line in lines {
             let slot = line.agent.and_then(slot_of);
             let series = slot.map_or(Series::Plain, Series::Agent);
@@ -237,14 +290,16 @@ impl UsagePane {
                 .spacing(space::XS)
                 .into()
         };
+        let named = |series, name: &'static str| {
+            row![swatch(series), meta(name)]
+                .spacing(space::S)
+                .align_y(Alignment::Center)
+        };
         let key = row![
-            swatch(Series::Local),
-            meta("On this Mac"),
-            swatch(Series::Plain),
-            meta("Hosted"),
-        ]
-        .spacing(space::M)
-        .align_y(Alignment::Center);
+            named(Series::Local, "On this Mac"),
+            named(Series::Plain, "Hosted")
+        ];
+        let key = key.spacing(space::XL);
         column![
             heading("Local and hosted", "counted by this app"),
             key,
@@ -257,6 +312,10 @@ impl UsagePane {
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
         let mut body = column![self.head(id)].spacing(space::HUGE);
+        let figures = &self.figures;
+        let refused = self.refused.as_deref();
+        let plans = allowance::subscriptions(&figures.reports, &self.readings, refused, self.clock);
+        let mut rest = column![].spacing(space::HUGE);
         if self.entries.is_empty() {
             body = body.push(
                 text("No chat turns yet. Each finished reply in a chat pane is counted here.")
@@ -265,7 +324,6 @@ impl UsagePane {
             );
         } else {
             let shown = self.daily_numbers.unwrap_or(self.span.days() <= 7);
-            let figures = &self.figures;
             body = body
                 .push(self.tiles())
                 .push(chart::daily(id, &figures.days, self.span, shown));
@@ -273,7 +331,7 @@ impl UsagePane {
                 let window = self.span.label();
                 body = body.push(meta(format!("No turns in this window: {window}.")));
             } else {
-                body = body
+                rest = rest
                     .push(Self::breakdown("By agent", "Agent", &figures.agents))
                     .push(Self::breakdown(
                         "By model",
@@ -284,16 +342,24 @@ impl UsagePane {
                     .push(self.share());
             }
         }
+        body = body
+            .push(plans)
+            .push(allowance::observations(&figures.advice))
+            .push(rest)
+            .push(meta(SOURCES));
         scrollable(
             container(body)
                 .width(Length::Fill)
                 .padding(Padding::from([space::L, space::XL])),
         )
+        .id(Self::scroll_id(id))
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()
     }
 }
+
+const SOURCES: &str = "Counted by this app: turns, days, hours, projects. Printed by a CLI: tokens, cost, allowance. Typed by you: plans and prices. A figure a CLI does not print is not estimated.";
 
 fn slot_of(agent: Agent) -> Option<usize> {
     Agent::ALL.iter().position(|known| *known == agent)
@@ -305,6 +371,14 @@ fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
 
 fn meta<'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(words).size(size::META).style(style::muted).into()
+}
+
+/// The name of a column of numbers, set over their right edge.
+fn number_head<'a>(name: &'a str) -> Element<'a, Message> {
+    container(meta(name))
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .into()
 }
 
 fn number<'a>(words: String) -> Element<'a, Message> {
