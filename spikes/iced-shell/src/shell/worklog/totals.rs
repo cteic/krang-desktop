@@ -1,0 +1,366 @@
+//! Sums over the worklog, and the times a person types into it.
+//!
+//! Only entries count: a planned block counts for nothing until it is
+//! marked done, and what the agents did is listed apart and never added.
+
+use super::zone::{self, DAY, Zone};
+use super::{Kind, Log, Record};
+use crate::shell::ledger;
+use crate::shell::projects::name_of;
+use crate::shell::spend::project_of;
+
+/// The hours on one project, in seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectHours {
+    /// The project's folder, or empty for no project.
+    pub project: String,
+    pub today: u64,
+    pub week: u64,
+}
+
+/// The hours worked today and this week, in seconds. A week starts on
+/// Monday. A running timer counts up to now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Totals {
+    pub today: u64,
+    pub week: u64,
+    /// Each project with time this week, most first.
+    pub projects: Vec<ProjectHours>,
+}
+
+/// The seconds of a record that fall in a stretch of time.
+pub fn overlap(record: &Record, from: i64, to: i64, now: u64) -> u64 {
+    let start = (record.start as i64).max(from);
+    let end = (record.end.unwrap_or(now) as i64).min(to);
+    (end - start).max(0) as u64
+}
+
+pub fn totals(log: &Log, zone: &Zone, now: u64) -> Totals {
+    let today = zone.day(now as i64);
+    let monday = today - i64::from(zone::weekday(today));
+    let day = (zone.day_start(today), zone.day_start(today + 1));
+    let week = (zone.day_start(monday), zone.day_start(monday + 7));
+    let mut totals = Totals::default();
+    for record in log.entries() {
+        let in_day = overlap(record, day.0, day.1, now);
+        let in_week = overlap(record, week.0, week.1, now);
+        if in_week == 0 && in_day == 0 {
+            continue;
+        }
+        totals.today += in_day;
+        totals.week += in_week;
+        let mut known = totals.projects.iter_mut();
+        match known.find(|hours| hours.project == record.project) {
+            Some(hours) => {
+                hours.today += in_day;
+                hours.week += in_week;
+            }
+            None => totals.projects.push(ProjectHours {
+                project: record.project.clone(),
+                today: in_day,
+                week: in_week,
+            }),
+        }
+    }
+    let by = |hours: &ProjectHours| (std::cmp::Reverse(hours.week), project_name(&hours.project));
+    totals.projects.sort_by_key(by);
+    totals
+}
+
+/// What the app calls a project: its folder's own name.
+pub fn project_name(project: &str) -> String {
+    if project.is_empty() {
+        String::from("No project")
+    } else {
+        name_of(project)
+    }
+}
+
+/// A length of time in hours and whole minutes: `1 h 20 min`, `45 min`.
+pub fn spell(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (hours, minutes) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// The records that touch a local day, earliest first.
+pub fn on_day<'a>(log: &'a Log, kind: Kind, zone: &Zone, day: i64, now: u64) -> Vec<&'a Record> {
+    let (from, to) = (zone.day_start(day), zone.day_start(day + 1));
+    let records: Box<dyn Iterator<Item = &Record>> = match kind {
+        Kind::Entry => Box::new(log.entries()),
+        Kind::Plan => Box::new(log.plans()),
+    };
+    let mut records: Vec<&Record> = records
+        .filter(|record| {
+            let start = record.start as i64;
+            (start >= from && start < to) || overlap(record, from, to, now) > 0
+        })
+        .collect();
+    records.sort_by_key(|record| (record.start, record.id));
+    records
+}
+
+/// What the agents did in one project on one day, as the token ledger
+/// counted it. The ledger has when each turn ended and not how long it
+/// ran, so this is a count of turns and never a length of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentWork {
+    pub project: String,
+    pub turns: u64,
+    /// When the first and the last turn of the day ended.
+    pub first: u64,
+    pub last: u64,
+}
+
+pub fn agent_work(
+    turns: &[ledger::Entry],
+    projects: &[String],
+    zone: &Zone,
+    day: i64,
+) -> Vec<AgentWork> {
+    let mut work: Vec<AgentWork> = Vec::new();
+    for turn in turns.iter().filter(|turn| zone.day(turn.at as i64) == day) {
+        let project = project_of(turn.directory.as_deref(), projects);
+        match work.iter_mut().find(|known| known.project == project) {
+            Some(known) => {
+                known.turns += 1;
+                known.first = known.first.min(turn.at);
+                known.last = known.last.max(turn.at);
+            }
+            None => work.push(AgentWork {
+                project,
+                turns: 1,
+                first: turn.at,
+                last: turn.at,
+            }),
+        }
+    }
+    work.sort_by_key(|known| (std::cmp::Reverse(known.turns), known.project.clone()));
+    work
+}
+
+/// A typed time of day in seconds from midnight: `9`, `9:30`, `17:05`.
+pub fn clock_from(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (hour, minute) = text.split_once(':').unwrap_or((text, "0"));
+    let plain = |part: &str| {
+        !part.is_empty() && part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !plain(hour) || !plain(minute) {
+        return None;
+    }
+    let (hour, minute) = (hour.parse::<i64>().ok()?, minute.parse::<i64>().ok()?);
+    (hour < 24 && minute < 60).then_some(hour * 3600 + minute * 60)
+}
+
+/// A typed length in seconds: `90m`, `1h`, `1h30`, `1h 30m`, `1.5h`. A
+/// length always has a unit, so `1:30` is never read as one.
+pub fn length_from(text: &str) -> Option<u64> {
+    let text: String = text.to_lowercase().split_whitespace().collect();
+    let text = text.replace("min", "m");
+    let (hours, minutes) = match text.split_once('h') {
+        Some((hours, minutes)) => (hours, minutes.strip_suffix('m').unwrap_or(minutes)),
+        None => ("0", text.strip_suffix('m')?),
+    };
+    let hours: f64 = hours.parse().ok().filter(|hours: &f64| hours.is_finite())?;
+    let minutes: u64 = if minutes.is_empty() {
+        0
+    } else {
+        minutes.parse().ok()?
+    };
+    if hours < 0.0 || (hours.fract() != 0.0 && minutes != 0) {
+        return None;
+    }
+    let seconds = (hours * 3600.0).round() as u64 + minutes * 60;
+    (seconds > 0 && seconds <= 24 * 3600).then_some(seconds - seconds % 60)
+}
+
+/// The start and end of an entry typed as a day, a start time and either
+/// an end time or a length. An end at or before the start is refused: the
+/// app does not guess that it meant the next day.
+pub fn span(zone: &Zone, day: &str, start: &str, end: &str) -> Result<(u64, u64), String> {
+    let day = zone::day_from(day).ok_or("The day is not a date such as 2026-03-02.")?;
+    let from = clock_from(start).ok_or("The start is not a time such as 09:30.")?;
+    let start = zone.moment(day * DAY + from);
+    let end = match (length_from(end), clock_from(end)) {
+        (Some(length), _) => start + length as i64,
+        (None, Some(to)) if to > from => zone.moment(day * DAY + to),
+        (None, Some(_)) => return Err(String::from("The end is not after the start.")),
+        (None, None) => {
+            return Err(String::from(
+                "The end is not a time such as 17:00 or a length such as 1h30.",
+            ));
+        }
+    };
+    if start < 0 || end <= start {
+        return Err(String::from("The end is not after the start."));
+    }
+    Ok((start as u64, end as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::Agent;
+    use crate::shell::spend::tests::turn;
+
+    /// 09:00 UTC on Monday 2 March 2026.
+    const MONDAY: u64 = 1_772_442_000;
+    const HOUR: u64 = 3600;
+
+    fn utc() -> Zone {
+        Zone::fixed("UTC", 0)
+    }
+
+    fn log(entries: &[(Kind, &str, u64, Option<u64>)]) -> Log {
+        let mut text = String::new();
+        for (id, (kind, project, start, end)) in entries.iter().enumerate() {
+            let record = Record {
+                id: id as u64 + 1,
+                kind: *kind,
+                project: project.to_string(),
+                start: *start,
+                end: *end,
+                ..Record::default()
+            };
+            text.push_str(&serde_json::to_string(&record).unwrap());
+            text.push('\n');
+        }
+        Log::from_text(&text)
+    }
+
+    #[test]
+    fn hours_are_summed_for_today_the_week_and_each_project() {
+        let api = "/Users/demo/src/demo-api";
+        let tide = "/Users/demo/src/tide-times";
+        let log = log(&[
+            // Today: 1 h 30 min on demo-api, and a timer 20 minutes old.
+            (Kind::Entry, api, MONDAY - 2 * HOUR, Some(MONDAY - HOUR / 2)),
+            (Kind::Entry, tide, MONDAY - 1200, None),
+            // Sunday belongs to last week.
+            (
+                Kind::Entry,
+                api,
+                MONDAY - 20 * HOUR,
+                Some(MONDAY - 19 * HOUR),
+            ),
+            // A plan counts for nothing.
+            (Kind::Plan, api, MONDAY + HOUR, Some(MONDAY + 2 * HOUR)),
+        ]);
+        let totals = totals(&log, &utc(), MONDAY);
+        assert_eq!(spell(totals.today), "1 h 50 min");
+        assert_eq!(totals.week, totals.today);
+        let names: Vec<(String, u64)> = totals
+            .projects
+            .iter()
+            .map(|hours| (project_name(&hours.project), hours.week))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (String::from("demo-api"), 5400),
+                (String::from("tide-times"), 1200)
+            ]
+        );
+        // On Wednesday Monday's hours are in the week and not in today.
+        let wednesday = totals_at(&log, MONDAY + 48 * HOUR);
+        assert_eq!(wednesday, (9 * HOUR, 5400 + 1200 + 48 * HOUR));
+    }
+
+    fn totals_at(log: &Log, now: u64) -> (u64, u64) {
+        let totals = totals(log, &utc(), now);
+        (totals.today, totals.week)
+    }
+
+    #[test]
+    fn an_entry_over_midnight_is_split_between_the_days() {
+        // 23:00 Monday to 01:30 Tuesday.
+        let start = MONDAY + 14 * HOUR;
+        let log = log(&[(Kind::Entry, "a", start, Some(start + 9000))]);
+        assert_eq!(totals_at(&log, MONDAY + 15 * HOUR - 1), (3600, 9000));
+        assert_eq!(totals_at(&log, MONDAY + 24 * HOUR), (5400, 9000));
+        let zone = utc();
+        let monday = zone.day(MONDAY as i64);
+        for day in [monday, monday + 1] {
+            assert_eq!(on_day(&log, Kind::Entry, &zone, day, 0).len(), 1);
+        }
+        assert!(on_day(&log, Kind::Entry, &zone, monday + 2, 0).is_empty());
+        assert!(on_day(&log, Kind::Plan, &zone, monday, 0).is_empty());
+    }
+
+    #[test]
+    fn lengths_read_as_hours_and_minutes() {
+        assert_eq!(spell(0), "0 min");
+        assert_eq!(spell(59), "0 min");
+        assert_eq!(spell(45 * 60), "45 min");
+        assert_eq!(spell(2 * 3600), "2 h");
+        assert_eq!(spell(4800), "1 h 20 min");
+        assert_eq!(project_name(""), "No project");
+    }
+
+    #[test]
+    fn typed_times_and_lengths_are_read_strictly() {
+        assert_eq!(clock_from("9"), Some(9 * 3600));
+        assert_eq!(clock_from(" 09:30 "), Some(9 * 3600 + 1800));
+        assert_eq!(clock_from("23:59"), Some(86_340));
+        for wrong in ["24:00", "9:60", "", "9:3:0", "nine", "-1", "1h"] {
+            assert_eq!(clock_from(wrong), None, "{wrong}");
+        }
+        assert_eq!(length_from("90m"), Some(5400));
+        assert_eq!(length_from("45 min"), Some(2700));
+        assert_eq!(length_from("1h"), Some(3600));
+        assert_eq!(length_from("1h30"), Some(5400));
+        assert_eq!(length_from("1H 30m"), Some(5400));
+        assert_eq!(length_from("1.5h"), Some(5400));
+        for wrong in ["1:30", "90", "", "h", "0m", "1.5h30", "25h", "-1h", "xh"] {
+            assert_eq!(length_from(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_typed_entry_becomes_a_start_and_an_end() {
+        let zone = Zone::fixed("Europe/Paris", 3600);
+        // 09:30 in Paris is 08:30 UTC.
+        let start = MONDAY - 1800;
+        assert_eq!(
+            span(&zone, "2026-03-02", "9:30", "11:00"),
+            Ok((start, start + 5400))
+        );
+        assert_eq!(
+            span(&zone, "2026-03-02", "9:30", "1h30"),
+            Ok((start, start + 5400))
+        );
+        assert!(span(&zone, "2026-03-02", "9:30", "9:30").is_err());
+        assert!(span(&zone, "2026-03-02", "9:30", "8:00").is_err());
+        assert!(span(&zone, "2 March", "9:30", "10:00").is_err());
+        assert!(span(&zone, "2026-03-02", "", "10:00").is_err());
+        assert!(span(&zone, "2026-03-02", "9:30", "later").is_err());
+    }
+
+    #[test]
+    fn agent_turns_are_counted_by_project_and_never_as_hours() {
+        let projects = [String::from("/Users/demo/src/demo-api")];
+        let at = |at: u64, folder: &str| ledger::Entry {
+            directory: Some(folder.to_string()),
+            ..turn(at, Agent::Claude, 10, 10, None)
+        };
+        let turns = [
+            at(MONDAY, "/Users/demo/src/demo-api"),
+            at(MONDAY + 4800, "/Users/demo/src/demo-api/src"),
+            at(MONDAY + 60, "/Users/demo/src/tide-times"),
+            at(MONDAY - 12 * HOUR, "/Users/demo/src/demo-api"),
+        ];
+        let zone = utc();
+        let work = agent_work(&turns, &projects, &zone, zone.day(MONDAY as i64));
+        assert_eq!(work.len(), 2);
+        assert_eq!(work[0].project, "demo-api");
+        assert_eq!(
+            (work[0].turns, work[0].first, work[0].last),
+            (2, MONDAY, MONDAY + 4800)
+        );
+        assert_eq!((work[1].project.as_str(), work[1].turns), ("tide-times", 1));
+    }
+}
