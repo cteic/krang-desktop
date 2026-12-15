@@ -10,6 +10,7 @@ pub mod gemini;
 pub mod harness;
 pub mod local;
 pub mod opencode;
+pub mod permit;
 pub mod quota;
 pub mod qwen;
 pub mod runner;
@@ -196,6 +197,13 @@ impl Agent {
     /// standard input.
     pub fn prompt_arg(self, prompt: &str) -> Option<String> {
         (self == Agent::Antigravity).then(|| antigravity::prompt_arg(prompt))
+    }
+
+    /// Whether the agent can ask the person, through `kd_permit`, before
+    /// a tool call its mode would refuse. Only Claude Code has a flag for
+    /// it, see `docs/permission-requests.md`.
+    pub fn asks_permission(self) -> bool {
+        self == Agent::Claude
     }
 
     /// Whether the app hands the agent the `kd` MCP server. Gemini CLI has
