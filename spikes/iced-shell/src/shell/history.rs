@@ -23,6 +23,7 @@ use super::ledger::now_seconds;
 use super::projects::name_of;
 use crate::chat::transcript::{Item, Transcript};
 use crate::chat::{Agent, Mode};
+use crate::vault::fuzzy;
 
 /// About how long a title made from a message may be, in characters.
 pub const TITLE_LIMIT: usize = 60;
@@ -612,6 +613,143 @@ pub fn empty_trash(dir: &Path) -> std::io::Result<usize> {
     Ok(removed)
 }
 
+/// Where in a conversation a search found its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Title,
+    /// Something the person said.
+    Said,
+    /// Something the agent replied.
+    Reply,
+}
+
+/// One conversation a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub entry: Entry,
+    pub place: Place,
+    /// The matching message's place in the transcript's items. None for a
+    /// title.
+    pub item: Option<usize>,
+    /// The text around the match, on one line.
+    pub snippet: String,
+}
+
+const SNIPPET_BEFORE: usize = 30;
+const SNIPPET_AFTER: usize = 90;
+
+/// Where a lower-case `query` first is in `text`, whatever the case of
+/// the text, as a byte offset into `text`.
+fn find(text: &str, query: &str) -> Option<usize> {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase().find(query);
+    }
+    let lower = text.to_lowercase();
+    let at = lower.find(query)?;
+    // Lower case can be longer or shorter than the text it came from, so
+    // the offset is walked back onto the original.
+    let mut passed = 0;
+    for (offset, c) in text.char_indices() {
+        passed += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if passed > at {
+            return Some(offset);
+        }
+    }
+    Some(text.len())
+}
+
+/// A line of `text` around the byte `at`, with an ellipsis at a cut end.
+fn snippet(text: &str, at: usize) -> String {
+    let before = text[..at].chars().count();
+    let start = before.saturating_sub(SNIPPET_BEFORE);
+    let total = text.chars().count();
+    let end = total.min(before + SNIPPET_AFTER);
+    let part: String = text.chars().skip(start).take(end - start).collect();
+    let mut line = part.split_whitespace().collect::<Vec<_>>().join(" ");
+    if start > 0 {
+        line.insert(0, '…');
+    }
+    if end < total {
+        line.push('…');
+    }
+    line
+}
+
+/// The first message in a conversation that holds the query. Only what
+/// the person and the agent said is read: no tool steps, notes or errors.
+fn find_in(transcript: &Transcript, query: &str) -> Option<(Place, usize, String)> {
+    transcript
+        .items
+        .iter()
+        .enumerate()
+        .find_map(|(place, item)| {
+            let (kind, text) = match item {
+                Item::User { text } => (Place::Said, text),
+                Item::Assistant { text, .. } => (Place::Reply, text),
+                _ => return None,
+            };
+            let at = find(text, query)?;
+            Some((kind, place, snippet(text, at)))
+        })
+}
+
+/// The conversations that hold the query, whatever its case: first those
+/// with it in the title, then those with it in what was said, each newest
+/// first and each conversation once. An empty query finds nothing.
+///
+/// Titles come from the index. The second pass reads every other
+/// conversation's file, so its cost grows with all that was ever said.
+pub fn search(dir: &Path, query: &str) -> Vec<Hit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let (mut titled, mut said) = (Vec::new(), Vec::new());
+    for entry in list(dir) {
+        if let Some(at) = find(&entry.title, &query) {
+            titled.push(Hit {
+                snippet: snippet(&entry.title, at),
+                entry,
+                place: Place::Title,
+                item: None,
+            });
+            continue;
+        }
+        let found =
+            read(&chat_file(dir, &entry.id)).and_then(|saved| find_in(&saved.transcript, &query));
+        if let Some((place, item, snippet)) = found {
+            said.push(Hit {
+                entry,
+                place,
+                item: Some(item),
+                snippet,
+            });
+        }
+    }
+    titled.append(&mut said);
+    titled
+}
+
+/// The entries whose titles match what is typed in the switcher, best
+/// first, scored as the project switcher scores names. Nothing typed
+/// keeps them all in their order.
+pub fn matching(entries: &[Entry], query: &str) -> Vec<Entry> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return entries.to_vec();
+    }
+    let mut scored: Vec<(i32, usize)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(place, entry)| Some((fuzzy::score(&query, &entry.title)?, place)))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .map(|(_, place)| entries[place].clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1071,6 +1209,7 @@ mod list_tests {
 mod change_tests {
     use super::tests::{chat, temp};
     use super::*;
+    use crate::chat::event::AgentEvent;
 
     fn titles(entries: &[Entry]) -> Vec<&str> {
         entries.iter().map(|entry| entry.title.as_str()).collect()
@@ -1118,6 +1257,7 @@ mod change_tests {
         assert_eq!(load(&dir, "c-2"), None);
         assert!(trash_file(&dir, "c-2").is_file());
         assert_eq!(titles(&trashed(&dir)), ["a slip"]);
+        assert_eq!(search(&dir, "slip"), []);
         // Deleting what is not there changes nothing.
         assert_eq!(delete(&dir, "c-2").ok(), Some(false));
         assert!(delete(&dir, "../c-1").is_err());
@@ -1138,6 +1278,158 @@ mod change_tests {
         assert_eq!(trashed(&dir), []);
         assert_eq!(titles(&list(&dir)), ["a new one", "keep me"]);
         assert_eq!(empty_trash(&temp("no-trash")).ok(), Some(0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_finds_titles_first_then_what_was_said() {
+        let dir = temp("search");
+        let mut old = chat("c-1", "Why is the Ledger import slow?", 100);
+        old.transcript.send("thanks".into());
+        assert!(save(&dir, &old).is_ok());
+        let mut reply = chat("c-2", "Tidy the importer", 300);
+        reply.transcript = super::tests::said(
+            "Tidy the importer",
+            "The importer reads every row twice.\nThe LEDGER table has no index on its date column, which is why the nightly run takes so long to finish.",
+        );
+        assert!(save(&dir, &reply).is_ok());
+        let mut steps = chat("c-3", "Something else", 200);
+        steps.transcript.apply(AgentEvent::Tool {
+            id: None,
+            name: "Read".into(),
+            summary: "ledger.rs".into(),
+        });
+        steps
+            .transcript
+            .apply(AgentEvent::Note("ledger note".into()));
+        steps
+            .transcript
+            .apply(AgentEvent::Error("ledger failed".into()));
+        assert!(save(&dir, &steps).is_ok());
+        let _ = std::fs::write(chat_file(&dir, "c-4"), "ledger, but not json");
+
+        let hits = search(&dir, "  lEdGeR ");
+        let found: Vec<(&str, Place, Option<usize>)> = hits
+            .iter()
+            .map(|hit| (hit.entry.id.as_str(), hit.place, hit.item))
+            .collect();
+        assert_eq!(
+            found,
+            [("c-1", Place::Title, None), ("c-2", Place::Reply, Some(1))]
+        );
+        assert_eq!(hits[0].snippet, "Why is the Ledger import slow?");
+        assert_eq!(
+            hits[1].snippet,
+            "…er reads every row twice. The LEDGER table has no index on its date column, which is why the nightly run takes so long t…"
+        );
+        // What the person said is found too, and a conversation is one hit.
+        let hits = search(&dir, "the");
+        let found: Vec<(&str, Place)> = hits
+            .iter()
+            .map(|hit| (hit.entry.id.as_str(), hit.place))
+            .collect();
+        assert_eq!(found, [("c-2", Place::Title), ("c-1", Place::Title)]);
+        let hits = search(&dir, "thanks");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            (hits[0].place, hits[0].item, hits[0].snippet.as_str()),
+            (Place::Said, Some(2), "thanks")
+        );
+        assert_eq!(search(&dir, "nowhere"), []);
+        assert_eq!(search(&dir, "   "), []);
+        assert_eq!(search(&temp("search-none"), "ledger"), []);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_ignores_case_in_any_alphabet() {
+        assert_eq!(find("Plain ASCII Text", "ascii"), Some(6));
+        assert_eq!(find("Sa CHAFÉ inniu", "chafé"), Some(3));
+        // The dotted capital I is longer in lower case than in upper.
+        let text = "İİİ then CAFÉ";
+        let at = find(text, "café").unwrap_or_default();
+        assert_eq!(&text[at..], "CAFÉ");
+        assert_eq!(snippet(text, at), "İİİ then CAFÉ");
+        assert_eq!(find(text, "tea"), None);
+        let long = format!("{} needle {}", "é".repeat(200), "ü".repeat(200));
+        let line = snippet(&long, find(&long, "needle").unwrap_or_default());
+        assert!(line.starts_with('…') && line.ends_with('…') && line.contains(" needle "));
+        assert!(line.chars().count() <= SNIPPET_BEFORE + SNIPPET_AFTER + 2);
+    }
+
+    #[test]
+    fn the_switcher_narrows_by_title_best_first() {
+        let entry = |title: &str| Entry {
+            title: title.into(),
+            ..Entry::default()
+        };
+        let entries = [
+            entry("Tidy the importer"),
+            entry("Ledger bug"),
+            entry("Blog draft"),
+        ];
+        assert_eq!(matching(&entries, " "), entries);
+        assert_eq!(titles(&matching(&entries, "LB")), ["Ledger bug"]);
+        assert_eq!(
+            titles(&matching(&entries, "b")),
+            ["Blog draft", "Ledger bug"]
+        );
+        assert_eq!(titles(&matching(&entries, "import")), ["Tidy the importer"]);
+        assert_eq!(matching(&entries, "zzz"), []);
+    }
+
+    /// A measurement, not a check: `cargo test --release -- --ignored
+    /// --nocapture a_thousand`. It writes 1,000 conversations of 20
+    /// messages, about 14 kB each, and times the calls a window makes.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn a_thousand_conversations_cost() {
+        use std::time::Instant;
+
+        let dir = temp("thousand");
+        let _ = std::fs::create_dir_all(chats_dir(&dir));
+        let filler = "The importer reads each row, checks the date and writes it back. ".repeat(7);
+        for n in 0..1_000u64 {
+            let mut saved = chat(
+                &format!("c-{n}"),
+                &format!("Question {n} about the importer"),
+                n,
+            );
+            saved.title = title_of(&saved.transcript, None);
+            for turn in 0..9 {
+                saved.transcript.send(format!("{turn}: {filler}"));
+                saved
+                    .transcript
+                    .apply(AgentEvent::Text(format!("{filler} {filler}")));
+            }
+            saved.transcript.exit(Some(0), "");
+            let json = serde_json::to_vec(&saved).unwrap_or_default();
+            let _ = std::fs::write(chat_file(&dir, &saved.id), json);
+        }
+        let bytes: u64 = scan(&dir).iter().map(|(_, size, _)| size).sum();
+        let time = |what: &str, run: &dyn Fn() -> usize| {
+            let start = Instant::now();
+            let count = run();
+            println!(
+                "{what}: {:.1} ms ({count})",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+        };
+        println!("1000 conversations, {} kB in all", bytes / 1000);
+        time("list, no index yet", &|| list(&dir).len());
+        time("list, index in place", &|| list(&dir).len());
+        time("search, in 11 titles", &|| {
+            search(&dir, "question 12").len()
+        });
+        time("search, in every reply", &|| {
+            search(&dir, "checks the date").len()
+        });
+        time("search, found nowhere", &|| {
+            search(&dir, "not in any of them").len()
+        });
+        time("save one more", &|| {
+            usize::from(save(&dir, &chat("c-new", "one more", 2_000)).is_ok())
+        });
         let _ = std::fs::remove_dir_all(dir);
     }
 }
