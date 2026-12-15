@@ -15,6 +15,7 @@ pub mod agenda;
 pub mod dayplan;
 pub mod feeds;
 pub mod ics;
+pub mod import;
 pub mod recur;
 pub mod session;
 pub mod timer;
@@ -155,6 +156,11 @@ impl Log {
         if let Some(running) = running.filter(|record| record.end.is_none()) {
             running.paused = paused;
         }
+    }
+
+    /// Whether any record, deleted or not, came from this source.
+    pub fn has_source(&self, source: &str) -> bool {
+        self.records.iter().any(|record| record.source == source)
     }
 
     /// The id the next new record gets.
