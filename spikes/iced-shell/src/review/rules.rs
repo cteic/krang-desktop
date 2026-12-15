@@ -270,3 +270,161 @@ pub fn author(thread: &Thread) -> &str {
         thread.author.as_str()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Review, tests::pulls};
+    use super::*;
+
+    /// A pull request with nothing on it.
+    fn bare(number: u32, base: &str, head: &str) -> Pull {
+        Pull {
+            number,
+            base: base.into(),
+            head: head.into(),
+            draft: true,
+            ..pulls()[1].clone()
+        }
+    }
+
+    fn order(pulls: &[Pull]) -> Vec<(u32, usize, Option<u32>)> {
+        let placed = stacked(pulls);
+        placed
+            .iter()
+            .map(|row| (row.pull.number, row.depth, row.parent))
+            .collect()
+    }
+
+    #[test]
+    fn checks_sum_to_failed_before_pending_before_passed() {
+        let mut pull = pulls()[0].clone();
+        assert_eq!(
+            ci(&pull),
+            Ci::Failed(vec!["lint".into(), "deploy preview".into()])
+        );
+        pull.checks
+            .retain(|check| check.state != CheckState::Failed);
+        assert_eq!(ci(&pull), Ci::Pending);
+        pull.checks
+            .retain(|check| check.state == CheckState::Passed);
+        assert_eq!(ci(&pull), Ci::Passed);
+        pull.checks.clear();
+        assert_eq!(ci(&pull), Ci::None);
+    }
+
+    #[test]
+    fn open_threads_are_counted_by_who_began_them_and_listed_by_file() {
+        let pull = &pulls()[0];
+        assert_eq!(open_counts(pull), (1, 1));
+        let files: Vec<(&str, usize)> = by_file(pull)
+            .iter()
+            .map(|(path, threads)| (*path, threads.len()))
+            .collect();
+        assert_eq!(files, [("src/import.rs", 1), ("README.md", 1)]);
+        assert_eq!(author(&pull.threads[0]), "CodeRabbit");
+        assert_eq!(author(&pull.threads[1]), "demo-reviewer");
+        assert_eq!(author(&pull.threads[2]), "someone");
+    }
+
+    #[test]
+    fn over_four_hundred_changed_lines_is_large() {
+        let mut pull = bare(1, "trunk", "a");
+        (pull.additions, pull.deletions) = (390, 10);
+        assert_eq!((changed(&pull), large(&pull)), (400, false));
+        pull.deletions = 11;
+        assert!(large(&pull));
+    }
+
+    #[test]
+    fn a_review_is_due_first_when_ready_and_again_after_a_newer_commit() {
+        let mut pull = pulls()[0].clone();
+        // Reviewed on 1 March, newest commit on 2 March.
+        assert!(!awaits_first_review(&pull) && rereview_due(&pull));
+        pull.reviews.push(Review {
+            author: "demo-reviewer".into(),
+            at: "2026-03-02T09:00:00Z".into(),
+        });
+        assert!(!rereview_due(&pull));
+        pull.reviews.clear();
+        assert!(awaits_first_review(&pull) && !rereview_due(&pull));
+        pull.draft = true;
+        assert!(!awaits_first_review(&pull));
+    }
+
+    #[test]
+    fn each_filter_keeps_what_its_name_says() {
+        let pulls = pulls();
+        let quiet = bare(50, "trunk", "quiet");
+        let mut ready = quiet.clone();
+        ready.draft = false;
+        // #41: failed checks and open threads. #42: a quiet draft.
+        let kept = |filter: Filter| -> Vec<bool> {
+            let all = [&pulls[0], &pulls[1], &quiet, &ready];
+            all.iter().map(|pull| filter.keeps(pull)).collect()
+        };
+        assert_eq!(kept(Filter::NeedsMe), [true, false, false, true]);
+        assert_eq!(kept(Filter::Drafts), [false, true, true, false]);
+        assert_eq!(kept(Filter::All), [true; 4]);
+        assert_eq!(Filter::default(), Filter::NeedsMe);
+    }
+
+    #[test]
+    fn a_stack_lists_in_landing_order_whatever_order_it_was_read_in() {
+        let pulls = [
+            bare(14, "c", "d"),
+            bare(9, "trunk", "solo"),
+            bare(12, "a", "b"),
+            bare(13, "b", "c"),
+            bare(11, "trunk", "a"),
+            bare(15, "a", "side"),
+            bare(3, "release", "hotfix"),
+        ];
+        assert_eq!(
+            order(&pulls),
+            [
+                (3, 0, None),
+                (9, 0, None),
+                (11, 0, None),
+                (12, 1, Some(11)),
+                (13, 2, Some(12)),
+                (14, 3, Some(13)),
+                (15, 1, Some(11)),
+            ]
+        );
+        assert_eq!(stack_of(&pulls, 13), [11, 12, 13, 14]);
+        assert_eq!(stack_of(&pulls, 11), [11, 12, 13, 14, 15]);
+        assert_eq!(stack_of(&pulls, 15), [11, 15]);
+        assert_eq!(stack_of(&pulls, 9), [9]);
+    }
+
+    #[test]
+    fn pull_requests_based_on_each_other_are_still_listed_once() {
+        let pulls = [bare(2, "a", "b"), bare(1, "b", "a"), bare(3, "trunk", "c")];
+        assert_eq!(order(&pulls), [(3, 0, None), (1, 0, None), (2, 0, None)]);
+        assert_eq!(stack_of(&pulls, 1), [1]);
+    }
+
+    #[test]
+    fn the_brief_lists_failing_checks_threads_by_file_and_what_not_to_do() {
+        let pulls = pulls();
+        let brief = brief("cteic/demo-api", &pulls[0], &stack_of(&pulls, 41));
+        assert!(brief.starts_with(
+            "Handle the review feedback on pull request #41 in cteic/demo-api: Keep rows with a blank date\n"
+        ));
+        assert!(brief.contains("Branch: fix/blank-dates (merges into trunk)"));
+        assert!(brief.contains("Stack, in landing order: #41, #42"));
+        assert!(brief.contains("Failing checks:\n- lint\n- deploy preview\n"));
+        assert!(brief.contains(
+            "src/import.rs\n- line 88, CodeRabbit: Potential issue | Major / A blank date still fails the range check.\n"
+        ));
+        assert!(brief.contains("README.md\n- line 12, someone: \n"));
+        // The resolved thread is left out.
+        assert!(!brief.contains("demo-reviewer"));
+        assert!(
+            brief.contains("Do not push, reply on GitHub, resolve a thread or ask for a review.")
+        );
+        let quiet = super::brief("cteic/demo-api", &bare(9, "trunk", "solo"), &[9]);
+        assert!(!quiet.contains("Failing checks") && !quiet.contains("Stack,"));
+        assert!(!quiet.contains("Unresolved review threads"));
+    }
+}
