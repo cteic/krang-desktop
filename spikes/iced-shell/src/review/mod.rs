@@ -380,3 +380,143 @@ pub fn parse(output: &str) -> Result<Page, String> {
         pulls: pulls.nodes.into_iter().map(Pull::from).collect(),
     })
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Two made-up pull requests in the shape GitHub answers with.
+    pub const PAGE: &str = r#"{"data":{"repository":{"pullRequests":{
+      "totalCount":7,"pageInfo":{"hasNextPage":true,"endCursor":"cursor-2"},
+      "nodes":[
+       {"number":41,"title":"Keep rows with a blank date","url":"https://github.com/cteic/demo-api/pull/41",
+        "isDraft":false,"baseRefName":"trunk","headRefName":"fix/blank-dates","additions":120,"deletions":14,
+        "mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","reviewDecision":"CHANGES_REQUESTED",
+        "updatedAt":"2026-03-02T08:40:00Z",
+        "commits":{"nodes":[{"commit":{"committedDate":"2026-03-02T08:30:00Z","statusCheckRollup":{"state":"FAILURE",
+          "contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"},
+            {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},
+            {"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},
+            {"__typename":"CheckRun","name":"unit tests","status":"IN_PROGRESS","conclusion":null},
+            {"__typename":"StatusContext","context":"CodeRabbit","state":"SUCCESS"},
+            {"__typename":"StatusContext","context":"deploy preview","state":"ERROR"}]}}}}]},
+        "reviews":{"nodes":[{"author":{"login":"coderabbitai"},"state":"COMMENTED","submittedAt":"2026-03-01T17:00:00Z"},
+                            {"author":null,"state":"PENDING","submittedAt":null}]},
+        "reviewThreads":{"totalCount":3,"nodes":[
+          {"isResolved":false,"isOutdated":false,"path":"src/import.rs","line":88,
+           "comments":{"nodes":[{"author":{"login":"coderabbitai"},
+             "body":"_⚠️ Potential issue_ | _🟠 Major_\n\n**A blank date still fails the range check.**\n\nMore words."}]}},
+          {"isResolved":true,"isOutdated":true,"path":"src/import.rs","line":null,
+           "comments":{"nodes":[{"author":{"login":"demo-reviewer"},"body":"Name this constant."}]}},
+          {"isResolved":false,"isOutdated":false,"path":"README.md","line":12,"comments":{"nodes":[]}}]}},
+       {"number":42,"title":"Count kept rows in the report","url":"https://github.com/cteic/demo-api/pull/42",
+        "isDraft":true,"baseRefName":"fix/blank-dates","headRefName":"feat/import-report","additions":30,"deletions":2,
+        "mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","reviewDecision":null,"updatedAt":"2026-03-02T08:45:00Z",
+        "commits":{"nodes":[{"commit":{"committedDate":"2026-03-02T08:44:00Z","statusCheckRollup":null}}]},
+        "reviews":{"nodes":[]},"reviewThreads":{"totalCount":0,"nodes":[]}}
+      ]}}}}"#;
+
+    pub fn pulls() -> Vec<Pull> {
+        parse(PAGE).map(|page| page.pulls).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_page_is_read_with_its_count_and_where_the_next_starts() {
+        let page = parse(PAGE).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((page.total, page.pulls.len()), (7, 2));
+        assert_eq!(page.next.as_deref(), Some("cursor-2"));
+        let first = &page.pulls[0];
+        assert_eq!((first.number, first.draft), (41, false));
+        assert_eq!(
+            (first.base.as_str(), first.head.as_str()),
+            ("trunk", "fix/blank-dates")
+        );
+        assert_eq!((first.additions, first.deletions), (120, 14));
+        assert!(first.behind && !first.conflicting);
+        assert_eq!(first.decision.as_deref(), Some("CHANGES_REQUESTED"));
+        assert_eq!(first.committed.as_deref(), Some("2026-03-02T08:30:00Z"));
+        // A review that was never submitted is not a review.
+        assert_eq!(first.reviews.len(), 1);
+        let second = &page.pulls[1];
+        assert!(second.draft && second.conflicting && !second.behind);
+        assert_eq!(second.decision, None);
+        assert!(second.checks.is_empty() && second.threads.is_empty());
+    }
+
+    #[test]
+    fn a_check_run_and_a_commit_status_each_read_as_passed_failed_or_pending() {
+        let states: Vec<(String, CheckState)> = pulls()[0]
+            .checks
+            .iter()
+            .map(|check| (check.name.clone(), check.state))
+            .collect();
+        let expected = [
+            ("build", CheckState::Passed),
+            ("lint", CheckState::Failed),
+            ("docs", CheckState::Passed),
+            ("unit tests", CheckState::Pending),
+            ("CodeRabbit", CheckState::Passed),
+            ("deploy preview", CheckState::Failed),
+        ];
+        let expected: Vec<(String, CheckState)> = expected
+            .iter()
+            .map(|(name, state)| (name.to_string(), *state))
+            .collect();
+        assert_eq!(states, expected);
+    }
+
+    #[test]
+    fn a_thread_keeps_who_began_it_where_and_its_first_words() {
+        let threads = &pulls()[0].threads;
+        assert_eq!(pulls()[0].thread_count, 3);
+        assert!(threads[0].from_coderabbit() && !threads[0].resolved);
+        assert_eq!(
+            (threads[0].path.as_str(), threads[0].line),
+            ("src/import.rs", Some(88))
+        );
+        assert_eq!(
+            threads[0].excerpt,
+            [
+                "Potential issue | Major",
+                "A blank date still fails the range check."
+            ]
+        );
+        assert!(threads[1].resolved && !threads[1].from_coderabbit());
+        assert_eq!(threads[1].line, None);
+        // A thread whose comment could not be read still counts.
+        assert_eq!(
+            (threads[2].author.as_str(), threads[2].excerpt.len()),
+            ("", 0)
+        );
+    }
+
+    #[test]
+    fn a_refusal_or_a_plain_line_is_the_error() {
+        let refused = r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND",
+          "message":"Could not resolve to a Repository with the name 'cteic/gone'."}]}"#;
+        assert_eq!(
+            parse(refused),
+            Err("Could not resolve to a Repository with the name 'cteic/gone'.".into())
+        );
+        assert_eq!(
+            parse("gh: not signed in\n"),
+            Err("gh: not signed in".into())
+        );
+        assert_eq!(parse(""), Err("gh printed nothing".into()));
+        assert_eq!(
+            parse(r#"{"data":null}"#),
+            Err("GitHub sent no repository".into())
+        );
+    }
+
+    #[test]
+    fn an_excerpt_drops_markup_pictures_and_long_tails() {
+        assert_eq!(
+            excerpt("<!-- note -->\n\n> **Use** `one` name\n"),
+            ["Use one name"]
+        );
+        assert_eq!(excerpt(&"a".repeat(500))[0].len(), EXCERPT_CHARS);
+        assert!(excerpt("\n \n").is_empty());
+    }
+}
