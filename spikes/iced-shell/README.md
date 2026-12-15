@@ -243,6 +243,33 @@ tabs under it, then the tabs that belong to no project.
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.
 
+## Worktrees
+
+A worktree is a second working folder of one git repository, on its own
+branch. Each agent session that may edit files is meant to get one, so two
+sessions never edit the same files. `src/shell/worktree.rs` plans, makes,
+lists, checks and removes them. The window does not call it yet.
+
+| Project folder | A session's worktree goes in |
+| -- | ------- |
+| `~/src/demo/main`, with `worktrees` beside it or nothing else in `demo` | `~/src/demo/worktrees/<task>` |
+| Anything else, such as a flat `~/src/demo` | `~/.krang-worktrees/demo/<task>` |
+
+- `KRANG_WORKTREE_ROOT=/work/trees` moves the second place. So does
+  `root = "/work/trees"` under `[worktrees]` in `settings.toml`. The
+  variable wins.
+- The branch is `feat/<issue id>-<title>` in lower case, at most 50
+  characters, such as `feat/cte-123-short-title`. A taken name gets `-2`.
+- The branch starts from the remote's default branch (`origin/HEAD`), or
+  else from the branch the project is on. No branch name is assumed.
+- A worktree is removed only when it has no changed file, no new file and
+  no commit that is neither on a remote nor merged. There is no way to
+  force it. Ignored files, such as build output, do not stop a removal and
+  go with the folder. The branch is always kept.
+
+`docs/worktree-layout.md` compares the layouts and says how to move an
+existing flat checkout to `<project>/main`. The app never moves one.
+
 ## Tabs
 
 A tab shows the title of the pane that has the keyboard until you name it.

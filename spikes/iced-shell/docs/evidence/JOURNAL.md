@@ -310,3 +310,35 @@ been compared with a developer's Mac.
 One tool action was refused during the session: a force push meant to
 tidy a branch that held evidence files. The branch was fixed with a second
 commit and the evidence moved to its own branch. No history was rewritten.
+
+## 2026-12-15: where session worktrees go
+
+The owner decided every session that may edit files gets its own
+worktree, said sibling worktree folders clutter the source folder, and
+asked for the layout to be researched. The owner leaned to nesting.
+
+Compared three layouts in `docs/worktree-layout.md`: nested
+(`<project>/main` with `<project>/worktrees/<task>`), a bare repository
+with every branch beside it, and a central hidden folder.
+
+Measured with git 2.54.0 on made-up repositories in a scratch folder:
+
+| Check | Result |
+| --- | --- |
+| Move a flat checkout into `<project>/main` | Its worktrees fail with `not a git repository` until `git worktree repair` runs in the moved checkout |
+| `git worktree move` of each old worktree | The list shows the new path at once |
+| Rename the whole project folder | Plain `repair` does nothing. `repair <each worktree path>` fixes it |
+| `git worktree remove` with an untracked file | Refused |
+| `git worktree remove`, clean, one commit pushed and merged nowhere | Removed, exit 0, branch kept, nothing said |
+| Bare clone | No fetch refspec, so no `origin/HEAD`. Repair needs `--git-dir` |
+| Cargo in a nested worktree | Own workspace root and `target`. A `Cargo.toml` in `<project>` breaks it |
+
+Decision recommended: nested, as the owner leaned. A project still laid
+out flat gets its worktrees in `~/.krang-worktrees/<project>/<task>`
+until the owner migrates it. The app never moves a checkout.
+
+The fifth row is why `src/shell/worktree.rs` checks for unpushed commits
+itself and has no force option. Not verified: any editor, Spotlight, Time
+Machine, `node_modules` lookup, submodules. The module is tested against
+temporary repositories and is not called by the window yet. No real
+repository was moved.
