@@ -31,6 +31,8 @@
 //! `KRANG_SELFTEST_GAP_MS` sets the wait between sends), so a transcript with a tool step, code, a cost and an error is
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
+//! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
+//! and `work-start` also starts a chat on it.
 //!
 //! `chat-scroll` opens a chat in a new tab, sends it messages until the
 //! transcript is taller than the pane, and prints how much of it is out of
@@ -80,6 +82,7 @@ use super::projects::ProjectMessage;
 use super::scroll::{Locate, Place};
 use super::shortcuts::Action as Shortcut;
 use super::terminal::TerminalPane;
+use super::work::WorkMessage;
 use super::{App, Body, Message, Pane};
 use crate::shell::projects::name_of;
 
@@ -632,6 +635,31 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
+        Ok(show @ ("work" | "work-start")) => {
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Work(work) => Some((*id, work.first_ready().cloned())),
+                _ => None,
+            });
+            match found {
+                Some((id, Some(issue))) => {
+                    let agents = crate::work::agents_for(&issue, &app.available);
+                    let start = agents
+                        .first()
+                        .filter(|_| show == "work-start")
+                        .map(|agent| {
+                            Message::Work(id, WorkMessage::Start(issue.id.clone(), *agent))
+                        });
+                    let select = Message::Work(id, WorkMessage::Select(issue.id));
+                    Task::batch([
+                        Task::done(select),
+                        start.map_or_else(Task::none, Task::done),
+                    ])
+                }
+                // The issues have not loaded yet.
+                Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
+                None => Task::none(),
+            }
+        }
         Ok("switcher") => {
             let editor = find_pane(app, |pane| matches!(pane.body, Body::Editor(_)));
             let pane = editor.and_then(|id| {

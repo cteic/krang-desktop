@@ -39,6 +39,9 @@ pub struct ChatPane {
     /// The agents installed on this machine, which the agent button
     /// cycles through.
     pub(super) available: Vec<Agent>,
+    /// The chat was opened on a sensitive issue, so it stays on a model
+    /// that runs on this machine.
+    pub(super) local_only: bool,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
     local_default: String,
@@ -87,6 +90,7 @@ impl ChatPane {
         let mut pane = Self {
             agent,
             available: Agent::ALL.to_vec(),
+            local_only: false,
             model: None,
             local_default,
             local_choices,
@@ -118,6 +122,12 @@ impl ChatPane {
     /// so only a chat with nothing in it can switch.
     pub fn can_switch_agent(&self) -> bool {
         !self.is_running() && self.transcript.items.is_empty()
+    }
+
+    /// Keeps the chat on agents whose model runs on this machine.
+    pub fn keep_local(&mut self) {
+        self.local_only = true;
+        self.available.retain(|agent| agent.runs_locally());
     }
 
     pub fn next_agent(&mut self) {
@@ -504,6 +514,17 @@ impl ChatPane {
                 .style(style::notice),
             );
         }
+        if self.local_only {
+            foot = foot.push(
+                container(
+                    text("Sensitive issue: this chat stays on a model that runs on this Mac.")
+                        .size(size::LABEL),
+                )
+                .padding(Padding::from([space::M, space::XL]))
+                .width(Length::Fill)
+                .style(style::notice),
+            );
+        }
         if !self.available.contains(&self.agent) {
             foot = foot.push(
                 container(text(crate::chat::harness::missing(self.agent)).size(size::LABEL))
@@ -600,6 +621,14 @@ mod tests {
         assert_eq!(pane.agent, Agent::Antigravity);
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Claude);
+        // A chat on a sensitive issue never moves to a hosted agent.
+        pane.agent = Agent::Local;
+        pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
+        pane.keep_local();
+        for _ in 0..3 {
+            pane.next_agent();
+            assert!(pane.agent.runs_locally());
+        }
     }
 
     #[test]

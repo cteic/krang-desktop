@@ -1,11 +1,12 @@
-//! The work pane: a project's Krang Work issues. It reads the tracker and
-//! never writes to it.
+//! The work pane: a project's Krang Work issues, and a way to start an
+//! agent on one that is ready. It reads the tracker and never writes to it.
 
 use std::sync::Arc;
 
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Length, Padding, Task};
 
+use crate::chat::Agent;
 use crate::shell::projects::name_of;
 use crate::style::{self, size, space};
 use crate::work::{self, Issue, Readiness};
@@ -20,6 +21,8 @@ pub enum WorkMessage {
     Select(String),
     /// Show every project's issues, or only this project's.
     Everything(bool),
+    /// Open a chat on this agent with the issue as its first message.
+    Start(String, Agent),
 }
 
 pub struct WorkPane {
@@ -56,6 +59,19 @@ impl WorkPane {
             .filter(|_| !self.everything)
     }
 
+    pub fn issue(&self, id: &str) -> Option<&Issue> {
+        self.issues.iter().find(|issue| issue.id == id)
+    }
+
+    /// The first issue an agent may start on, for the self-test. None
+    /// until the issues have loaded.
+    pub fn first_ready(&self) -> Option<&Issue> {
+        let rows = work::listed(&self.issues, self.folder().as_deref());
+        let ready =
+            |(_, issue): &(usize, &Issue)| work::readiness(issue, &self.issues) == Readiness::Ready;
+        rows.into_iter().find(ready).map(|(_, issue)| issue)
+    }
+
     pub fn update(&mut self, id: u64, message: WorkMessage) -> Task<Message> {
         match message {
             WorkMessage::Refresh => {
@@ -77,6 +93,8 @@ impl WorkPane {
                 self.selected = (!open).then_some(issue);
             }
             WorkMessage::Everything(everything) => self.everything = everything,
+            // The window opens the chat, see `App::work`.
+            WorkMessage::Start(..) => {}
         }
         Task::none()
     }
@@ -97,24 +115,59 @@ impl WorkPane {
             .unwrap_or_else(|| String::from("every project"))
     }
 
-    /// Whether an agent may start on an issue now, and why not when not.
-    fn standing(&self, issue: &Issue) -> String {
-        match work::readiness(issue, &self.issues) {
-            Readiness::Ready => String::from("Approved, unclaimed and waiting on nothing."),
-            Readiness::NotApproved => format!(
+    /// What the person may do with an issue now, and why not when not.
+    fn actions<'a>(
+        &'a self,
+        id: u64,
+        issue: &'a Issue,
+        available: &[Agent],
+    ) -> Element<'a, Message> {
+        let why = match work::readiness(issue, &self.issues) {
+            Readiness::Ready => None,
+            Readiness::NotApproved => Some(format!(
                 "Not approved. Only you approve: krang issue approve {}",
                 issue.id
-            ),
-            Readiness::Blocked(by) => format!("Waits on {}.", by.join(", ")),
-            Readiness::Claimed(worker) => format!("{worker} is working on it."),
-            Readiness::InReview => format!(
+            )),
+            Readiness::Blocked(by) => Some(format!("Waits on {}.", by.join(", "))),
+            Readiness::Claimed(worker) => Some(format!("{worker} is working on it.")),
+            Readiness::InReview => Some(format!(
                 "Submitted. Only you accept: krang issue review {} --accept",
                 issue.id
-            ),
+            )),
+        };
+        if let Some(why) = why {
+            return label(why).style(style::muted).into();
         }
+        let agents = work::agents_for(issue, available);
+        let mut starts = row![].spacing(space::M);
+        for agent in &agents {
+            let start = WorkMessage::Start(issue.id.clone(), *agent);
+            starts = starts.push(
+                button(label(format!("Start with {}", agent.label())).style(style::inherit))
+                    .padding(Padding::from([space::XS, space::XL]))
+                    .style(style::secondary)
+                    .on_press(Message::Work(id, start)),
+            );
+        }
+        let note = match (issue.sensitive, agents.is_empty()) {
+            (true, true) => {
+                "Sensitive: it may go only to a model on this Mac, and none is installed."
+            }
+            (true, false) => "Sensitive: offered only to models that run on this Mac.",
+            (false, true) => "No agent is installed.",
+            (false, false) => "The chat opens read only with the issue typed in. You send it.",
+        };
+        column![starts.wrap(), label(note).style(style::muted)]
+            .spacing(space::M)
+            .into()
     }
 
-    fn details<'a>(&'a self, issue: &'a Issue) -> Element<'a, Message> {
+    fn details<'a>(
+        &'a self,
+        id: u64,
+        issue: &'a Issue,
+        available: &[Agent],
+    ) -> Element<'a, Message> {
         let mut body = column![].spacing(space::M);
         if !issue.description.trim().is_empty() {
             body = body.push(label(issue.description.trim()));
@@ -137,14 +190,14 @@ impl WorkPane {
             body = body.push(text("Handoff").size(size::META).style(style::muted));
             body = body.push(label(handoff.as_str()));
         }
-        container(body.push(label(self.standing(issue)).style(style::muted)))
+        container(body.push(self.actions(id, issue, available)))
             .padding(Padding::from([space::M, space::XL]).bottom(space::XL))
             .width(Length::Fill)
             .style(style::well(false))
             .into()
     }
 
-    pub fn view(&self, id: u64) -> Element<'_, Message> {
+    pub fn view(&self, id: u64, available: &[Agent]) -> Element<'_, Message> {
         let scope = |words, everything: bool| {
             button(label(words).style(style::inherit))
                 .padding(Padding::from([space::XXS, space::L]))
@@ -215,7 +268,7 @@ impl WorkPane {
                     .on_press(Message::Work(id, WorkMessage::Select(issue.id.clone()))),
             );
             if selected {
-                body = body.push(self.details(issue));
+                body = body.push(self.details(id, issue, available));
             }
         }
         scrollable(

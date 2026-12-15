@@ -320,6 +320,32 @@ A folder as a tree. Add one from the palette (**Add a files pane**), with
 - The pane reads its folder again when it gets the keyboard, on Cmd+R, and
   with its **Refresh** button. It does not watch the disk: see RESULTS.md.
 
+## The work pane
+
+A project's issues from Krang Work, the issue tracker. Add one from the
+palette (**Add a work pane**) or with `type = "work"` in a layout.
+
+- The pane runs `krang issue ls --json` off the window's thread and reads
+  the answer. It never opens the tracker's files and never writes to it.
+  `KRANG_WORK_BIN` names another program, such as `scripts/fake-krang`,
+  which prints made-up issues.
+- Issues sit under four headings: **In progress** (who has it), **In
+  review**, **Ready to start** and **Waiting**. A project folder `tonnta`
+  shows the tracker's `tonnta` and `tonnta-expo-launch`. **Every project**
+  shows all of them.
+- Click an issue for its description, what it is done by, the evidence a
+  worker submitted, its pull requests and its handoff.
+- An issue that is approved, unclaimed and not waiting on an open issue
+  has a **Start with ...** button per installed agent. It opens a chat
+  beside the pane with the issue typed in and not sent. The chat is read
+  only until you change that, and you press Send.
+- A sensitive issue is offered only to Local and Qwen Code, which run a
+  model on this Mac, and its chat cannot switch to a hosted agent. An
+  issue with no sensitivity set counts as sensitive.
+- The app cannot approve an issue or accept its result. The pane shows the
+  command for each: `krang issue approve` and `krang issue review`.
+- The list is read again when a chat reply ends and on **Refresh**.
+
 ## The usage pane
 
 Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
@@ -501,6 +527,7 @@ mode = "split"              # edit, split or preview
 | `web`      | `url` (URL, `localhost:3000` or a path)     | as in the app                       |
 | `chat`     | `agent`, `directory`, `mode`                | as in the app                       |
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
+| `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
 | `graph`    | `directory`                                 | opens the folder as a vault in an editor pane; there is no graph pane |
 
 Every pane also takes `title` and `is_focused`.

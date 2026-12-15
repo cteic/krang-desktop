@@ -896,6 +896,9 @@ impl App {
         Task::batch([task, self.files_effect(id, effect)])
     }
 
+    /// A work pane's message. Starting on an issue opens a chat beside the
+    /// pane with the issue typed in and not sent: the person reads it and
+    /// presses Send. The chat is read only until they say otherwise.
     fn work(&mut self, id: u64, message: WorkMessage) -> Task<Message> {
         let Some(Pane {
             body: Body::Work(pane),
@@ -904,8 +907,43 @@ impl App {
         else {
             return Task::none();
         };
-        let task = pane.update(id, message);
-        self.save();
+        let WorkMessage::Start(issue, agent) = &message else {
+            let task = pane.update(id, message);
+            self.save();
+            return task;
+        };
+        let Some(issue) = pane.issue(issue).cloned() else {
+            return Task::none();
+        };
+        // Checked again here: the list a button came from may be stale.
+        if !crate::work::agents_for(&issue, &self.available).contains(agent) {
+            return self.say(format!("{} may not be given {}", agent.label(), issue.id));
+        }
+        let chat = PaneKind::Chat {
+            agent: *agent,
+            directory: pane.directory.clone(),
+            mode: crate::chat::Mode::ReadOnly,
+            trusted: false,
+            transcript: Default::default(),
+            model: None,
+        };
+        let opened = self.next_id;
+        let spec = PaneSpec {
+            title: Some(format!("{} · {}", issue.id, agent.label())),
+            kind: chat,
+        };
+        let task = self.split_beside(id, spec, false, true);
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            if issue.sensitive {
+                chat.keep_local();
+            }
+            chat.draft =
+                iced::widget::text_editor::Content::with_text(&crate::work::brief(&issue, *agent));
+        }
         task
     }
 
@@ -2728,7 +2766,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(),
-                Some(Body::Work(work)) => work.view(id),
+                Some(Body::Work(work)) => work.view(id, &self.available),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
