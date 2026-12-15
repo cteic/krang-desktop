@@ -12,6 +12,7 @@
 //! on the clock, so it is still right after the app restarts.
 
 pub mod ics;
+pub mod recur;
 pub mod totals;
 pub mod zone;
 
