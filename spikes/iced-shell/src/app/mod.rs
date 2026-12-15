@@ -196,6 +196,8 @@ pub struct App {
     window_focused: bool,
     /// Every open chat with its state, for the dashboard.
     live: sessions::Board,
+    /// The note the person is writing in the sessions list, and for which chat.
+    note_draft: Option<(u64, String)>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -331,6 +333,7 @@ impl App {
             switcher: None,
             window_focused: true,
             live: sessions::Board::default(),
+            note_draft: None,
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -1807,10 +1810,13 @@ impl App {
                     timing: chat.timing(),
                     last_line: last_line.filter(|_| !hidden),
                     local_only: chat.local_only,
+                    refuses_notes: chat.refuses_notes,
                 });
             }
         }
-        sessions::Board::new(rows)
+        let mut board = sessions::Board::new(rows);
+        board.draft.clone_from(&self.note_draft);
+        board
     }
 
     /// Leaves a note in the chat in pane `to`, where it waits as a card
@@ -1887,6 +1893,35 @@ impl App {
             }
             // `update` reads the rows again after every message.
             sessions::SessionsMessage::Tick => Task::none(),
+            sessions::SessionsMessage::Compose(id) => {
+                let open = self.note_draft.as_ref().is_some_and(|(to, _)| *to == id);
+                self.note_draft = (!open).then(|| (id, String::new()));
+                iced::widget::operation::focus(sessions::NOTE_INPUT)
+            }
+            sessions::SessionsMessage::Draft(text) => {
+                if let Some((_, draft)) = self.note_draft.as_mut() {
+                    *draft = text;
+                }
+                Task::none()
+            }
+            sessions::SessionsMessage::Leave => {
+                let Some((to, text)) = self.note_draft.clone() else {
+                    return Task::none();
+                };
+                match self.leave_note(None, Some(to), &text) {
+                    Ok(()) => {
+                        self.note_draft = None;
+                        self.say(String::from("The note waits in that chat as a card"))
+                    }
+                    Err(refusal) => self.say(refusal.reason()),
+                }
+            }
+            sessions::SessionsMessage::Refuse(id, refuses) => {
+                if let Some(Body::Chat(chat)) = self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+                    chat.refuses_notes = refuses;
+                }
+                Task::none()
+            }
         }
     }
 

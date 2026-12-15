@@ -1614,6 +1614,23 @@ mod tests {
         let sent: Vec<Message> = ui.into_messages().collect();
         let pressed = |message: &Message| matches!(message, Message::Chat(id, ChatMessage::NoteSend(1)) if *id == claude);
         assert!(sent.iter().any(pressed), "{sent:?}");
+        // The person's own note passes where an agent's is refused, and
+        // one that is too long says so and stays in the form.
+        use super::super::sessions::SessionsMessage;
+        // A notice starts a timer, which needs a runtime to be made in.
+        let timers = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build();
+        let _timers = timers.as_ref().map(tokio::runtime::Runtime::enter);
+        for (to, text, waits) in [(qwen, "Use ISO dates.", true), (held, long.as_str(), false)] {
+            let _ = app.update(Message::Sessions(SessionsMessage::Compose(to)));
+            let _ = app.update(Message::Sessions(SessionsMessage::Draft(text.to_string())));
+            let _ = app.update(Message::Sessions(SessionsMessage::Leave));
+            assert_eq!(app.live.draft.is_none(), waits, "{text}");
+            let notice = app.notice.as_ref().map(|(_, said)| said.clone());
+            let notice = notice.unwrap_or_default();
+            assert_eq!(notice.contains("waits in that chat"), waits, "{notice}");
+        }
         // Dismiss is carried out: the card goes and no turn starts.
         let _ = app.update(Message::Chat(claude, ChatMessage::NoteDismiss(1)));
         assert_eq!(said(&app), (before.0 + 1, false));

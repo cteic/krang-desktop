@@ -2,10 +2,11 @@
 //! urgent first. The dashboard draws it as its first section. The window
 //! fills in the rows, because a pane cannot see the other panes.
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::chat::event::AgentEvent;
+use crate::chat::note;
 use crate::chat::state::State;
 use crate::chat::transcript::Transcript;
 use crate::chat::{Agent, Mode};
@@ -30,7 +31,18 @@ pub enum SessionsMessage {
     Urgent,
     /// Time passed, so the rows' times are drawn again.
     Tick,
+    /// Open the form that leaves a note for a chat, or shut it.
+    Compose(u64),
+    /// The note being written changed.
+    Draft(String),
+    /// Leave the note that is written for the chat the form is open on.
+    Leave,
+    /// Set whether a chat takes notes from other chats.
+    Refuse(u64, bool),
 }
+
+/// The field a note is written in.
+pub const NOTE_INPUT: &str = "session-note-input";
 
 /// How long a chat's turn has run, or how long ago its last one ended, in
 /// seconds. `Never` when no turn ran in this run of the app.
@@ -87,19 +99,23 @@ pub struct Session {
     pub last_line: Option<String>,
     /// The chat is held to models on this machine.
     pub local_only: bool,
+    /// The person set the chat to take no notes from other chats.
+    pub refuses_notes: bool,
 }
 
-/// What the dashboard is handed: the rows, sorted.
+/// What the dashboard is handed: the rows, sorted, and the note the
+/// person is writing for one of them.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     pub rows: Vec<Session>,
+    pub draft: Option<(u64, String)>,
 }
 
 impl Board {
     /// Sorts by state, most urgent first, then by what happened last.
     pub fn new(mut rows: Vec<Session>) -> Self {
         rows.sort_by_key(|row| (row.state, row.timing.age(), row.pane));
-        Self { rows }
+        Self { rows, draft: None }
     }
 
     /// How many chats are in each state, most urgent first, leaving out
@@ -185,6 +201,57 @@ fn summary<'a>(board: &Board) -> Element<'a, Message> {
     line.into()
 }
 
+/// The form under a row: the note, the button that leaves it, and whether
+/// the chat takes notes from other chats at all.
+fn note_form<'a>(session: &'a Session, draft: &'a str) -> Element<'a, Message> {
+    let said = |message: SessionsMessage| Message::Sessions(message);
+    let input = text_input("A note for this chat. It waits there as a card.", draft)
+        .id(NOTE_INPUT)
+        .size(size::BODY)
+        .padding(Padding::from([space::S, space::L]))
+        .style(style::input)
+        .on_input(move |text| said(SessionsMessage::Draft(text)))
+        .on_submit(said(SessionsMessage::Leave));
+    let leave = button(
+        text("Leave note")
+            .size(size::LABEL)
+            .font(style::ui_strong())
+            .style(style::inherit),
+    )
+    .padding(Padding::from([space::XS, space::XL]))
+    .style(style::primary)
+    .on_press(said(SessionsMessage::Leave));
+    let takes = match session.refuses_notes {
+        true => "Refuses notes from other chats",
+        false => "Takes notes from other chats",
+    };
+    let refuse = SessionsMessage::Refuse(session.pane, !session.refuses_notes);
+    let toggle = button(text(takes).size(size::META).style(style::inherit))
+        .padding(Padding::from([space::XXS, space::M]))
+        .style(style::toggle(session.refuses_notes))
+        .on_press(said(refuse));
+    let length = format!("{} of {}", draft.chars().count(), note::MAX_CHARS);
+    let foot = row![
+        quiet("The agent sees your note only when you press Send on its card."),
+        Space::new().width(Length::Fill),
+        quiet(length),
+        toggle,
+    ]
+    .spacing(space::L)
+    .align_y(Alignment::Center);
+    container(
+        column![
+            row![input, leave]
+                .spacing(space::M)
+                .align_y(Alignment::Center),
+            foot
+        ]
+        .spacing(space::S),
+    )
+    .padding(Padding::from([space::S, space::M]).bottom(space::L))
+    .into()
+}
+
 fn session_row<'a>(session: &'a Session) -> Element<'a, Message> {
     let hidden = session.title == HIDDEN_TITLE;
     let title = text(session.title.as_str())
@@ -218,11 +285,18 @@ fn session_row<'a>(session: &'a Session) -> Element<'a, Message> {
     ]
     .spacing(space::L)
     .align_y(Alignment::Center);
-    button(content)
+    let go = button(content)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))
         .style(style::list_row(false))
-        .on_press(Message::Sessions(SessionsMessage::Jump(session.pane)))
+        .on_press(Message::Sessions(SessionsMessage::Jump(session.pane)));
+    let note = button(text("Note").size(size::META).style(style::inherit))
+        .padding(Padding::from([space::XXS, space::M]))
+        .style(style::quiet)
+        .on_press(Message::Sessions(SessionsMessage::Compose(session.pane)));
+    row![go, note]
+        .spacing(space::S)
+        .align_y(Alignment::Center)
         .into()
 }
 
@@ -252,6 +326,9 @@ pub fn view<'a>(board: &'a Board) -> Element<'a, Message> {
     body = body.push(container(summary(board)).padding(Padding::from([space::XS, space::M])));
     for session in &board.rows {
         body = body.push(session_row(session));
+        if let Some((_, draft)) = board.draft.as_ref().filter(|(to, _)| *to == session.pane) {
+            body = body.push(note_form(session, draft));
+        }
     }
     body.into()
 }
@@ -367,6 +444,7 @@ pub mod tests {
             timing,
             last_line: Some(format!("Last line of {title}.")),
             local_only: false,
+            refuses_notes: false,
         }
     }
 
@@ -485,6 +563,40 @@ pub mod tests {
         assert!(ui.find("Last line of Title hidden.").is_err());
         let empty = Board::default();
         assert!(simulator(view(&empty)).find("No chat is open.").is_ok());
+    }
+
+    #[test]
+    fn the_person_writes_a_note_for_a_chat_from_its_row() {
+        let mut board = board();
+        let mut ui = simulator(view(&board));
+        assert!(ui.find("Leave note").is_err(), "a form nobody opened");
+        assert!(ui.click("Note").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [Message::Sessions(SessionsMessage::Compose(7))]
+        ));
+        board.draft = Some((7, String::from("Use ISO dates.")));
+        let mut ui = simulator(view(&board));
+        assert!(ui.find("14 of 500").is_ok());
+        assert!(ui.click("Takes notes from other chats").is_ok());
+        assert!(ui.click("Leave note").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [
+                Message::Sessions(SessionsMessage::Refuse(7, true)),
+                Message::Sessions(SessionsMessage::Leave)
+            ]
+        ));
+        board.rows[0].refuses_notes = true;
+        let mut ui = simulator(view(&board));
+        assert!(ui.click("Refuses notes from other chats").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [Message::Sessions(SessionsMessage::Refuse(7, false))]
+        ));
     }
 
     #[test]
