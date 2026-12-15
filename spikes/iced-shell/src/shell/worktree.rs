@@ -173,6 +173,115 @@ pub fn slug(issue: Option<&str>, title: &str) -> String {
     name
 }
 
+/// Where a session's worktree will go and what branch it gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// The repository's first checkout, where git is run from.
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    pub branch: String,
+    pub base: String,
+}
+
+/// The folder that holds a project's worktrees, and whether it is the
+/// project's own. `<project>/main` uses `<project>/worktrees` when that
+/// folder is there, or when `<project>` holds nothing else to see.
+fn worktrees_folder(
+    main: &Path,
+    settings: &Settings,
+    home: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let name = main
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    if let (Some("main"), Some(parent)) = (name.as_deref(), main.parent()) {
+        let own = parent.join("worktrees");
+        if own.is_dir() || (!own.exists() && holds_only_main(parent)) {
+            return Ok(own);
+        }
+    }
+    let name = name.ok_or_else(|| format!("{} has no folder name", main.display()))?;
+    let root = match (&settings.root, home) {
+        (Some(root), _) => root.clone(),
+        (None, Some(home)) => home.join(DEFAULT_ROOT),
+        (None, None) => return Err(format!("no home folder was found. Set {ENV_ROOT}.")),
+    };
+    Ok(root.join(name))
+}
+
+/// True when a folder shows nothing but `main`, so it is a project folder
+/// and not a folder of many projects. Hidden files do not count.
+fn holds_only_main(parent: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        let name = entry.file_name();
+        name == "main" || name.to_string_lossy().starts_with('.')
+    })
+}
+
+/// Plans a worktree for a task. The branch is `feat/<task>` and the folder
+/// is `<task>`. When either is taken, both get `-2`, then `-3`, and so on.
+pub fn plan(project_dir: &Path, task_slug: &str, settings: &Settings) -> Result<Plan, String> {
+    plan_from(
+        project_dir,
+        task_slug,
+        settings,
+        dirs::home_dir().as_deref(),
+    )
+}
+
+fn plan_from(
+    project_dir: &Path,
+    task_slug: &str,
+    settings: &Settings,
+    home: Option<&Path>,
+) -> Result<Plan, String> {
+    let repo = main_checkout(project_dir)?;
+    let base = base(&repo)?;
+    let folder = worktrees_folder(&repo, settings, home)?;
+    let task = slug(None, task_slug);
+    let refs = git(
+        &repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let taken = |branch: &str| {
+        refs.lines().any(|name| {
+            name.strip_prefix("refs/heads/") == Some(branch)
+                || name
+                    .strip_prefix("refs/remotes/")
+                    .and_then(|name| name.split_once('/'))
+                    .is_some_and(|(_, name)| name == branch)
+        })
+    };
+    for count in 1..100 {
+        let name = if count == 1 {
+            task.clone()
+        } else {
+            format!("{task}-{count}")
+        };
+        let branch = format!("{BRANCH_KIND}/{name}");
+        let path = folder.join(&name);
+        if !taken(&branch) && !path.exists() {
+            return Ok(Plan {
+                repo,
+                path,
+                branch,
+                base,
+            });
+        }
+    }
+    Err(format!(
+        "{task} already has 99 worktrees or branches. Remove some first."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +358,74 @@ mod tests {
     }
 
     #[test]
+    fn a_main_folder_gets_sibling_worktrees() {
+        let dir = scratch("nested");
+        let main = dir.join("demo/main");
+        repo(&main);
+        let plan = plan_from(&main, "cte-1-add-thing", &Settings::default(), None).unwrap();
+        assert_eq!(plan.path, dir.join("demo/worktrees/cte-1-add-thing"));
+        assert_eq!(plan.branch, "feat/cte-1-add-thing");
+        assert_eq!(plan.base, "trunk");
+        assert_eq!(plan.repo, main);
+    }
+
+    #[test]
+    fn a_main_folder_among_other_projects_uses_the_central_root() {
+        let dir = scratch("crowded");
+        repo(&dir.join("main"));
+        std::fs::create_dir_all(dir.join("another")).unwrap();
+        let home = dir.join("home");
+        let plan = plan_from(&dir.join("main"), "t", &Settings::default(), Some(&home)).unwrap();
+        assert_eq!(plan.path, home.join(".krang-worktrees/main/t"));
+    }
+
+    #[test]
+    fn a_flat_project_uses_the_central_root_or_the_named_one() {
+        let dir = scratch("flat");
+        let project = dir.join("my demo");
+        repo(&project);
+        let home = dir.join("home");
+        let plan = plan_from(&project, "t", &Settings::default(), Some(&home)).unwrap();
+        assert_eq!(plan.path, home.join(".krang-worktrees/my demo/t"));
+        let settings = Settings {
+            root: Some(dir.join("trees")),
+        };
+        let plan = plan_from(&project, "t", &settings, Some(&home)).unwrap();
+        assert_eq!(plan.path, dir.join("trees/my demo/t"));
+        assert!(
+            plan_from(&project, "t", &Settings::default(), None)
+                .unwrap_err()
+                .contains(ENV_ROOT)
+        );
+    }
+
+    #[test]
+    fn a_taken_branch_or_folder_gets_a_number() {
+        let dir = scratch("taken");
+        let main = dir.join("demo/main");
+        repo(&main);
+        let settings = Settings::default();
+        run(&main, &["branch", "feat/t"]);
+        assert_eq!(
+            plan_from(&main, "t", &settings, None).unwrap().branch,
+            "feat/t-2"
+        );
+        std::fs::create_dir_all(dir.join("demo/worktrees/t-2")).unwrap();
+        let plan = plan_from(&main, "t", &settings, None).unwrap();
+        assert_eq!(plan.branch, "feat/t-3");
+        assert_eq!(plan.path, dir.join("demo/worktrees/t-3"));
+        // A branch that is only on the remote is taken too.
+        run(
+            &main,
+            &["update-ref", "refs/remotes/origin/feat/t-3", "HEAD"],
+        );
+        assert_eq!(
+            plan_from(&main, "t", &settings, None).unwrap().branch,
+            "feat/t-4"
+        );
+    }
+
+    #[test]
     fn the_base_is_the_remote_default_and_never_a_guess() {
         let dir = scratch("base");
         repo(&dir.join("upstream"));
@@ -259,5 +436,15 @@ mod tests {
         assert_eq!(base(&dir.join("upstream")).unwrap(), "trunk");
         run(&clone, &["remote", "remove", "origin"]);
         assert_eq!(base(&clone).unwrap(), "side");
+    }
+
+    #[test]
+    fn a_folder_that_is_no_repository_says_so() {
+        let dir = scratch("plain");
+        let error = plan_from(&dir, "t", &Settings::default(), None).unwrap_err();
+        assert!(error.contains("is not in a git repository"), "{error}");
+        assert!(error.contains("git init"), "{error}");
+        let error = main_checkout(&dir.join("missing")).unwrap_err();
+        assert!(error.contains("is not a folder"), "{error}");
     }
 }
