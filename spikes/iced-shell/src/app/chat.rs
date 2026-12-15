@@ -36,6 +36,9 @@ struct Run {
 
 pub struct ChatPane {
     pub agent: Agent,
+    /// The agents installed on this machine, which the agent button
+    /// cycles through.
+    pub(super) available: Vec<Agent>,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
     local_default: String,
@@ -83,6 +86,7 @@ impl ChatPane {
         }
         let mut pane = Self {
             agent,
+            available: Agent::ALL.to_vec(),
             model: None,
             local_default,
             local_choices,
@@ -118,7 +122,7 @@ impl ChatPane {
 
     pub fn next_agent(&mut self) {
         if self.can_switch_agent() {
-            self.agent = self.agent.next();
+            self.agent = crate::chat::harness::next(self.agent, &self.available);
             self.model = None;
             self.transcript.session_id = None;
         }
@@ -500,6 +504,14 @@ impl ChatPane {
                 .style(style::notice),
             );
         }
+        if !self.available.contains(&self.agent) {
+            foot = foot.push(
+                container(text(crate::chat::harness::missing(self.agent)).size(size::LABEL))
+                    .padding(Padding::from([space::M, space::XL]))
+                    .width(Length::Fill)
+                    .style(style::notice),
+            );
+        }
         foot = foot.push(summary).push(
             row![input, action]
                 .spacing(space::L)
@@ -572,6 +584,22 @@ mod tests {
         pane.transcript.send(String::from("hi"));
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Antigravity);
+    }
+
+    #[test]
+    fn the_agent_button_skips_agents_that_are_not_installed() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        pane.available = vec![Agent::Claude, Agent::Antigravity];
+        pane.next_agent();
+        assert_eq!(pane.agent, Agent::Antigravity);
+        pane.next_agent();
+        assert_eq!(pane.agent, Agent::Claude);
     }
 
     #[test]

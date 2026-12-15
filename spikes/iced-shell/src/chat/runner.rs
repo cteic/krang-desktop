@@ -54,20 +54,10 @@ pub fn agent_path(home: Option<&Path>, inherited: Option<&str>) -> String {
     parts.join(":")
 }
 
-/// The program for an agent: the override from the environment when set,
-/// which is how the tests run a fake agent, or the first match on the path.
-/// Local is this app's own binary, whatever it is called.
+/// The program for an agent, see [`super::harness`]. The override from
+/// the environment is how the tests run a fake agent.
 pub fn find_agent(agent: Agent, path: &str) -> Option<PathBuf> {
-    if let Some(program) = std::env::var_os(agent.override_env()).filter(|value| !value.is_empty())
-    {
-        return Some(PathBuf::from(program));
-    }
-    if agent == Agent::Local {
-        return std::env::current_exe().ok();
-    }
-    path.split(':')
-        .map(|dir| Path::new(dir).join(agent.program()))
-        .find(|candidate| candidate.is_file())
+    super::harness::program(agent, path)
 }
 
 pub struct Started {
@@ -96,8 +86,7 @@ pub fn start(
     let Launch { args, env } = launch;
     let home = dirs::home_dir();
     let path = agent_path(home.as_deref(), std::env::var("PATH").ok().as_deref());
-    let program = find_agent(agent, &path)
-        .ok_or_else(|| format!("{} was not found. Is it installed?", agent.program()))?;
+    let program = find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?;
     let mut command = Command::new(&program);
     command
         .args(args)

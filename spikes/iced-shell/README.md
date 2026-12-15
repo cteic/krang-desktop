@@ -93,6 +93,34 @@ window to use it. This is a six-line patch to the vendored `iced_winit`, see
 [vendor/README.md](vendor/README.md). `open -a` activates an app on its own,
 so start the binary inside the bundle directly as above.
 
+### What a new window opens with
+
+A window with nothing saved opens one chat, on the first agent installed
+that has tools: Claude Code, then Codex, Gemini, Antigravity and Qwen Code.
+With none of them it opens a Local chat. `KRANG_START=terminal` opens a
+terminal instead, as before.
+
+The app looks for each agent's program when it starts. The agent button in
+a chat's footer cycles through the installed ones only, and a chat whose
+agent is missing says so above the message box before you send.
+
+A program is found in this order:
+
+1. The agent's variable, such as `KRANG_CODEX_BIN`.
+2. `settings.toml` beside the saved workspace:
+
+   ```toml
+   [agents]
+   codex = "~/tools/codex"
+   antigravity = "/opt/google/agy"
+   ```
+
+3. The first match in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`,
+   `/usr/local/bin`, then the `PATH`.
+
+A name under `[agents]` that is no agent is reported on standard error and
+the file is not used. The file is read once, at start.
+
 ### Chat agents
 
 A chat pane talks to one of six agents. The palette has an "Add a ... chat
@@ -236,7 +264,8 @@ Cmd is the Super key on Linux.
 
 | Keys                     | Action                                         |
 | ------------------------ | ---------------------------------------------- |
-| Cmd+T                    | New tab                                        |
+| Cmd+N                    | New tab with a chat on the first installed agent |
+| Cmd+T                    | New tab with a terminal                        |
 | Cmd+Shift+O              | Open a project                                 |
 | Cmd+D, Cmd+Shift+D       | Split right, split down (a new terminal)       |
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |

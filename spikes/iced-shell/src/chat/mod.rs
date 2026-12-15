@@ -5,6 +5,7 @@ pub mod claude;
 pub mod codex;
 pub mod event;
 pub mod gemini;
+pub mod harness;
 pub mod local;
 pub mod qwen;
 pub mod runner;

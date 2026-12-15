@@ -8,6 +8,8 @@ use iced::keyboard::{Key, Modifiers};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     NewTab,
+    /// A new tab with a chat on the first installed agent.
+    NewChat,
     /// Open the list of projects.
     Projects,
     SplitRight,
@@ -49,6 +51,7 @@ pub fn action(key: &Key, modifiers: Modifiers) -> Option<Action> {
         Key::Named(Named::Enter) => Action::FollowLink,
         Key::Character(c) => match (c.to_lowercase().as_str(), shift) {
             ("t", false) => Action::NewTab,
+            ("n", false) => Action::NewChat,
             ("d", false) => Action::SplitRight,
             ("d", true) => Action::SplitDown,
             ("]" | "}", false) => Action::NextPane,

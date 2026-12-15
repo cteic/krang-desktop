@@ -253,6 +253,7 @@ mod tests {
         assert_eq!(pressed("d", false), Some(Action::SplitRight));
         assert_eq!(pressed("d", true), Some(Action::SplitDown));
         assert_eq!(pressed("t", false), Some(Action::NewTab));
+        assert_eq!(pressed("n", false), Some(Action::NewChat));
         assert_eq!(pressed("w", false), Some(Action::ClosePane));
         assert_eq!(pressed("w", true), Some(Action::CloseTab));
         assert_eq!(pressed("o", true), Some(Action::Projects));

@@ -153,6 +153,8 @@ pub struct App {
     web: WebHost,
     vaults: HashMap<PathBuf, Option<Index>>,
     palette: Option<Palette>,
+    /// The agents whose programs are on this machine, found at start.
+    available: Vec<crate::chat::Agent>,
     /// The projects the person has opened, and the list that opens one.
     projects: Projects,
     switcher: Option<Switcher>,
@@ -279,6 +281,7 @@ impl App {
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
             palette: None,
+            available: crate::chat::harness::available(),
             projects: state_dir
                 .as_deref()
                 .filter(|_| persist)
@@ -329,7 +332,7 @@ impl App {
             specs = saved.tabs;
         }
         if specs.is_empty() {
-            specs.push(app.new_tab_spec(NewPane::Terminal));
+            specs.push(app.new_tab_spec(app.first_pane()));
         }
         for spec in specs {
             let (tab, task) = app.build_tab(spec);
@@ -356,6 +359,16 @@ impl App {
             .chain([String::from("Krang Shell")])
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    /// What an empty window opens with: a chat on the first installed
+    /// agent, or a terminal when `KRANG_START=terminal`.
+    fn first_pane(&self) -> NewPane {
+        if std::env::var("KRANG_START").as_deref() == Ok("terminal") {
+            NewPane::Terminal
+        } else {
+            NewPane::Chat(crate::chat::harness::preferred(&self.available))
+        }
     }
 
     fn new_tab_spec(&self, kind: NewPane) -> TabSpec {
@@ -476,6 +489,7 @@ impl App {
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
                 chat.model = model;
+                chat.available = self.available.clone();
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -1229,7 +1243,7 @@ impl App {
         }
         if self.tabs.is_empty() {
             let (tab, task) = {
-                let spec = self.new_tab_spec(NewPane::Terminal);
+                let spec = self.new_tab_spec(self.first_pane());
                 self.build_tab(spec)
             };
             self.tabs.push(tab);
@@ -1282,7 +1296,7 @@ impl App {
             return self.show_tab();
         }
         let chat = PaneKind::Chat {
-            agent: crate::chat::Agent::default(),
+            agent: crate::chat::harness::preferred(&self.available),
             directory: Some(path.clone()),
             mode: crate::chat::Mode::ReadOnly,
             trusted: false,
@@ -1484,6 +1498,10 @@ impl App {
             }
             Action::Projects => return self.open_switcher(),
             Action::NewTab => return self.new_tab(NewPane::Terminal),
+            Action::NewChat => {
+                let agent = crate::chat::harness::preferred(&self.available);
+                return self.new_tab(NewPane::Chat(agent));
+            }
             Action::SplitRight => return self.split(NewPane::Terminal, false),
             Action::SplitDown => return self.split(NewPane::Terminal, true),
             Action::Magnify => {
@@ -2521,13 +2539,24 @@ impl App {
                 tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
             }
         }
-        tabs = tabs.push(
-            button(text("New tab").size(size::BODY).style(style::inherit))
-                .width(Length::Fill)
-                .padding(Padding::from([space::S, space::L]))
-                .style(style::tab(false))
-                .on_press(Message::Shortcut(Action::NewTab)),
-        );
+        for (label, keys, action) in [
+            ("New chat", "Cmd+N", Action::NewChat),
+            ("New terminal", "Cmd+T", Action::NewTab),
+        ] {
+            let label = row![
+                text(label).size(size::BODY).style(style::inherit),
+                Space::new().width(Length::Fill),
+                style::keys(keys),
+            ]
+            .align_y(iced::Alignment::Center);
+            tabs = tabs.push(
+                button(label)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::tab(false))
+                    .on_press(Message::Shortcut(action)),
+            );
+        }
         let open = button(
             row![
                 text("Open project")
