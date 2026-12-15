@@ -491,7 +491,7 @@ pub fn apply(
             args.splice(at..at, pairs);
             Ok((with_list(prompt, &rest, folder), args))
         }
-        Agent::Qwen | Agent::Gemini if pictures => Err(no_pictures(agent)),
+        Agent::Qwen | Agent::Gemini | Agent::OpenCode if pictures => Err(no_pictures(agent)),
         // Written from Qwen Code's help. Not seen to work: two turns on the
         // local model gave no reply before they were stopped.
         Agent::Qwen => Ok((
@@ -504,6 +504,8 @@ pub fn apply(
         )),
         // Not installed on the Mac this was written on, so not seen to work.
         Agent::Gemini => Ok((with_list(prompt, &all, folder), args)),
+        // OpenCode has a read tool. Not seen to work with an attachment.
+        Agent::OpenCode => Ok((with_list(prompt, &all, folder), args)),
         // No tools, so the app reads a text file and puts its words in the
         // prompt. Only text can go that way.
         Agent::Local if attachments.iter().all(|file| file.kind == Kind::Text) => {

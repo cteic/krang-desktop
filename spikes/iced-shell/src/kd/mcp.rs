@@ -205,7 +205,7 @@ fn schema(name: &str) -> Value {
         ),
         "kd_chat" => (
             json!({
-                "agent": { "type": "string", "description": "The agent to run: local, qwen, claude, codex, gemini or antigravity. Defaults to local (text only, via Ollama)." },
+                "agent": { "type": "string", "description": "The agent to run: local, qwen, opencode, claude, codex, gemini or antigravity. Defaults to local (text only, via Ollama)." },
                 "directory": { "type": "string", "description": "Where the agent works. The default is where kd mcp runs." },
                 "down": down_property(),
             }),

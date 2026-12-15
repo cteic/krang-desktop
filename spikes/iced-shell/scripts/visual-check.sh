@@ -40,7 +40,7 @@ git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.co
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
-for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN LOCAL; do
+for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
 done
 

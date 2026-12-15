@@ -30,7 +30,7 @@ pub enum Command {
     OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 35] = [
+pub const COMMANDS: [(Command, &str); 37] = [
     (
         Command::Add(NewPane::Work, false),
         "Add a work pane on the right: Krang Work issues",
@@ -69,6 +69,10 @@ pub const COMMANDS: [(Command, &str); 35] = [
         "Add a Qwen Code chat pane on the right (local model)",
     ),
     (
+        Command::Add(NewPane::Chat(Agent::OpenCode), false),
+        "Add an OpenCode chat pane on the right",
+    ),
+    (
         Command::Add(NewPane::Chat(Agent::Local), false),
         "Add a Local model chat pane on the right (text only)",
     ),
@@ -104,6 +108,10 @@ pub const COMMANDS: [(Command, &str); 35] = [
     (
         Command::Add(NewPane::Chat(Agent::Qwen), true),
         "Add a Qwen Code chat pane below (local model)",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::OpenCode), true),
+        "Add an OpenCode chat pane below",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Local), true),
