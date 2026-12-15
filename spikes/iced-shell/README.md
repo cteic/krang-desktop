@@ -496,6 +496,36 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The reviews pane
+
+Work that waits for review, in one list: local branches with no pull
+request yet, then each project's open pull requests. It is the **Reviews**
+tab at the top of the rail, **Add a reviews pane** in the palette, and
+`type = "reviews"` in a layout. `docs/reviews.md` has every rule.
+
+| Dark | Light |
+| ---- | ----- |
+| ![A local branch open in the reviews pane with its checks and findings, dark](tests/visual/reviews-review-dark.png) | ![A pull request open with its failing checks and threads, light](tests/visual/reviews-pull-light.png) |
+
+- It reads only the projects registered in the app, and only when the
+  folder's `origin` is on github.com under `pete-watters` or `cteic`. Any
+  other project shows as "not shown: outside your two namespaces" and no
+  request is made. It never searches GitHub by author.
+- **Local** is plain git with no network: each branch ahead of its base,
+  its commits, changed files and a diff, and four checks to pass before a
+  pull request: size, commit subjects, commit author, no attribution lines.
+- **Review locally** runs `coderabbit review` on a branch when you click
+  it. It sends the diff to CodeRabbit's service, says so the first time in
+  a project, and shows the reviews left as the tool prints them.
+- **GitHub** is read through `gh`: checks, open threads split into
+  CodeRabbit and people, size, stacks in landing order, and what is due a
+  first review or a re-review. It reads on open and on **Refresh** only.
+- **Start with** an agent opens a chat beside, read only, with the
+  findings or the feedback typed in. You send it.
+- The pane writes nothing: no push, no pull request, no reply, no merge.
+- `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
+  `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
+
 ## The dashboard
 
 One screen for the start of the day, across every project. Add one from

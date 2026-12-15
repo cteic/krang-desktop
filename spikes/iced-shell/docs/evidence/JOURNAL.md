@@ -1257,3 +1257,90 @@ drawn again. Each was looked at only as far as the rail.
   work.
 - Two copies of the app writing the worklog at once can give two records
   one id.
+## 2026-12-15: the reviews pane, local work first
+
+The ask was a pane to manage pull request review and CodeRabbit, the
+automated reviewer. Part way through, the owner changed the order: review
+locally first, before any pull request is opened. So the pane has two
+sections. Local is plain git plus an optional CodeRabbit review of a
+branch. GitHub is the open pull requests, read through `gh`.
+
+Decided:
+
+- The pane asks only about registered projects whose `origin` is on
+  github.com under two owners. The list is one constant with a test. A
+  search by author was never an option: it would bring other people's
+  repositories into view.
+- Nothing in the pane writes. Marking ready, replying, resolving, asking
+  for a re-review, pushing and opening a pull request are all left out.
+- A local review sends a diff to CodeRabbit's service, so it runs only on
+  a click, says what it sends the first time in a project, and is refused
+  in a folder where a local only chat works.
+- One GraphQL query per page through `gh api graphql`, because
+  `gh pr list --json` does not say which review threads are resolved.
+- The diff opens inside the pane as plain monospace text. The editor
+  pane opens files from a folder, not text, so it was not used.
+- Reviews is a third always-on tab. It spans every project, as the
+  dashboard does.
+
+Measured, on this repository, with the two hand-run tests
+(`cargo test live_ -- --ignored --nocapture`):
+
+| Measure | Result |
+| --- | --- |
+| Open pull requests read through `gh` | 119 of 119, in 3 requests, 15.6 s |
+| Deepest stack found | 119: every open pull request is one chain |
+| Review threads on them | 0: all are drafts that CodeRabbit skips |
+| Local branches ahead of base or unsaved | 137, of which 22 checked out, 8.8 s |
+| Tests in the library | 490 passed, 0 failed, 5 ignored (442 and 3 before) |
+| Visual scenes | 34 pictures: 8 new, 22 changed by the new tab in the rail |
+
+The times were taken on a loaded machine and are not a benchmark.
+
+What the real data changed. The first build listed every local branch
+ahead of its base. On this repository that was 137 rows, nearly all with
+an open pull request already. The Local section now leaves those out once
+GitHub has answered. The first build also wrote a stack out in full. A
+stack of 119 is one unreadable line, so a long one now says its length,
+the place in it and the two neighbours.
+
+CodeRabbit's tool, version 0.9.9, read from its own help and two real
+runs on a made-up file of 17 lines:
+
+- `coderabbit usage --agent` prints one line of JSON with the included
+  reviews left, the limit and a rolling window. It spends no review. So
+  the reviews left are known for local reviews, as the tool states them.
+- `coderabbit review --agent` prints a line of JSON per finding with a
+  severity, a title, a file and a line, then a line that says it
+  completed. The first run found nothing in 12 clean lines. The second
+  found three things in a file written to be wrong.
+
+Judgement, not measured: the four checks before a pull request are the
+cheapest part and may be the most useful, since each failure they name
+costs a review round when CodeRabbit or CI finds it later.
+
+Got wrong:
+
+- A test for "is this the same folder" compared two failed lookups and
+  called them equal, so every missing folder matched every other. A test
+  caught it before it was committed.
+- Stopping a picture run by its lock holder left one window open for a
+  few seconds while another stream's run began.
+- Four commits add files that the build does not compile until the
+  commit that wires the pane in. Each commit builds and passes alone, but
+  those four are not checked by the compiler on their own.
+
+Unverified, and it matters:
+
+- No person has clicked anything in this pane. Tests and self-tests drove
+  it. No picture shows a chat opened from it.
+- The pane was never run in a window against real GitHub data. The
+  reader was, through the hand-run test, and it printed counts only.
+- No real pull request with review threads was read: this repository has
+  none. The thread shape comes from GitHub's schema and a made-up page.
+- A local review was never run from the pane against the real tool, and
+  never against a base named like `origin/trunk`. A failed, refused or
+  rate-limited review was never seen.
+- "Re-review due" compares commit dates. A rebase that keeps old dates
+  would be missed.
+
