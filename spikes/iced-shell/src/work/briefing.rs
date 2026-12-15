@@ -169,7 +169,7 @@ impl Ask {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Need<'a> {
     pub issue: &'a Issue,
     pub ask: Ask,
