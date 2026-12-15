@@ -2,12 +2,14 @@
 //! in one track and the person's own hours in the other, and a line at the
 //! time now.
 
-use iced::widget::{Space, column, container, row, scrollable, stack, text, tooltip};
+use iced::widget::{
+    Space, button, column, container, opaque, row, scrollable, stack, text, tooltip,
+};
 use iced::{Element, Length, Padding};
 
 use crate::style::{self, Block, measure, size, space};
 
-use super::{Message, meta};
+use super::{Message, WorklogMessage, meta};
 
 /// The hour the timeline starts at unless something is earlier.
 pub const MORNING: i64 = 7;
@@ -18,6 +20,8 @@ pub enum What {
     Event,
     /// An entry of the worklog. A running timer ends now.
     Worked,
+    /// A planned block, by its id in the worklog.
+    Planned(u64),
 }
 
 /// Something with a start and an end on the shown day.
@@ -118,10 +122,11 @@ pub fn place(items: &[Item], first: i64) -> (Vec<Place>, Vec<Group>) {
     (places, groups)
 }
 
-fn block<'a>(item: &'a Item, height: f32) -> Element<'a, Message> {
+fn block<'a>(pane: u64, item: &'a Item, height: f32) -> Element<'a, Message> {
     let kind = match item.what {
         What::Event => Block::Event,
         What::Worked => Block::Worked,
+        What::Planned(_) => Block::Planned,
     };
     let one_line =
         |words: &'a str, size: f32| text(words).size(size).wrapping(text::Wrapping::None);
@@ -130,12 +135,24 @@ fn block<'a>(item: &'a Item, height: f32) -> Element<'a, Message> {
     if height >= 2.0 * measure::BLOCK {
         words = words.push(one_line(&item.note, size::TAG));
     }
+    let mut inside = row![container(words).width(Length::Fill).clip(true)];
+    if let What::Planned(id) = item.what {
+        let act = |name: &'static str, message: WorklogMessage| {
+            button(text(name).size(size::META).style(style::inherit))
+                .padding(Padding::from([space::NONE, space::S]))
+                .style(style::list_row(false))
+                .on_press(Message::Worklog(pane, message))
+        };
+        inside = inside
+            .push(act("Done", WorklogMessage::Done(id)))
+            .push(act("Remove", WorklogMessage::Delete(id)));
+    }
     let pad = if height > measure::BLOCK {
         space::XXS
     } else {
         space::NONE
     };
-    let block = container(words)
+    let block = container(inside.spacing(space::XS))
         .padding(Padding::from([pad, space::S]))
         .width(Length::Fill)
         .height(height)
@@ -150,16 +167,49 @@ fn block<'a>(item: &'a Item, height: f32) -> Element<'a, Message> {
     let whole = container(whole)
         .padding(Padding::from([space::S, space::L]))
         .style(style::overlay_panel);
-    tooltip(block, whole, tooltip::Position::FollowCursor).into()
+    // A click on a block is not a click on the free slot under it.
+    opaque(tooltip(block, whole, tooltip::Position::FollowCursor))
+}
+
+/// The id of the free slot that starts so many minutes after midnight.
+pub fn slot_id(pane: u64, minutes: i64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("worklog-{pane}-slot-{minutes}"))
+}
+
+/// The lines of one hour. With `plan`, each quarter of the hour is a slot
+/// that plans a block when it is clicked.
+fn hour<'a>(pane: u64, hour: i64, plan: bool) -> Element<'a, Message> {
+    let mut lines = column![style::hline()];
+    if !plan {
+        return lines
+            .push(Space::new().height(measure::HOUR - measure::LINE))
+            .into();
+    }
+    for quarter in 0..4 {
+        let minutes = hour * 60 + quarter * 15;
+        let line = if quarter == 0 { measure::LINE } else { 0.0 };
+        let slot = button(Space::new())
+            .width(Length::Fill)
+            .height(measure::HOUR / 4.0 - line)
+            .padding(space::NONE)
+            .style(style::list_row(false))
+            .on_press(Message::Worklog(pane, WorklogMessage::Plan(minutes)));
+        lines = lines.push(container(slot).id(slot_id(pane, minutes)));
+    }
+    lines.into()
 }
 
 /// One track: hour lines, its items over them, and the now line.
-fn track<'a>(items: &'a [Item], first: i64, now: Option<i64>) -> Element<'a, Message> {
-    let hours = (24 - first) as usize;
+fn track<'a>(
+    pane: u64,
+    items: &'a [Item],
+    first: i64,
+    now: Option<i64>,
+    plan: bool,
+) -> Element<'a, Message> {
     let mut grid = column![];
-    for _ in 0..hours {
-        let rest = Space::new().height(measure::HOUR - measure::LINE);
-        grid = grid.push(column![style::hline(), rest]);
+    for at in first..24 {
+        grid = grid.push(hour(pane, at, plan));
     }
     let (places, groups) = place(items, first);
     let mut blocks = column![].width(Length::Fill);
@@ -175,7 +225,7 @@ fn track<'a>(items: &'a [Item], first: i64, now: Option<i64>) -> Element<'a, Mes
             for (item, place) in inside {
                 down_lane = down_lane
                     .push(Space::new().height(place.top - used))
-                    .push(block(item, place.height));
+                    .push(block(pane, item, place.height));
                 used = place.top + place.height;
             }
             across = across.push(down_lane);
@@ -199,7 +249,7 @@ pub struct Day<'a> {
     pub events: &'a [Item],
     /// The titles of the events that last the whole day.
     pub all_day: &'a [String],
-    /// The person's own entries.
+    /// The person's own entries and planned blocks.
     pub mine: &'a [Item],
     /// Minutes from midnight now, when the shown day is today.
     pub now: Option<i64>,
@@ -240,13 +290,13 @@ pub fn view<'a>(id: u64, day: &Day<'a>) -> Element<'a, Message> {
         column![meta("Calendar"), whole_day]
             .spacing(space::XS)
             .width(Length::Fill),
-        container(meta("Your hours")).width(Length::Fill),
+        container(meta("Your hours and plan")).width(Length::Fill),
     ]
     .spacing(space::M);
     let tracks = row![
         names,
-        track(day.events, first, day.now),
-        track(day.mine, first, day.now),
+        track(id, day.events, first, day.now, false),
+        track(id, day.mine, first, day.now, true),
     ]
     .spacing(space::M);
     let tracks = scrollable(container(tracks).padding(Padding::default().right(space::XL)))

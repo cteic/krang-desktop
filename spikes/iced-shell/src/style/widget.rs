@@ -884,6 +884,8 @@ pub enum Block {
     Event,
     /// Time that was worked.
     Worked,
+    /// A block planned for later.
+    Planned,
 }
 
 /// A block of time on the day's timeline.
@@ -893,6 +895,7 @@ pub fn block(kind: Block) -> impl Fn(&Theme) -> container::Style {
         let background = match kind {
             Block::Event => tokens.line,
             Block::Worked => tokens.ok_soft,
+            Block::Planned => tokens.accent_soft,
         };
         container::Style::default()
             .background(background)

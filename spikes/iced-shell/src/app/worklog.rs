@@ -17,7 +17,7 @@ use crate::shell::projects::Projects;
 use crate::shell::worklog::feeds::{self, Cached, Calendar};
 use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text, day_label};
-use crate::shell::worklog::{Kind, Log, Record};
+use crate::shell::worklog::{Draft, Kind, Log, Record};
 use crate::style::{self, size, space};
 
 use super::Message;
@@ -48,6 +48,11 @@ pub enum WorklogMessage {
     Delete(u64),
     /// Start the timeline at midnight, or at the morning.
     WholeDay(bool),
+    /// Plan an hour on the timer's project, from so many minutes after the
+    /// shown day's midnight.
+    Plan(i64),
+    /// A planned block was worked as planned: make it an entry.
+    Done(u64),
     /// Read the settings again and fetch every calendar.
     RefreshCalendars,
     /// The calendars were fetched. Each line is one that failed.
@@ -162,7 +167,9 @@ impl WorklogPane {
         let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
         self.agents = totals::agent_work(&turns, &self.projects, &self.zone, self.day);
         let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
-        self.mine = shown.iter().map(|entry| self.worked(entry)).collect();
+        let plans = totals::on_day(&self.log, Kind::Plan, &self.zone, self.day, self.now);
+        let drawn = shown.iter().chain(&plans).map(|record| self.drawn(record));
+        self.mine = drawn.collect();
     }
 
     /// Minutes from the shown day's midnight to a moment.
@@ -174,25 +181,40 @@ impl WorklogPane {
         clock_text(self.zone.wall(moment))
     }
 
-    /// An entry as the timeline draws it.
-    fn worked(&self, entry: &Record) -> Item {
-        let (start, end) = (entry.start as i64, entry.end.unwrap_or(self.now) as i64);
-        let length = spell(entry.seconds(self.now));
-        let note = match entry.end {
-            Some(_) => format!(
-                "{} to {} · worked {length}",
-                self.clock(start),
-                self.clock(end)
-            ),
-            None => format!("since {} · timer running", self.clock(start)),
+    /// An entry or a planned block as the timeline draws it.
+    fn drawn(&self, record: &Record) -> Item {
+        let (start, end) = (record.start as i64, record.end.unwrap_or(self.now) as i64);
+        let length = spell(record.seconds(self.now));
+        let span = format!("{} to {}", self.clock(start), self.clock(end));
+        let (what, note) = match (record.kind, record.end) {
+            (Kind::Plan, _) => (What::Planned(record.id), format!("{span} · planned")),
+            (Kind::Entry, Some(_)) => (What::Worked, format!("{span} · worked {length}")),
+            (Kind::Entry, None) => {
+                let since = self.clock(start);
+                (What::Worked, format!("since {since} · timer running"))
+            }
         };
         Item {
-            what: What::Worked,
-            title: project_name(&entry.project),
+            what,
+            title: project_name(&record.project),
             note,
             start: self.minute(start),
             end: self.minute(end),
         }
+    }
+
+    /// A planned hour on the timer's project. It is cut at midnight.
+    fn plan(&self, minutes: i64) -> Result<Record, String> {
+        let minutes = (minutes - minutes.rem_euclid(15)).clamp(0, 24 * 60 - 15);
+        let end = (minutes + 60).min(24 * 60);
+        let moment = |minutes: i64| self.zone.moment(self.day * DAY + minutes * 60) as u64;
+        let draft = Draft {
+            project: self.project.clone(),
+            start: moment(minutes),
+            end: moment(end),
+            note: String::new(),
+        };
+        self.log.add(Kind::Plan, draft, self.now)
     }
 
     /// Reads the settings and each calendar's last good copy.
@@ -303,6 +325,8 @@ impl WorklogPane {
                 task = self.fetch_if_old(id);
             }
             WorklogMessage::WholeDay(whole) => self.whole = whole,
+            WorklogMessage::Plan(minutes) => self.keep(self.plan(minutes)),
+            WorklogMessage::Done(id) => self.keep(self.log.done(id, self.now)),
             WorklogMessage::RefreshCalendars => {
                 self.read_calendars();
                 self.attempted = None;
@@ -609,7 +633,12 @@ impl WorklogPane {
             now: today.then(|| self.minute(self.now as i64)),
             whole: self.whole,
         };
-        let day = column![timeline::view(id, &day), self.calendar_notes()].spacing(space::M);
+        let project = project_name(&self.project);
+        let how = format!(
+            "Click a free time under Your hours and plan to plan an hour of {project}. A planned block counts for nothing until it is done, and nothing is written to a calendar."
+        );
+        let day =
+            column![timeline::view(id, &day), meta(how), self.calendar_notes()].spacing(space::M);
         let columns = row![
             container(day).width(Length::FillPortion(5)),
             container(side).width(Length::FillPortion(4)),
@@ -911,6 +940,61 @@ END:VCALENDAR\n";
         ));
         assert!(!shows(&pane, "Stand-up") && !pane.fetching);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Clicks the free slot that starts at a time on the shown day.
+    fn click_slot(pane: &mut WorklogPane, minutes: i64) {
+        let mut ui = simulator(pane.view(PANE));
+        let slot = timeline::slot_id(PANE, minutes);
+        assert!(ui.click(slot).is_ok(), "no slot at {minutes} minutes");
+        let sent: Vec<Message> = ui.into_messages().collect();
+        for message in sent {
+            if let Message::Worklog(PANE, message) = message {
+                let _ = pane.update(PANE, message);
+            }
+        }
+    }
+
+    #[test]
+    fn a_free_slot_plans_an_hour_that_counts_only_once_it_is_done() {
+        let mut pane = pane("plan");
+        // 11:15: slots are a quarter of an hour, and a block is an hour.
+        click_slot(&mut pane, 11 * 60 + 15);
+        assert!(shows(&pane, "11:15 to 12:15 · planned"));
+        assert_eq!(pane.log.plans().count(), 1);
+        assert_eq!(pane.totals.week, 0, "a plan is not hours");
+        assert!(shows(&pane, "No entries on this day."));
+        // The plan is on the chosen project, and on the shown day.
+        let plan = pane.log.plans().next().cloned().unwrap();
+        assert_eq!(plan.project, "/Users/demo/src/demo-api");
+        assert_eq!(
+            (plan.start, plan.end),
+            (MONDAY + 8100, Some(MONDAY + 11_700))
+        );
+
+        // A second plan, removed again: both stay in the file.
+        click(&mut pane, "tide-times");
+        click_slot(&mut pane, 15 * 60);
+        assert_eq!(pane.log.plans().count(), 2);
+        let _ = pane.update(PANE, WorklogMessage::Delete(plan.id + 1));
+        assert!(!shows(&pane, "15:00 to 16:00 · planned"));
+
+        click(&mut pane, "Done");
+        assert!(!shows(&pane, "11:15 to 12:15 · planned"));
+        assert!(shows(&pane, "11:15 to 12:15 · worked 1 h"));
+        assert!(shows(&pane, "11:15 to 12:15"), "it is in the day's entries");
+        assert_eq!((pane.log.plans().count(), pane.totals.week), (0, 3600));
+        assert_eq!(lines_kept(&pane), 4);
+
+        // A block is not a free slot: a click on it plans nothing more.
+        let mut ui = simulator(pane.view(PANE));
+        assert!(ui.click("11:15 to 12:15 · worked 1 h").is_ok());
+        assert_eq!(ui.into_messages().count(), 0);
+        // The last quarter of the day is cut at midnight.
+        let _ = pane.update(PANE, WorklogMessage::Plan(23 * 60 + 50));
+        let late = pane.log.plans().next().cloned().unwrap();
+        assert_eq!(late.seconds(0), 900);
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
     }
 
     #[test]
