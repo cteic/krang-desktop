@@ -4,6 +4,7 @@
 //! agents did is listed apart, as a count of turns, and is never added.
 
 mod controls;
+mod dayplan;
 mod entries;
 mod timeline;
 
@@ -40,6 +41,8 @@ pub enum WorklogMessage {
     Timer(Request),
     /// Choose the mode the next block starts in.
     Mode(Mode),
+    /// Today's target hours, stop time and mode.
+    DayPlan(dayplan::PlanMessage),
     /// Show another day.
     Day(i64),
     /// Open the form for a new entry on the shown day.
@@ -76,6 +79,9 @@ pub struct WorklogPane {
     rest_settings: session::Settings,
     /// Why `[breaks]` in `settings.toml` was not used, when it was not.
     rest_refused: Option<String>,
+    /// Today's plan, and the form that sets it.
+    plan: Option<crate::shell::worklog::dayplan::Plan>,
+    plan_form: Option<dayplan::PlanForm>,
     /// The folders of the known projects, favourites first.
     projects: Vec<String>,
     /// The project the timer will run on. Empty is no project.
@@ -146,6 +152,8 @@ impl WorklogPane {
             timer: Stored::default(),
             rest_settings: session::Settings::default(),
             rest_refused: None,
+            plan: None,
+            plan_form: None,
             projects: Vec::new(),
             project: String::new(),
             problem: None,
@@ -187,6 +195,7 @@ impl WorklogPane {
             self.project = self.projects.first().cloned().unwrap_or_default();
         }
         self.read_timer();
+        self.read_plan();
         self.recount();
     }
 
@@ -397,6 +406,9 @@ impl WorklogPane {
             }
             (message, _) => message,
         };
+        if self.plan_typed(&message) {
+            return Task::none();
+        }
         let problem = self.problem.take();
         self.refresh();
         let mut task = Task::none();
@@ -424,6 +436,7 @@ impl WorklogPane {
                 self.read_calendars();
             }
             WorklogMessage::Project(project) => self.project = project,
+            WorklogMessage::DayPlan(message) => self.plan_message(message),
             WorklogMessage::Timer(request) => self.ask(request),
             WorklogMessage::Mode(mode) => {
                 self.problem = self
@@ -635,7 +648,13 @@ impl WorklogPane {
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        let mut side = column![self.timer(id), self.entries(id), self.hours()].spacing(space::HUGE);
+        let mut side = column![
+            self.timer(id),
+            self.day_plan(id),
+            self.entries(id),
+            self.hours()
+        ]
+        .spacing(space::HUGE);
         if !self.agents.is_empty() {
             side = side.push(self.agents());
         }
