@@ -46,6 +46,8 @@ pub struct ChatPane {
     /// The chat was opened on a sensitive issue, so it stays on a model
     /// that runs on this machine.
     pub(super) local_only: bool,
+    /// When the turn now running, or the one that just ended, began.
+    pub(super) turn_began: Option<std::time::Instant>,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
     local_default: String,
@@ -95,6 +97,7 @@ impl ChatPane {
             agent,
             available: Agent::ALL.to_vec(),
             local_only: false,
+            turn_began: None,
             model: None,
             local_default,
             local_choices,
@@ -264,7 +267,8 @@ impl ChatPane {
                 self.run = Some(Run {
                     id: run,
                     group: started.group,
-                })
+                });
+                self.turn_began = Some(std::time::Instant::now());
             }
             Err(error) => self.transcript.start_failed(error),
         }

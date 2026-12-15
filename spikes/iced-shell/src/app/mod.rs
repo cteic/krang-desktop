@@ -37,7 +37,7 @@ use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
 use crate::shell::projects::{self as registry, Projects};
-use crate::shell::{history, ledger, paths, store, tabs, worktree};
+use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -84,6 +84,8 @@ pub enum Message {
     Work(u64, WorkMessage),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
+    /// The window came to the front, or left it.
+    WindowFocus(bool),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -167,6 +169,9 @@ pub struct App {
     switcher: Option<Switcher>,
     /// The chat history, newest first, read again after each save.
     recent: Vec<history::Entry>,
+    /// Whether the window is in front, which decides if a turn's end is
+    /// worth a notification.
+    window_focused: bool,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -299,6 +304,7 @@ impl App {
                 .map(Projects::load)
                 .unwrap_or_default(),
             switcher: None,
+            window_focused: true,
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -1512,6 +1518,38 @@ impl App {
         Task::batch([task, self.show_tab()])
     }
 
+    /// Posts a notification for a turn that ended while the person was
+    /// looking elsewhere. The note names the chat and the agent, never
+    /// what was said.
+    fn note_turn_end(&mut self, id: u64) {
+        let visible = self.tab_of(id) == Some(self.active);
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return;
+        };
+        let seconds = chat
+            .turn_began
+            .take()
+            .map_or(0.0, |began| began.elapsed().as_secs_f32());
+        let failure = match chat.transcript.items.last() {
+            Some(crate::chat::transcript::Item::Error { text }) => Some(text.as_str()),
+            _ => None,
+        };
+        let kind = match failure {
+            Some(_) => notify::Kind::Failed,
+            None => notify::Kind::Done,
+        };
+        let settings = notify::settings();
+        if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
+            let title = history::title_of(&chat.transcript, None);
+            let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
+            let _ = notify::send(&note);
+        }
+    }
+
     /// The tab a pane is in.
     fn tab_of(&self, id: u64) -> Option<usize> {
         let holds = |tab: &Tab| tab.grid.iter().any(|(_, known)| *known == id);
@@ -2069,6 +2107,7 @@ impl App {
                     // follows a reply as it streams unless the reader has
                     // scrolled back.
                     if chat.receive(event) {
+                        self.note_turn_end(pane);
                         self.keep_chat(pane);
                         self.save();
                         for pane in self.panes.values_mut() {
@@ -2093,6 +2132,7 @@ impl App {
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
+            Message::WindowFocus(focused) => self.window_focused = focused,
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2559,6 +2599,12 @@ impl App {
                 }
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     shortcuts::action(&key, modifiers).map(Message::Shortcut)
+                }
+                iced::Event::Window(iced::window::Event::Focused) => {
+                    Some(Message::WindowFocus(true))
+                }
+                iced::Event::Window(iced::window::Event::Unfocused) => {
+                    Some(Message::WindowFocus(false))
                 }
                 _ => None,
             }),
