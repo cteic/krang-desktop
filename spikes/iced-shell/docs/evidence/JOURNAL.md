@@ -195,3 +195,118 @@ one-word request by writing an implementation plan file under
 Not verified: what a failed turn or a refused permission looks like in the
 stream. The adapter's handling of those two is written from the shape of
 the successful events and is a guess until a real failure is captured.
+
+## 2026-12-15: chat first, and finding the installed agents
+
+Measured on the `feat/harness-discovery` build. Full table and pictures:
+`2026-12-15-chat-first/`.
+
+| Measure | Baseline | This build |
+| --- | --- | --- |
+| Warm start to first frame, median of 5 | 137.5 ms | 123.2 ms |
+| Idle memory, a new window | 94 MB | 90 MB |
+| Idle memory, files, chat and terminal | 95 MB | 96 MB |
+| Go to another project, median / p99 | not in the build | 6.02 / 12.40 ms |
+
+The start time moved by less than the 15 ms spread between runs of one
+build, so this is "no slower", not "faster". A new window now opens a chat
+where it opened a terminal. A chat starts no shell, which is the likely
+reason the new window holds 4 MB less. Not verified by profiling.
+
+Decided alone, reversible: a new window opens a chat on the first installed
+agent in the order Claude Code, Codex, Antigravity, Gemini, Qwen Code,
+Local. `KRANG_START=terminal` restores the old start. Cmd+N opens a chat
+and Cmd+T a terminal.
+
+## 2026-12-15: Krang Work in the app
+
+Three changes: a reader (`src/work`), a pane that lists issues, and a
+button that starts a chat on a ready issue.
+
+How the app reads the tracker: it runs `krang issue ls --json` and parses
+the answer. It does not open the tracker's files. Development and every
+picture used a made-up store, first a scratch folder through
+`KRANG_WORK_DIR`, then `scripts/fake-krang`. The real store was never read
+through the command line during this work, because the lab's privacy rule
+says a hosted model reaches it only through the filtered connector.
+
+Rules the code holds, each with a unit test:
+
+| Rule | Where |
+| --- | --- |
+| An issue starts only when approved, unclaimed and waiting on nothing open | `work::readiness` |
+| A sensitive issue is offered only to agents whose model runs on this Mac | `work::agents_for` |
+| An issue with no sensitivity set counts as sensitive | `work::parse` |
+| A chat opened on a sensitive issue cannot switch to a hosted agent | `ChatPane::keep_local` |
+| The window checks the agent again when the button is pressed | `App::work` |
+
+Decided alone, to confirm with the owner: the app has no approve or accept
+button. It prints the command for each. The issue's brief is typed into the
+chat and not sent, and the chat starts read only.
+
+Got wrong: the pane came to 522 changed lines against a limit of 400. It
+was split after the fact into a list PR and a start PR. The same happened
+to the sidebar earlier. Lesson for the write-up: size the slice before
+writing it, not after.
+
+## 2026-12-15: the look of a chat
+
+Asked for by the owner part way through: "as polished as Claude Desktop or
+ChatGPT". Before: `2026-12-15-chat-first/chat-dark.png`. After:
+`2026-12-15-polish/chat-wide-dark.png` and `chat-empty-dark.png`.
+
+| Change | Kind of evidence |
+| --- | --- |
+| Code blocks take syntax colours and a Copy button | picture; contrast test at 4.5:1 |
+| The person's message is a bubble, a reply runs full width with Copy | picture; a design judgement |
+| Message box, agent, model, permission and Send share one card | picture; a design judgement |
+| An empty chat names its agent, folder and what the agent may do | picture |
+| Retry after a failed or stopped turn | unit test |
+| A usage limit, a sign-in failure and a busy provider each get one plain line | unit test on four real-shaped messages |
+| The rail names each chat by issue or agent and marks running and failed | picture |
+
+Measured on the finished build (`2026-12-15-polish/results.md`): first
+frame 132.9 ms, idle 90 MB and 95 MB, project switch 8.26 / 24.06 ms. The
+switch p99 doubled against the earlier 12.40 ms. With 20 switches the p99
+is the single slowest one, so this may be noise. Not investigated yet.
+
+The limit advice reads the agent's own error text. The app shows no quota
+figure of its own. Only Antigravity was found to print remaining quota
+(`agy usage`), and that is not wired in yet.
+
+## 2026-12-15: checking the look by machine
+
+The owner asked whether iced has a visual regression framework and said
+the UI must be properly tested.
+
+Found: iced publishes a test crate, `iced_test`, with a simulator and
+picture snapshots. It is not among this project's dependencies and was not
+tried, so nothing here claims it fits. This app's window also holds
+native web views and a vendored copy of two iced crates, which a headless
+simulator may not cover. Unverified either way.
+
+Done instead, with what the app already has: the app can draw its own
+window to a file. `scripts/visual-check.sh` draws six screens in dark and
+light with made-up data and compares each with a kept picture.
+
+| Check | Result |
+| --- | --- |
+| Same build, two runs in a row, 12 pictures | 0.000% of pixels differ on all 12 |
+| Two different screens compared | 9.4% differ, the check fails |
+| First attempt at the palette scene | wrong: the picture was taken before the palette opened, and was byte-for-byte the empty chat. Caught by the two files having the same size |
+
+Limits: typed text in a message box is not in the app's own picture. The
+CI step reports and does not block, because the runner's drawing has not
+been compared with a developer's Mac.
+
+## 2026-12-15: where a person stepped in
+
+| When | What the owner said | Effect |
+| --- | --- | --- |
+| After the first PRs | A case study is needed: keep pictures, numbers and notes | This journal and the dated folders |
+| During the Krang Work reader | Make it as polished as Claude Desktop or ChatGPT | The chat look work above |
+| During the evidence run | The UI must be properly tested | The visual check |
+
+One tool action was refused during the session: a force push meant to
+tidy a branch that held evidence files. The branch was fixed with a second
+commit and the evidence moved to its own branch. No history was rewritten.
