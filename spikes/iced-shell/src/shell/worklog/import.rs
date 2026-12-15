@@ -131,7 +131,7 @@ pub fn records(text: &str, log: &Log, projects: &[String], now: u64) -> (Vec<Rec
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A made-up log in Tráth's format: a paused Pomodoro, a deep work

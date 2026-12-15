@@ -17,6 +17,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
 use crate::shell::worklog::feeds::{self, Cached, Calendar};
+use crate::shell::worklog::import;
 use crate::shell::worklog::session::{self, Request, Stored};
 use crate::shell::worklog::timer::{Mode, Phase};
 use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
@@ -43,6 +44,8 @@ pub enum WorklogMessage {
     Mode(Mode),
     /// Today's target hours, stop time and mode.
     DayPlan(dayplan::PlanMessage),
+    /// Add the sessions of the menu-bar timer that are not here yet.
+    Import,
     /// Show another day.
     Day(i64),
     /// Open the form for a new entry on the shown day.
@@ -82,6 +85,10 @@ pub struct WorklogPane {
     /// Today's plan, and the form that sets it.
     plan: Option<crate::shell::worklog::dayplan::Plan>,
     plan_form: Option<dayplan::PlanForm>,
+    /// A file to import in place of the menu-bar timer's own, for tests.
+    trath: Option<PathBuf>,
+    /// What the last import did.
+    imported: Option<String>,
     /// The folders of the known projects, favourites first.
     projects: Vec<String>,
     /// The project the timer will run on. Empty is no project.
@@ -154,6 +161,8 @@ impl WorklogPane {
             rest_refused: None,
             plan: None,
             plan_form: None,
+            trath: None,
+            imported: None,
             projects: Vec::new(),
             project: String::new(),
             problem: None,
@@ -363,6 +372,30 @@ impl WorklogPane {
         )
     }
 
+    /// Reads the menu-bar timer's log and keeps each session that is not
+    /// here yet as an entry. The file is read only on this request.
+    fn import(&mut self) {
+        let Some(dir) = self.dir.clone() else {
+            self.problem = Some(String::from("There is no folder to keep the worklog in."));
+            return;
+        };
+        let file = self.trath.clone().or_else(import::file);
+        let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
+            let missing = "No Tráth log was found at ~/Library/Application Support/ie.cteic.trath/sessions.jsonl.";
+            self.imported = Some(String::from(missing));
+            return;
+        };
+        let (records, counts) = import::records(&text, &self.log, &self.projects, self.now);
+        for record in records {
+            if let Err(error) = self.log.keep(&dir, record) {
+                let kind = error.kind();
+                self.problem = Some(format!("The worklog could not be written: {kind}."));
+                return;
+            }
+        }
+        self.imported = Some(counts.words());
+    }
+
     /// Keeps what the form says, as a new entry or as a correction.
     fn save(&mut self) {
         let Some(form) = &self.form else {
@@ -437,6 +470,7 @@ impl WorklogPane {
             }
             WorklogMessage::Project(project) => self.project = project,
             WorklogMessage::DayPlan(message) => self.plan_message(message),
+            WorklogMessage::Import => self.import(),
             WorklogMessage::Timer(request) => self.ask(request),
             WorklogMessage::Mode(mode) => {
                 self.problem = self
@@ -514,14 +548,24 @@ impl WorklogPane {
             .padding(Padding::from([space::XXS, space::L]))
             .style(style::secondary)
             .on_press(Message::Worklog(id, WorklogMessage::Add));
+        let import = label("Import from Tráth").wrapping(text::Wrapping::None);
+        let import = button(import.style(style::inherit))
+            .padding(Padding::from([space::XXS, space::L]))
+            .style(style::quiet)
+            .on_press(Message::Worklog(id, WorklogMessage::Import));
         let head = row![
-            heading("Entries", "what you timed or typed for this day"),
+            heading("Entries", "timed or typed"),
             Space::new().width(Length::Fill),
+            import,
             add
         ]
+        .spacing(space::M)
         .align_y(Alignment::Center);
         let list = entries::list(id, &shown, &self.zone, self.now, editing);
         let mut entries = column![head, list].spacing(space::M);
+        if let Some(imported) = &self.imported {
+            entries = entries.push(meta(imported.as_str()));
+        }
         if let Some(problem) = &self.problem {
             entries = entries.push(
                 container(label(problem.as_str()))
@@ -859,6 +903,36 @@ pub(super) mod tests {
         assert!(shows(&pane, "No entries on this day."));
         assert_eq!((lines_kept(&pane), pane.totals.today), (3, 0));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_made_up_log_of_the_menu_bar_timer_is_imported_once() {
+        let mut pane = pane("import");
+        let dir = pane.dir.clone().unwrap();
+        // The file is always a made-up one here, never the person's own.
+        pane.trath = Some(dir.join("sessions.jsonl"));
+        click(&mut pane, "Import from Tráth");
+        assert!(shows(
+            &pane,
+            "No Tráth log was found at ~/Library/Application Support/ie.cteic.trath/sessions.jsonl."
+        ));
+        std::fs::write(dir.join("sessions.jsonl"), import::tests::MADE_UP).unwrap();
+        click(&mut pane, "Import from Tráth");
+        assert!(shows(
+            &pane,
+            "Imported 3 sessions from Tráth. 2 lines could not be read."
+        ));
+        // A Pomodoro of 25 minutes that took 35 on the clock.
+        assert!(shows(&pane, "09:00 to 09:35") && shows(&pane, "25 min"));
+        assert!(shows(&pane, "Write retry tests") && shows(&pane, "billing: Invoices"));
+        assert_eq!(pane.totals.today, 1500 + 5400 + 600);
+        click(&mut pane, "Import from Tráth");
+        assert!(shows(
+            &pane,
+            "Imported 0 sessions from Tráth. 3 sessions already here. 2 lines could not be read."
+        ));
+        assert_eq!((lines_kept(&pane), pane.log.entries().count()), (3, 3));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
