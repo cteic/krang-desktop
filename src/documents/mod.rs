@@ -2,5 +2,6 @@
 //! and how they are found. The files stay where they are. Nothing here
 //! copies one or writes one.
 
+pub mod link;
 pub mod rules;
 pub mod shelf;
