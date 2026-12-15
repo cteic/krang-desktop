@@ -44,9 +44,8 @@ fn project_documents_open_from_the_rail_and_links_stay_in_the_app() {
     write(&root, "docs/report.html", "<h1>Report</h1>\n");
     let root = std::fs::canonicalize(root).unwrap();
     let (mut app, _unrun) = App::boot(Options {
-        layouts: Vec::new(),
         fresh: true,
-        selftest: None,
+        ..Options::default()
     });
     app.persist = false;
     let _ = app.update(Message::Documents);
