@@ -1445,3 +1445,84 @@ work nothing was added. What it would take:
   change.
 - Notes that wait, and the refuse-notes setting, are lost when the app
   closes.
+## 2026-12-15: the planner, a plan and nothing that runs
+
+The ask was a planner to scope and size work, queue it in batches inside
+usage windows, start tasks overnight and check in on them. This entry
+covers the planning half only. Nothing here starts an agent. The runner
+waits on three decisions that are the owner's to make, listed in
+`docs/planner.md`.
+
+Decided:
+
+- The plan is a section of the work pane, not a fifth always-on tab. The
+  queue is made from issues, and the one way to start an item is the work
+  pane's own **Start with ...** button, which needs the pane's project
+  folder. A plan in the same pane keeps both one click apart.
+- Krang Work stays the tracker. The queue file holds an id, an agent, a
+  note and where a session started. No title, status or estimate is
+  copied into it.
+- An estimate is scaled only by a ratio that at least five finished
+  issues stand behind. Five is a constant, `MIN_SAMPLE`, and a guess.
+- An agent whose CLI prints no allowance is not placed, unless the person
+  set their own cap on its hours. Then it is placed "on your cap alone".
+- The app does not turn tokens into a share of a limit. The plan says so
+  at its head, every time.
+- A started item stays in the queue under "Started by you" until the
+  person removes it, also after its issue closes.
+
+Measured:
+
+| Measure | Result |
+| --- | --- |
+| Tests in the library | 569 passed, 0 failed, 5 ignored (530 and 5 before) |
+| Of those, through the pane with the simulator | 7 new, in `src/app/work/plan_tests.rs` |
+| Visual scenes | 40 pictures: 4 new (`plan`, `plan-end`), 8 changed by the Plan and Queue buttons |
+| `git log --since=@<seconds> +0000` | counts commits at or after the moment, tried on a scratch repository |
+
+The self-test `KRANG_SELFTEST_SHOW=plan` drew the plan in a real window
+from a made-up queue file, a made-up reading and `scripts/fake-krang`.
+The window showed: one item sized from seven finished issues and placed
+23:00 to 02:12, one on Codex that could not be placed, one started item
+with two commits read from a real worktree, and one that became blocked.
+
+Judgement, not measured: the honest plan says less than a person might
+hope. For Codex and OpenCode it can only say "cannot be placed" or lay
+items against a cap the person typed. That is the true state of what
+those CLIs print.
+
+Got wrong:
+
+- The first check-in line ended "Added notes.." because a commit subject
+  may end in a full stop. The picture showed it, no test did. A test
+  holds it now.
+- A refusal, such as a sensitive issue offered to a hosted agent, was
+  cleared by the next click on anything. It now stays until the queue
+  next changes.
+- Three wait loops in the build shell matched their own command line and
+  never ended. They were stopped by hand. No product code was involved.
+- Two commits add files that the build does not compile until the commit
+  that wires the plan into the pane. Each commit builds and passes alone,
+  but the compiler does not check those two files on their own.
+
+Unverified, and it matters:
+
+- The real `krang` program was never run for this work. The reader
+  assumes the listing prints `labels`, `estimate_agent_hours`,
+  `estimate_tokens`, `appetite_days` and `runs` with `actor`, `model`,
+  `agent_minutes`, `cost_usd` and four token counts, and that
+  `krang issue ls --json --status done` lists finished issues. The names
+  come from the tracker's connector. `docs/planner.md` has the table.
+- No person has clicked anything in the plan. Tests and the self-test
+  drove it.
+- No real history was sized. Whether the owner's finished issues carry
+  both an estimate and logged runs often enough to reach five for any
+  agent is not known.
+- A plan was never compared with what a night took.
+- The check-in was never seen with a chat open in a real window. The
+  match of a chat to an item, by its folder, is tested without a window.
+- The ledger line counts turns in the pane's project folder and in
+  worktrees under `.krang-worktrees`. A worktree root set elsewhere in
+  `settings.toml` is not matched.
+- Summer time: the window is worked out on the wall clock, and a night
+  the clocks change was not tried.

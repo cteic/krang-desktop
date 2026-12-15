@@ -497,6 +497,41 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The planner
+
+**Plan** in a work pane lays the issues you mean to start out in a window
+of time, such as tonight from 23:00 to 07:00. It plans and starts nothing:
+the only way a task begins is still **Start with ...**, pressed by you.
+`docs/planner.md` has the whole of it.
+
+- **Queue for ...** on a ready issue adds it to the queue with that agent.
+  The queue is a short list of issue ids beside the tracker, in
+  `plan-queue.json` in the state folder. Krang Work stays the tracker.
+- Only an approved, open, unblocked issue that no worker holds may be
+  queued. A sensitive issue takes only an agent whose model runs on this
+  Mac. An item that later stops being runnable stays listed with the
+  reason.
+- Each item shows a size. The estimate on the issue is scaled by how that
+  agent's finished issues went against their own estimates: the median
+  ratio, the middle half and the count. Under five finished issues it
+  says "not enough history" and plans at the estimate as written. With no
+  estimate, the only figure is what finished issues sharing a label took.
+- Each item then says where it falls: fits, would run past the end, starts
+  after a reset time a CLI printed, or cannot be placed and why. An agent
+  whose CLI prints no allowance, such as Codex, is not placed unless you
+  set your own cap on its hours.
+- The app does not turn tokens or hours into a share of a provider's
+  limit. It is a plan from estimates and says so.
+- **Started by you** checks in on the items you started: commits on the
+  item's branch since, the tracker's status, and what its chat is doing.
+- `[planner]` in `settings.toml` sets `start`, `end`, `at_once` and
+  `[planner.cap_hours]` per agent. All are optional.
+- Running a queue unattended is not built. The note at the end of
+  `docs/planner.md` lists the decisions it waits on.
+
+`KRANG_SELFTEST_SHOW=plan` shows the plan of the first work pane, and
+`plan-end` scrolls it to its end.
+
 ## The reviews pane
 
 Work that waits for review, in one list: local branches with no pull
