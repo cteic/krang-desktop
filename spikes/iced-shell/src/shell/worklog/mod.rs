@@ -11,6 +11,7 @@
 //! A running timer is a record with a start and no end. Its start is a time
 //! on the clock, so it is still right after the app restarts.
 
+pub mod ics;
 pub mod totals;
 pub mod zone;
 
