@@ -13,6 +13,7 @@
 
 pub mod agenda;
 pub mod dayplan;
+pub mod export;
 pub mod feeds;
 pub mod gitlog;
 pub mod ics;
