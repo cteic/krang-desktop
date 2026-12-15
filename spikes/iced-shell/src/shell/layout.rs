@@ -73,6 +73,14 @@ pub enum PaneKind {
     },
     /// What each agent used, read from the token ledger.
     Usage,
+    /// A project's Krang Work issues.
+    Work {
+        #[serde(default)]
+        directory: Option<String>,
+        /// Show every project's issues, not only this folder's.
+        #[serde(default)]
+        everything: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,6 +182,10 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             },
         },
         "usage" => PaneKind::Usage,
+        "work" => PaneKind::Work {
+            directory: text(table, "directory"),
+            everything: table.get("everything").and_then(toml::Value::as_bool) == Some(true),
+        },
         "files" => PaneKind::Files {
             directory: text(table, "directory"),
             expanded: Vec::new(),
@@ -377,6 +389,10 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
             set("directory", directory.as_deref());
         }
         PaneKind::Usage => set("type", Some("usage")),
+        PaneKind::Work { directory, .. } => {
+            set("type", Some("work"));
+            set("directory", directory.as_deref());
+        }
         PaneKind::Chat {
             agent,
             directory,

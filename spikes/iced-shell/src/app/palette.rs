@@ -11,6 +11,7 @@ pub enum NewPane {
     Chat(Agent),
     Files,
     Usage,
+    Work,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,11 @@ pub enum Command {
     OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 34] = [
+pub const COMMANDS: [(Command, &str); 35] = [
+    (
+        Command::Add(NewPane::Work, false),
+        "Add a work pane on the right: Krang Work issues",
+    ),
     (Command::OpenProject, "Open a project"),
     (
         Command::Add(NewPane::Terminal, false),

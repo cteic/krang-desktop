@@ -15,6 +15,7 @@ mod terminal;
 mod tool;
 mod usage;
 mod web;
+mod work;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,6 +55,7 @@ use shortcuts::Action;
 use terminal::TerminalPane;
 use tool::{Tool, ToolCall};
 use web::{WebMessage, WebPane};
+use work::{WorkMessage, WorkPane};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -78,6 +80,7 @@ pub enum Message {
     WebPump,
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
+    Work(u64, WorkMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -119,6 +122,7 @@ enum Body {
     Chat(ChatPane),
     Files(FilesPane),
     Usage(usage::UsagePane),
+    Work(WorkPane),
 }
 
 struct Pane {
@@ -394,7 +398,7 @@ impl App {
         let directory = self
             .focused_id()
             .and_then(|id| self.pane_directory(id))
-            .or(project.map(PathBuf::from));
+            .or(project.clone().map(PathBuf::from));
         let kind = match kind {
             NewPane::Terminal => PaneKind::Terminal {
                 directory: directory.map(|dir| dir.to_string_lossy().into_owned()),
@@ -407,6 +411,10 @@ impl App {
             },
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
+            NewPane::Work => PaneKind::Work {
+                directory: project.clone(),
+                everything: project.is_none(),
+            },
             NewPane::Files => PaneKind::Files {
                 directory: Some(
                     directory
@@ -435,6 +443,7 @@ impl App {
             Body::Editor(pane) => Some(pane.root.clone()),
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
+            Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) => None,
         }
     }
@@ -493,6 +502,14 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Work {
+                directory,
+                everything,
+            } => {
+                let (pane, load) = WorkPane::new(id, directory, everything);
+                task = load;
+                Body::Work(pane)
+            }
         };
         self.panes.insert(
             id,
@@ -626,6 +643,10 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Work(work) => PaneKind::Work {
+                directory: work.directory.clone(),
+                everything: work.everything,
+            },
         };
         Some(PaneSpec {
             title: pane.title.clone(),
@@ -745,6 +766,7 @@ impl App {
             Body::Chat(chat) => format!("chat · {}", chat.agent.label()),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
+            Body::Work(_) => String::from("work"),
         })
     }
 
@@ -872,6 +894,19 @@ impl App {
         };
         let (task, effect) = files.update(id, message);
         Task::batch([task, self.files_effect(id, effect)])
+    }
+
+    fn work(&mut self, id: u64, message: WorkMessage) -> Task<Message> {
+        let Some(Pane {
+            body: Body::Work(pane),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return Task::none();
+        };
+        let task = pane.update(id, message);
+        self.save();
+        task
     }
 
     fn files_nav(&mut self, id: u64, nav: Nav) -> Task<Message> {
@@ -1082,7 +1117,7 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) => {}
+                Body::Files(_) | Body::Usage(_) | Body::Work(_) => {}
             }
         }
     }
@@ -1113,6 +1148,7 @@ impl App {
                             Body::Chat(_) => "chat",
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
+                            Body::Work(_) => "work",
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
@@ -1757,6 +1793,12 @@ impl App {
                                 usage.refresh();
                             }
                         }
+                        // A finished turn may have claimed or submitted an issue.
+                        let ids: Vec<u64> = self.panes.keys().copied().collect();
+                        let again = ids
+                            .into_iter()
+                            .map(|id| self.work(id, WorkMessage::Refresh));
+                        return Task::batch(again.collect::<Vec<_>>());
                     }
                 }
             }
@@ -1766,6 +1808,7 @@ impl App {
             Message::WebPump => host::pump(),
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
+            Message::Work(id, message) => return self.work(id, message),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2310,6 +2353,7 @@ impl App {
                 ),
                 chat.status_note(),
             ),
+            Body::Work(work) => ("Work", work.context(), work.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens and cost by agent"),
@@ -2684,6 +2728,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(),
+                Some(Body::Work(work)) => work.view(id),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
