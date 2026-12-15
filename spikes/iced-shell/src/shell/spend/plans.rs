@@ -1,11 +1,13 @@
 //! The subscriptions the person typed into `settings.toml`, and what the
 //! ledger says about each one's current period.
 //!
-//!     [subscriptions.claude]
-//!     plan = "Max"
-//!     monthly = 100.0
-//!     currency = "USD"
-//!     renews_day = 12
+//! ```toml
+//! [subscriptions.claude]
+//! plan = "Max"
+//! monthly = 100.0
+//! currency = "USD"
+//! renews_day = 12
+//! ```
 //!
 //! Every key is optional. The app never looks a price up and never guesses
 //! one: a figure that needs the price is empty until the person types it.
