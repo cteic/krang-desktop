@@ -15,6 +15,7 @@ pub mod agenda;
 pub mod feeds;
 pub mod ics;
 pub mod recur;
+pub mod timer;
 pub mod totals;
 pub mod zone;
 
