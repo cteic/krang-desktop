@@ -229,7 +229,7 @@ mod tests {
             "mcp_servers.kd.env_vars=[\"KRANG_SOCKET\",\"KRANG_PANE_ID\",\"KRANG_PANE_TOKEN\"]"
         ));
         assert!(has(
-            "mcp_servers.kd.enabled_tools=[\"kd_view\",\"kd_web\",\"kd_panes\",\"kd_title\",\"kd_sessions\"]"
+            "mcp_servers.kd.enabled_tools=[\"kd_view\",\"kd_web\",\"kd_panes\",\"kd_title\",\"kd_sessions\",\"kd_note\"]"
         ));
         assert!(has(
             "mcp_servers.kd.tools.kd_view.approval_mode=\"approve\""

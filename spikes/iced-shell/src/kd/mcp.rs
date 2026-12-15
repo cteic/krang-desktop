@@ -191,7 +191,7 @@ struct Tool {
 /// never include it.
 pub const PERMIT_TOOL: &str = "kd_permit";
 
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 9] = [
     Tool {
         name: "kd_view",
         description: "Krang Shell pane tool: opens a file in an editor pane, or a folder in a files pane, beside the calling pane.",
@@ -219,6 +219,10 @@ const TOOLS: [Tool; 8] = [
     Tool {
         name: "kd_sessions",
         description: "Krang Shell pane tool: lists the window's other open chats as JSON: id, title, agent, project and state (needs_input, blocked, ready, running or idle). A title you may not see reads Title hidden. It never returns what was said in a chat.",
+    },
+    Tool {
+        name: "kd_note",
+        description: "Krang Shell pane tool: leaves a short plain-text note for another open chat. It runs nothing. The note waits in that chat as a card, and that chat's agent sees it only if the person chooses to send it on. A refusal says why.",
     },
     Tool {
         name: PERMIT_TOOL,
@@ -271,6 +275,13 @@ fn schema(name: &str) -> Value {
                 "clear": { "type": "boolean", "description": "Clear the title. Give text or clear, not both." },
             }),
             vec![],
+        ),
+        "kd_note" => (
+            json!({
+                "to": { "type": "string", "description": "The other chat's id from kd_sessions, such as p3." },
+                "text": { "type": "string", "description": "The note, at most 500 characters of plain text." },
+            }),
+            vec!["to", "text"],
         ),
         PERMIT_TOOL => (
             json!({
@@ -347,6 +358,11 @@ fn args(name: &str, arguments: &Map<String, Value>) -> Result<Vec<String>, Strin
             if let Some(directory) = text(arguments, "directory")? {
                 push(directory);
             }
+        }
+        "kd_note" => {
+            push(required(arguments, "to")?);
+            push("--");
+            push(required(arguments, "text")?);
         }
         "kd_title" => {
             if flag(arguments, "clear")? {
@@ -534,6 +550,7 @@ mod tests {
                 "kd_title",
                 "kd_panes",
                 "kd_sessions",
+                "kd_note",
                 "kd_permit"
             ]
         );
@@ -800,6 +817,18 @@ mod tests {
         assert!(map("kd_title", json!({})).is_err());
         assert_eq!(map("kd_panes", json!({})), Ok(Command::Panes));
         assert_eq!(map("kd_sessions", json!({})), Ok(Command::Sessions));
+        assert_eq!(
+            map(
+                "kd_note",
+                json!({ "to": "p3", "text": "--done\nNext: the writer" })
+            ),
+            Ok(Command::Note {
+                to: String::from("p3"),
+                text: String::from("--done\nNext: the writer"),
+            })
+        );
+        assert!(map("kd_note", json!({ "to": "p3" })).is_err());
+        assert!(map("kd_note", json!({ "to": "1234:p3", "text": "hi" })).is_err());
         assert!(map("kd_view", json!({})).is_err_and(|error| error.contains("path")));
         assert!(map("kd_view", json!({ "path": 3 })).is_err());
         assert!(map("kd_view", json!({ "path": "a", "down": "yes" })).is_err());

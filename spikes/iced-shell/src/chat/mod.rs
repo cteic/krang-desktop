@@ -285,14 +285,22 @@ pub struct KdLink {
 }
 
 /// The tools that only show things. A read-only chat gets just these.
-pub const KD_SAFE_TOOLS: [&str; 5] = ["kd_view", "kd_web", "kd_panes", "kd_title", "kd_sessions"];
-/// Every tool `kd mcp` serves.
-pub const KD_ALL_TOOLS: [&str; 7] = [
+pub const KD_SAFE_TOOLS: [&str; 6] = [
     "kd_view",
     "kd_web",
     "kd_panes",
     "kd_title",
     "kd_sessions",
+    "kd_note",
+];
+/// Every tool `kd mcp` serves.
+pub const KD_ALL_TOOLS: [&str; 8] = [
+    "kd_view",
+    "kd_web",
+    "kd_panes",
+    "kd_title",
+    "kd_sessions",
+    "kd_note",
     "kd_term",
     "kd_chat",
 ];

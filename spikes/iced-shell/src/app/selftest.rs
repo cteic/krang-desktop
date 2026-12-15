@@ -1494,7 +1494,9 @@ mod tests {
         for words in ["Sessions", "1 needs you", "2 running", "Title hidden"] {
             assert!(ui.find(words).is_ok(), "the window does not show {words}");
         }
-        assert!(ui.find("Reconcile the payroll export").is_err());
+        let held = app.live.rows.iter().find(|row| row.local_only);
+        assert_eq!(held.map(|row| row.title.as_str()), Some("Title hidden"));
+        assert_eq!(held.map(|row| row.last_line.is_none()), Some(true));
         assert!(
             ui.click("The columns are renamed and the tests pass.")
                 .is_ok()
@@ -1519,6 +1521,103 @@ mod tests {
             app.pinned_of(app.tab()),
             Some(super::super::Pinned::Dashboard)
         );
+
+        for id in app.panes.keys().copied().collect::<Vec<_>>() {
+            app.drop_pane(id);
+        }
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+    }
+
+    /// Notes through the real window's `kd` handler, between the made-up
+    /// chats. No agent is started: Send is clicked but not carried out.
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored a_note_from
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn a_note_from_one_chat_waits_in_another_until_the_person_sends_it() {
+        use crate::chat::Agent;
+        use crate::kd::protocol::{Command, pane_name};
+        assert!(std::env::var_os("KRANG_STATE_DIR").is_some());
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: Vec::new(),
+            fresh: true,
+            selftest: None,
+        });
+        app.persist = false;
+        let _ = super::super::sessions::scene(&mut app);
+        let _ = app.update(Message::WindowFocus(true));
+        let pane_of = |app: &App, agent: Agent| {
+            let row = app.live.rows.iter().find(|row| row.agent == agent);
+            row.map_or(0, |row| row.pane)
+        };
+        let (codex, qwen, held) = (
+            pane_of(&app, Agent::Codex),
+            pane_of(&app, Agent::Qwen),
+            pane_of(&app, Agent::Local),
+        );
+        let note = |to: u64, text: &str| Command::Note {
+            to: pane_name(to),
+            text: text.to_string(),
+        };
+
+        // What a calling agent is told about the others.
+        let (listed, _) = app.run_tool(codex, Command::Sessions);
+        let listed = listed.data.map(|data| data.to_string()).unwrap_or_default();
+        assert!(listed.contains("Stream the export in pages"), "{listed}");
+        for hidden in ["payroll", "tide table", "/src/", "Reading the export"] {
+            assert!(!listed.contains(hidden), "{hidden} is in {listed}");
+        }
+
+        // Every refusal comes back with its reason, and leaves no card.
+        let long = "a".repeat(501);
+        for (to, text, why) in [
+            (held, "what are the totals?", "local only"),
+            (9999, "hello", "another window"),
+            (codex, "hello", "for itself"),
+            (qwen, long.as_str(), "at most 500"),
+        ] {
+            let (answer, _) = app.run_tool(codex, note(to, text));
+            let said = answer.error.unwrap_or_default();
+            assert!(!answer.ok && said.contains(why), "{why}: {said}");
+        }
+        let (answer, _) = app.run_tool(held, note(codex, "the totals differ"));
+        assert!(answer.error.is_some_and(|said| said.contains("local only")));
+        if let Some(Body::Chat(chat)) = app.panes.get_mut(&qwen).map(|pane| &mut pane.body) {
+            chat.refuses_notes = true;
+        }
+        let (answer, _) = app.run_tool(codex, note(qwen, "hello"));
+        assert!(
+            answer
+                .error
+                .is_some_and(|said| said.contains("takes no notes"))
+        );
+
+        // A note that passes waits as a card and starts nothing.
+        let claude = app.live.rows.first().map_or(0, |row| row.pane);
+        let said = |app: &App| match app.panes.get(&claude).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) => (chat.transcript.items.len(), chat.is_running()),
+            _ => (0, true),
+        };
+        let before = said(&app);
+        let (answer, _) = app.run_tool(codex, note(claude, "The reader is ported."));
+        assert!(answer.ok, "{:?}", answer.error);
+        assert_eq!(said(&app), before, "the receiving agent was told");
+        let _ = app.update(Message::Sessions(
+            super::super::sessions::SessionsMessage::Jump(claude),
+        ));
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("From Port the importer to streams, Codex:").is_ok());
+        assert!(ui.find("The reader is ported.").is_ok());
+        assert!(ui.click("Send to this agent").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        let pressed = |message: &Message| matches!(message, Message::Chat(id, ChatMessage::NoteSend(1)) if *id == claude);
+        assert!(sent.iter().any(pressed), "{sent:?}");
+        // Dismiss is carried out: the card goes and no turn starts.
+        let _ = app.update(Message::Chat(claude, ChatMessage::NoteDismiss(1)));
+        assert_eq!(said(&app), (before.0 + 1, false));
+        assert!(iced_test::simulator(app.view()).find("Dismiss").is_err());
 
         for id in app.panes.keys().copied().collect::<Vec<_>>() {
             app.drop_pane(id);

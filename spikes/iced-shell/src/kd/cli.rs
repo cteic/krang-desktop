@@ -20,11 +20,13 @@ kd drives the app from inside a terminal pane.
   kd title --clear                    clear it
   kd panes                            print the window's tabs and panes as JSON
   kd sessions                         print the other open chats and their states as JSON
+  kd note <chat> <text>               leave a note for another chat, by its id from kd sessions
   kd mcp                              serve these commands as MCP tools on stdin and stdout
 
 New panes open to the right of the calling pane, or below it with --down.
 Relative paths are taken from the directory kd runs in.
 Put -- before text that starts with a dash: kd title -- --draft
+A note waits in the other chat as a card. Its agent sees it only if the person sends it on.
 Exit codes: 0 done, 1 failed (the reason is on stderr), 2 the command line was wrong.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,6 +216,32 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Parsed, String> {
                 return Err(String::from("kd panes takes no arguments"));
             }
             Command::Panes
+        }
+        "note" => {
+            if let Some(flag) = flags.first() {
+                return Err(format!("unknown option {flag}"));
+            }
+            let mut text: Vec<&str> = plain;
+            if text.is_empty() {
+                return Err(String::from(
+                    "kd note takes a chat's id, such as p3, then the text",
+                ));
+            }
+            let to = text.remove(0);
+            if parse_pane_name(to).is_none() {
+                return Err(format!(
+                    "{to} is not a chat's id in this window. kd sessions lists them, such as p3"
+                ));
+            }
+            text.extend(rest.unwrap_or_default().iter().map(String::as_str));
+            let text = text.join(" ");
+            if text.trim().is_empty() {
+                return Err(String::from("kd note takes the text of the note"));
+            }
+            Command::Note {
+                to: to.to_string(),
+                text,
+            }
         }
         "sessions" => {
             if !args.is_empty() {
@@ -485,6 +513,30 @@ mod tests {
         assert!(parsed("title").is_err());
         assert!(parsed("title --clear now").is_err());
         assert!(parsed(&format!("title {}", "x".repeat(201))).is_err());
+    }
+
+    #[test]
+    fn note_takes_a_chat_of_this_window_and_the_text() {
+        let note = |text: &str| {
+            Some(Command::Note {
+                to: String::from("p3"),
+                text: text.to_string(),
+            })
+        };
+        assert_eq!(sent("note p3 the tests pass"), note("the tests pass"));
+        assert_eq!(sent("note p3 -- --draft is done"), note("--draft is done"));
+        assert!(parsed("note").is_err());
+        assert!(parsed("note p3").is_err_and(|error| error.contains("the text")));
+        assert!(parsed("note p3 --loud hello").is_err());
+        // An id is a pane of the window that owns the socket. There is
+        // no way to write a chat in another window, by process or name.
+        for other in ["4242:p3", "window-2/p3", "all", "*"] {
+            let line = format!("note {other} hello");
+            assert!(
+                parsed(&line).is_err_and(|error| error.contains("not a chat's id")),
+                "{other}"
+            );
+        }
     }
 
     #[test]
