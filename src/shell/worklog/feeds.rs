@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::ics::{self, Feed};
+use super::zone::Zone;
 use crate::shell::store;
 
 /// A private link. It does not print.
@@ -129,6 +130,53 @@ pub fn cached(dir: &Path, calendar: &Calendar) -> Cached {
     }
 }
 
+/// What the viewer does not read in full, counted over every calendar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gaps {
+    /// Repeating events with a rule that is not read.
+    pub rules: usize,
+    /// Events in a zone that is not converted.
+    pub zones: usize,
+    /// Events whose start could not be read.
+    pub starts: usize,
+}
+
+/// The calendars as the pane shows them.
+#[derive(Debug, Clone, Default)]
+pub struct Loaded {
+    pub calendars: Vec<Calendar>,
+    /// Why `settings.toml` was not used for calendars, when it was not.
+    pub refused: Option<String>,
+    /// The last good copy of each calendar.
+    pub feeds: Vec<Cached>,
+    pub gaps: Gaps,
+}
+
+/// Reads the settings and each calendar's last good copy. A large calendar
+/// takes a while, so call it off the window's thread.
+pub fn open(dir: &Path, zone: &Zone) -> Loaded {
+    let (calendars, refused) = match load(dir) {
+        Ok(calendars) => (calendars, None),
+        Err(refused) => (Vec::new(), Some(refused)),
+    };
+    let feeds: Vec<Cached> = calendars
+        .iter()
+        .map(|calendar| cached(dir, calendar))
+        .collect();
+    let count = |of: &dyn Fn(&Cached) -> usize| feeds.iter().map(of).sum::<usize>();
+    let gaps = Gaps {
+        rules: count(&|cached| cached.feed.unread_rules()),
+        zones: count(&|cached| cached.feed.unconverted(zone)),
+        starts: count(&|cached| cached.feed.unread),
+    };
+    Loaded {
+        calendars,
+        refused,
+        feeds,
+        gaps,
+    }
+}
+
 const CURL: &str = "/usr/bin/curl";
 /// The longest one fetch may take, in seconds.
 const TIMEOUT: &str = "20";
@@ -179,10 +227,23 @@ pub fn fetch(calendar: &Calendar) -> Result<String, String> {
         return Err(reason(output.status.code()));
     }
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    checked(&text).map(|()| text)
+}
+
+/// Whether a feed may replace the last good copy. It is read in full
+/// first, so one that cannot be read never takes a good copy's place.
+fn checked(text: &str) -> Result<(), String> {
     if !text.contains("BEGIN:VCALENDAR") {
         return Err(String::from("the link did not give a calendar"));
     }
-    Ok(text)
+    if !text.contains("END:VCALENDAR") {
+        return Err(String::from("the calendar was cut short"));
+    }
+    let feed = ics::read(text);
+    if feed.events.is_empty() && feed.unread > 0 {
+        return Err(String::from("none of its events could be read"));
+    }
+    Ok(())
 }
 
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
@@ -300,6 +361,22 @@ mod tests {
         let failures = refresh(&dir, &calendars[..1], 1_772_445_600);
         assert_eq!(failures, ["Work: the link did not give a calendar"]);
         assert_eq!(cached(&dir, &calendars[0]), kept);
+        // So does a feed that is cut short, or that holds no event with a
+        // start this app can read.
+        for (bad, why) in [
+            (&event[..event.len() - 20], "the calendar was cut short"),
+            (
+                "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:202\u{e9}0302\nEND:VEVENT\nEND:VCALENDAR\n",
+                "none of its events could be read",
+            ),
+        ] {
+            std::fs::write(&source, bad).unwrap();
+            let failures = refresh(&dir, &calendars[..1], 1_772_445_600);
+            assert_eq!(failures, [format!("Work: {why}")]);
+            assert_eq!(cached(&dir, &calendars[0]), kept);
+        }
+        // A calendar with nothing in it is a good one.
+        assert_eq!(checked("BEGIN:VCALENDAR\nEND:VCALENDAR\n"), Ok(()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

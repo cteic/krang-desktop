@@ -17,7 +17,8 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
-use crate::shell::worklog::feeds::{self, Cached, Calendar};
+use crate::shell::worklog::agenda::MOST_A_DAY;
+use crate::shell::worklog::feeds::{self, Cached, Gaps, Loaded};
 use crate::shell::worklog::import;
 use crate::shell::worklog::session::{self, Request, Stored};
 use crate::shell::worklog::timer::{Mode, Phase};
@@ -69,8 +70,8 @@ pub enum WorklogMessage {
     Done(u64),
     /// Read the settings again and fetch every calendar.
     RefreshCalendars,
-    /// The calendars were fetched. Each line is one that failed.
-    Fetched(Arc<Vec<String>>),
+    /// The calendars were read, and fetched when that was asked.
+    Fetched(Arc<Fetched>),
 }
 
 pub struct WorklogPane {
@@ -116,7 +117,8 @@ pub struct WorklogPane {
     /// What the agents did on the shown day.
     agents: Vec<AgentWork>,
     form: Option<Form>,
-    calendars: Vec<Calendar>,
+    /// Whether `settings.toml` names a calendar.
+    any_calendar: bool,
     /// Why `settings.toml` was not used for calendars, when it was not.
     refused: Option<String>,
     /// The last good copy of each calendar.
@@ -131,20 +133,21 @@ pub struct WorklogPane {
     /// The shown day's events with a time, and the titles of those without.
     events: Vec<Item>,
     all_day: Vec<String>,
+    /// The calendars with more on the shown day than is drawn.
+    crowded: Vec<String>,
     /// The shown day's entries, as the timeline draws them.
     mine: Vec<Item>,
     whole: bool,
 }
 
-/// What the viewer does not read in full, counted over every calendar.
-#[derive(Debug, Clone, Copy, Default)]
-struct Gaps {
-    /// Repeating events with a rule that is not read.
-    rules: usize,
-    /// Events in a zone that is not converted.
-    zones: usize,
-    /// Events whose start could not be read.
-    starts: usize,
+/// What was read of the calendars off the window's thread.
+#[derive(Debug, Clone, Default)]
+pub struct Fetched {
+    /// Each calendar that was not fetched. None when only the kept copies
+    /// were read.
+    failures: Option<Vec<String>>,
+    /// None when the reading stopped early: what is on show stays.
+    loaded: Option<Loaded>,
 }
 
 /// The message that shows the output view, for the self-test.
@@ -157,16 +160,29 @@ pub fn zone() -> Zone {
     Zone::system()
 }
 
+/// Fetches the calendars when asked, then reads what is kept of them.
+fn fetched(dir: &std::path::Path, zone: &Zone, now: u64, fetch: bool) -> Fetched {
+    // A settings file that is refused names no calendar to fetch.
+    let failures = fetch.then(|| {
+        let calendars = feeds::load(dir).unwrap_or_default();
+        feeds::refresh(dir, &calendars, now)
+    });
+    Fetched {
+        failures,
+        loaded: Some(feeds::open(dir, zone)),
+    }
+}
+
 /// How old a calendar's copy may be before it is fetched again, in seconds.
 const FRESH: u64 = 15 * 60;
 
 impl WorklogPane {
-    /// The pane on the person's own state folder. It fetches the calendars
-    /// when their copies are old.
+    /// The pane on the person's own state folder. The task reads the
+    /// calendars, and fetches them when their copies are old.
     pub fn new(id: u64) -> (Self, Task<Message>) {
         let mut pane = Self::open(crate::shell::store::state_dir(), Zone::system(), None);
-        let fetch = pane.fetch_if_old(id);
-        (pane, fetch)
+        let read = pane.calendars(id, false);
+        (pane, read)
     }
 
     pub fn open(dir: Option<PathBuf>, zone: Zone, fixed: Option<u64>) -> Self {
@@ -197,7 +213,7 @@ impl WorklogPane {
             day: 0,
             agents: Vec::new(),
             form: None,
-            calendars: Vec::new(),
+            any_calendar: false,
             refused: None,
             feeds: Vec::new(),
             gaps: Gaps::default(),
@@ -206,13 +222,13 @@ impl WorklogPane {
             failures: Vec::new(),
             events: Vec::new(),
             all_day: Vec::new(),
+            crowded: Vec::new(),
             mine: Vec::new(),
             whole: false,
         };
         pane.refresh();
         pane.day = pane.today();
         pane.recount();
-        pane.read_calendars();
         pane
     }
 
@@ -329,34 +345,16 @@ impl WorklogPane {
         self.log.add(Kind::Plan, draft, self.now)
     }
 
-    /// Reads the settings and each calendar's last good copy.
-    fn read_calendars(&mut self) {
-        let listed = self
-            .dir
-            .as_deref()
-            .map(feeds::load)
-            .unwrap_or(Ok(Vec::new()));
-        (self.calendars, self.refused) = match listed {
-            Ok(calendars) => (calendars, None),
-            Err(refused) => (Vec::new(), Some(refused)),
-        };
-        let cached = |calendar| self.dir.as_deref().map(|dir| feeds::cached(dir, calendar));
-        self.feeds = self.calendars.iter().filter_map(cached).collect();
-        // Counted once here and not at every frame.
-        let count = |of: &dyn Fn(&Cached) -> usize| self.feeds.iter().map(of).sum::<usize>();
-        self.gaps = Gaps {
-            rules: count(&|cached| cached.feed.unread_rules()),
-            zones: count(&|cached| cached.feed.unconverted(&self.zone)),
-            starts: count(&|cached| cached.feed.unread),
-        };
-        self.agenda();
-    }
-
     /// Works out what the calendars have on the shown day.
     fn agenda(&mut self) {
         (self.events, self.all_day) = (Vec::new(), Vec::new());
+        self.crowded.clear();
         for cached in &self.feeds {
-            for shown in cached.feed.on_day(&self.zone, self.day) {
+            let on_day = cached.feed.on_day(&self.zone, self.day);
+            if on_day.len() >= MOST_A_DAY {
+                self.crowded.push(cached.name.clone());
+            }
+            for shown in on_day {
                 if shown.all_day {
                     self.all_day
                         .push(format!("{} · {}", shown.title, cached.name));
@@ -380,28 +378,60 @@ impl WorklogPane {
         }
     }
 
-    /// Fetches the calendars off the window's thread when any copy is
-    /// missing or old, and no fetch was started lately.
+    /// Fetches the calendars when any copy is missing or old, and no fetch
+    /// was started lately.
     fn fetch_if_old(&mut self, id: u64) -> Task<Message> {
         let fresh = |at: Option<u64>| at.is_some_and(|at| self.now.saturating_sub(at) < FRESH);
         let old = self.feeds.iter().any(|cached| !fresh(cached.fetched));
-        let (Some(dir), true) = (
-            self.dir.clone(),
-            old && !self.fetching && !fresh(self.attempted),
-        ) else {
+        if !old || self.fetching || fresh(self.attempted) {
+            return Task::none();
+        }
+        self.calendars(id, true)
+    }
+
+    /// Reads the settings and the calendars' kept copies, after fetching
+    /// every calendar when that is asked. All of it is off the window's
+    /// thread: a calendar can be 20 MB long.
+    fn calendars(&mut self, id: u64, fetch: bool) -> Task<Message> {
+        let Some(dir) = self.dir.clone() else {
             return Task::none();
         };
         self.fetching = true;
-        self.attempted = Some(self.now);
-        let (calendars, now) = (self.calendars.clone(), self.now);
-        let fetched = move || feeds::refresh(&dir, &calendars, now);
+        if fetch {
+            self.attempted = Some(self.now);
+        }
+        let (zone, now) = (self.zone.clone(), self.now);
+        let read = move || fetched(&dir, &zone, now, fetch);
         Task::perform(
             async move {
-                let fetched = tokio::task::spawn_blocking(fetched).await;
-                fetched.unwrap_or_else(|_| vec![String::from("the fetch stopped early")])
+                let read = tokio::task::spawn_blocking(read).await;
+                read.unwrap_or_else(|_| Fetched {
+                    failures: Some(vec![String::from("the fetch stopped early")]),
+                    loaded: None,
+                })
             },
-            move |failures| Message::Worklog(id, WorklogMessage::Fetched(Arc::new(failures))),
+            move |read| Message::Worklog(id, WorklogMessage::Fetched(Arc::new(read))),
         )
+    }
+
+    /// Takes in what was read. The first reading may show that the copies
+    /// are old, and then they are fetched.
+    fn take_calendars(&mut self, id: u64, read: Fetched) -> Task<Message> {
+        self.fetching = false;
+        if let Some(loaded) = read.loaded {
+            self.refused = loaded.refused;
+            self.any_calendar = !loaded.calendars.is_empty();
+            self.feeds = loaded.feeds;
+            self.gaps = loaded.gaps;
+            self.agenda();
+        }
+        match read.failures {
+            Some(failures) => {
+                self.failures = failures;
+                Task::none()
+            }
+            None => self.fetch_if_old(id),
+        }
     }
 
     /// Reads the menu-bar timer's log and keeps each session that is not
@@ -494,18 +524,12 @@ impl WorklogPane {
             WorklogMessage::Plan(minutes) => self.keep(self.plan(minutes)),
             WorklogMessage::Done(id) => self.keep(self.log.done(id, self.now)),
             WorklogMessage::RefreshCalendars => {
-                self.read_calendars();
-                self.attempted = None;
-                self.feeds
-                    .iter_mut()
-                    .for_each(|cached| cached.fetched = None);
-                task = self.fetch_if_old(id);
-                self.read_calendars();
+                if !self.fetching {
+                    task = self.calendars(id, true);
+                }
             }
-            WorklogMessage::Fetched(failures) => {
-                self.fetching = false;
-                self.failures = failures.to_vec();
-                self.read_calendars();
+            WorklogMessage::Fetched(read) => {
+                task = self.take_calendars(id, Arc::unwrap_or_clone(read));
             }
             WorklogMessage::Project(project) => self.project = project,
             WorklogMessage::DayPlan(message) => self.plan_message(message),
@@ -686,7 +710,7 @@ impl WorklogPane {
         let mut notes = column![].spacing(space::XXS);
         if let Some(refused) = &self.refused {
             notes = notes.push(meta(format!("Calendars are off: {refused}.")));
-        } else if self.calendars.is_empty() {
+        } else if !self.any_calendar && !self.fetching {
             let how = "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md.";
             notes = notes.push(meta(how));
         }
@@ -728,6 +752,12 @@ impl WorklogPane {
         if zones > 0 {
             notes = notes.push(meta(format!(
                 "Events in another time zone, not converted: {zones}. Each is drawn at its own clock time and names its zone."
+            )));
+        }
+        if !self.crowded.is_empty() {
+            let names = self.crowded.join(", ");
+            notes = notes.push(meta(format!(
+                "This day is full. At most {MOST_A_DAY} events of one calendar are drawn: {names}."
             )));
         }
         if starts > 0 {
@@ -1077,6 +1107,13 @@ BEGIN:VEVENT\nSUMMARY:Bank holiday\nDTSTART;VALUE=DATE:20260303\nEND:VEVENT\n\
 BEGIN:VEVENT\nSUMMARY:Rent due\nDTSTART;VALUE=DATE:20260302\nRRULE:FREQ=MONTHLY\nEND:VEVENT\n\
 END:VCALENDAR\n";
 
+    /// Does what the window does off its thread.
+    fn read(pane: &mut WorklogPane, fetch: bool) {
+        let dir = pane.dir.clone().unwrap();
+        let read = fetched(&dir, &pane.zone, pane.now, fetch);
+        let _ = pane.update(PANE, WorklogMessage::Fetched(Arc::new(read)));
+    }
+
     /// Names a made-up calendar in the pane's settings and fetches it from
     /// a file in the pane's own folder, as the window does off its thread.
     fn fetch(pane: &mut WorklogPane) {
@@ -1085,9 +1122,7 @@ END:VCALENDAR\n";
         let link = format!("file://{}/made-up.ics", dir.display());
         let settings = format!("[[calendars]]\nname = \"Work\"\nurl = \"{link}\"\n");
         std::fs::write(dir.join("settings.toml"), settings).unwrap();
-        pane.read_calendars();
-        let failures = feeds::refresh(&dir, &pane.calendars, pane.now);
-        let _ = pane.update(PANE, WorklogMessage::Fetched(Arc::new(failures)));
+        read(pane, true);
     }
 
     #[test]
@@ -1125,6 +1160,35 @@ END:VCALENDAR\n";
     }
 
     #[test]
+    fn opening_the_pane_waits_for_no_calendar_and_a_crash_takes_none_away() {
+        let mut old = pane("threads");
+        fetch(&mut old);
+        let (dir, now) = (old.dir.clone(), Some(MONDAY));
+        let mut pane = WorklogPane::open(dir.clone(), Zone::fixed("UTC", 0), now);
+        assert!(pane.feeds.is_empty(), "nothing was read yet");
+        read(&mut pane, false);
+        assert!(shows(&pane, "Stand-up") && !pane.fetching, "a fresh copy");
+        let stopped = Fetched {
+            failures: Some(vec![String::from("the fetch stopped early")]),
+            loaded: None,
+        };
+        let _ = pane.update(PANE, WorklogMessage::Fetched(Arc::new(stopped)));
+        assert!(shows(&pane, "Stand-up"));
+
+        // A day with more than can be drawn says so.
+        let event = "BEGIN:VEVENT\nSUMMARY:Busy\nDTSTART;VALUE=DATE:20260302\nEND:VEVENT\n";
+        let busy = format!("BEGIN:VCALENDAR\n{}END:VCALENDAR\n", event.repeat(300));
+        let dir = dir.unwrap();
+        std::fs::write(dir.join("made-up.ics"), busy).unwrap();
+        read(&mut pane, true);
+        assert!(shows(
+            &pane,
+            "This day is full. At most 200 events of one calendar are drawn: Work."
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_failed_fetch_keeps_the_last_copy_and_no_note_holds_the_link() {
         let mut pane = pane("offline");
         fetch(&mut pane);
@@ -1132,8 +1196,9 @@ END:VCALENDAR\n";
         // The source goes away. An hour later the copy is old.
         std::fs::remove_file(dir.join("made-up.ics")).unwrap();
         pane.fixed = Some(MONDAY + 3600);
-        let failures = feeds::refresh(&dir, &pane.calendars, MONDAY + 3600);
-        let _ = pane.update(PANE, WorklogMessage::Fetched(Arc::new(failures)));
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+        assert!(pane.fetching, "an old copy is fetched again");
+        read(&mut pane, true);
         assert!(shows(
             &pane,
             "Not fetched: Work: the file could not be read. The last good copy is shown."
@@ -1149,6 +1214,8 @@ END:VCALENDAR\n";
         );
         std::fs::write(dir.join("settings.toml"), broken).unwrap();
         let _ = pane.update(PANE, WorklogMessage::RefreshCalendars);
+        assert!(pane.fetching && shows(&pane, "Stand-up"));
+        read(&mut pane, true);
         assert!(shows(
             &pane,
             "Calendars are off: settings.toml is not valid TOML near line 3."
