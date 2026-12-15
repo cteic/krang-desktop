@@ -279,7 +279,7 @@ scene reviews-branch - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-
 scene reviews-review - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-review $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
-scene work-start work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
 
 # The same screens in a window under 900 points wide, where the rail
 # becomes a bar across the top.
