@@ -219,7 +219,11 @@ fn write(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 fn read(file: &Path) -> Option<Saved> {
     let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str(&text).ok()
+    let mut saved: Saved = serde_json::from_str(&text).ok()?;
+    if saved.title.trim().is_empty() {
+        saved.title = title_of(&saved.transcript, None);
+    }
+    Some(saved)
 }
 
 /// The conversation with this id. A missing or unreadable file is none.
@@ -284,7 +288,178 @@ pub fn save(dir: &Path, saved: &Saved) -> std::io::Result<Option<Saved>> {
     std::fs::create_dir_all(chats_dir(dir))?;
     let json = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     write(&file, &json)?;
+    refresh(dir);
     Ok(Some(record))
+}
+
+/// A conversation as the list shows it: everything but what was said.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub named: bool,
+    #[serde(default)]
+    pub agent: Agent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub trusted: bool,
+    #[serde(default)]
+    pub local_only: bool,
+    #[serde(default)]
+    pub created: u64,
+    #[serde(default)]
+    pub updated: u64,
+    #[serde(default)]
+    pub turns: usize,
+}
+
+impl Saved {
+    pub fn entry(&self) -> Entry {
+        Entry {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            named: self.named,
+            agent: self.agent,
+            model: self.model.clone(),
+            directory: self.directory.clone(),
+            project: self.project.clone(),
+            mode: self.mode,
+            trusted: self.trusted,
+            local_only: self.local_only,
+            created: self.created,
+            updated: self.updated,
+            turns: self.turns,
+        }
+    }
+}
+
+const INDEX_VERSION: u32 = 1;
+
+/// The list's own file, `index.json`: one row per conversation file, so
+/// listing a thousand conversations reads one file and not a thousand.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Index {
+    version: u32,
+    rows: Vec<Row>,
+}
+
+/// What the index knows of one file. The size and time say whether the
+/// file has changed since the row was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Row {
+    id: String,
+    size: u64,
+    /// When the file was last written, in nanoseconds since 1970.
+    modified: u64,
+    /// None for a file that could not be read. The row stays, so the file
+    /// is not read again on every listing.
+    #[serde(default)]
+    entry: Option<Entry>,
+}
+
+fn index_file(dir: &Path) -> PathBuf {
+    chats_dir(dir).join("index.json")
+}
+
+/// Every conversation file in the folder: its id, size and time written.
+fn scan(dir: &Path) -> Vec<(String, u64, u64)> {
+    let Ok(folder) = std::fs::read_dir(chats_dir(dir)) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for file in folder.flatten() {
+        let path = file.path();
+        let id = path.file_stem().and_then(|stem| stem.to_str());
+        let Some(id) = id.filter(|id| valid_id(id)) else {
+            continue;
+        };
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Some(about) = file.metadata().ok().filter(|about| about.is_file()) else {
+            continue;
+        };
+        let modified = about
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |since| since.as_nanos());
+        let modified = u64::try_from(modified).unwrap_or(u64::MAX);
+        found.push((id.to_string(), about.len(), modified));
+    }
+    found.sort();
+    found
+}
+
+/// The index brought into line with the files, and written back when it
+/// was missing, unreadable or out of date. Only files that are new or
+/// changed are read. The caller holds the lock.
+fn refresh(dir: &Path) -> Vec<Row> {
+    let known: Vec<Row> = std::fs::read_to_string(index_file(dir))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Index>(&text).ok())
+        .filter(|index| index.version == INDEX_VERSION)
+        .map(|index| index.rows)
+        .unwrap_or_default();
+    let mut rows = Vec::new();
+    for (id, size, modified) in scan(dir) {
+        let same = |row: &&Row| row.id == id && row.size == size && row.modified == modified;
+        let row = known.iter().find(same).cloned().unwrap_or_else(|| Row {
+            entry: read(&chat_file(dir, &id)).map(|mut saved| {
+                saved.id.clone_from(&id);
+                saved.entry()
+            }),
+            id,
+            size,
+            modified,
+        });
+        rows.push(row);
+    }
+    if rows != known && chats_dir(dir).is_dir() {
+        let index = Index {
+            version: INDEX_VERSION,
+            rows: rows.clone(),
+        };
+        // A list that could not be written is built again next time.
+        if let Ok(json) = serde_json::to_vec(&index) {
+            let _ = write(&index_file(dir), &json);
+        }
+    }
+    rows
+}
+
+/// Every saved conversation, the most recently changed first. A file that
+/// cannot be read is left out and the rest are still listed.
+pub fn list(dir: &Path) -> Vec<Entry> {
+    let _guard = lock();
+    let mut entries: Vec<Entry> = refresh(dir)
+        .into_iter()
+        .filter_map(|row| row.entry)
+        .collect();
+    entries.sort_by(|a, b| {
+        b.updated
+            .cmp(&a.updated)
+            .then(b.created.cmp(&a.created))
+            .then(a.id.cmp(&b.id))
+    });
+    entries
+}
+
+/// The conversations of one project, given as its folder or its name.
+pub fn list_for(dir: &Path, project: &str) -> Vec<Entry> {
+    let name = name_of(project);
+    let mut entries = list(dir);
+    entries.retain(|entry| entry.project.as_deref() == Some(name.as_str()));
+    entries
 }
 
 #[cfg(test)]
@@ -534,5 +709,145 @@ mod tests {
             kind: PaneKind::Usage,
         };
         assert_eq!(Saved::of("c-1", &web, None, false, 50), None);
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::tests::{chat, temp};
+    use super::*;
+
+    fn titles(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.title.as_str()).collect()
+    }
+
+    fn rows(dir: &Path) -> Vec<Row> {
+        std::fs::read_to_string(index_file(dir))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Index>(&text).ok())
+            .map(|index| index.rows)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_list_is_newest_first_and_holds_no_transcript() {
+        let dir = temp("list");
+        assert_eq!(list(&dir), []);
+        assert!(!dir.exists());
+        for (id, first, at) in [
+            ("c-1", "oldest", 100),
+            ("c-2", "newest", 300),
+            ("c-3", "middle", 200),
+        ] {
+            assert!(save(&dir, &chat(id, first, at)).is_ok());
+        }
+        let entries = list(&dir);
+        assert_eq!(titles(&entries), ["newest", "middle", "oldest"]);
+        assert_eq!(
+            Some(&entries[0]),
+            load(&dir, "c-2").map(|saved| saved.entry()).as_ref()
+        );
+        let index = std::fs::read_to_string(index_file(&dir)).unwrap_or_default();
+        assert!(index.contains("newest") && !index.contains("A reply."));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_saves_of_one_id_leave_one_file_and_one_row() {
+        let dir = temp("one-row");
+        assert!(save(&dir, &chat("c-1", "first", 100)).is_ok());
+        let mut again = chat("c-1", "first", 200);
+        again.transcript.send("more".into());
+        assert!(save(&dir, &again).is_ok());
+        let files = scan(&dir);
+        assert_eq!(files.len(), 1);
+        assert_eq!(rows(&dir).len(), 1);
+        let entries = list(&dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].updated, entries[0].turns), (200, 2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_missing_or_broken_index_is_built_again_from_the_files() {
+        let dir = temp("rebuild");
+        assert!(save(&dir, &chat("c-1", "one", 100)).is_ok());
+        assert!(save(&dir, &chat("c-2", "two", 200)).is_ok());
+        let before = list(&dir);
+        assert!(std::fs::remove_file(index_file(&dir)).is_ok());
+        assert_eq!(list(&dir), before);
+        assert_eq!(rows(&dir).len(), 2);
+        for junk in ["{not json", r#"{"version":99,"rows":[]}"#] {
+            let _ = std::fs::write(index_file(&dir), junk);
+            assert_eq!(list(&dir), before, "{junk}");
+            assert_eq!(rows(&dir).len(), 2, "{junk}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stale_index_catches_up_with_the_files() {
+        let dir = temp("stale");
+        assert!(save(&dir, &chat("c-1", "one", 100)).is_ok());
+        assert_eq!(titles(&list(&dir)), ["one"]);
+        // Another window wrote a file, changed one and then removed one.
+        let other = serde_json::to_string(&chat("c-2", "two", 200)).unwrap_or_default();
+        let _ = std::fs::write(chat_file(&dir, "c-2"), other);
+        assert_eq!(titles(&list(&dir)), ["two", "one"]);
+        let mut changed = chat("c-1", "one", 300);
+        changed.title = String::from("one, with a longer title");
+        let changed = serde_json::to_string(&changed).unwrap_or_default();
+        let _ = std::fs::write(chat_file(&dir, "c-1"), changed);
+        assert_eq!(titles(&list(&dir)), ["one, with a longer title", "two"]);
+        let _ = std::fs::remove_file(chat_file(&dir, "c-2"));
+        assert_eq!(titles(&list(&dir)), ["one, with a longer title"]);
+        assert_eq!(rows(&dir).len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_corrupt_file_is_skipped_and_the_rest_are_listed() {
+        let dir = temp("corrupt");
+        assert!(save(&dir, &chat("c-1", "one", 100)).is_ok());
+        assert!(save(&dir, &chat("c-3", "three", 300)).is_ok());
+        let _ = std::fs::write(chat_file(&dir, "c-2"), "{\"id\":\"c-2\",\"transcr");
+        // Files that are not conversations are not listed either.
+        let _ = std::fs::write(chats_dir(&dir).join("notes.txt"), "hello");
+        let _ = std::fs::write(chats_dir(&dir).join("c-4.json.tmp"), "{}");
+        assert_eq!(titles(&list(&dir)), ["three", "one"]);
+        assert_eq!(load(&dir, "c-2"), None);
+        // The index remembers the bad file, so it is not read every time.
+        let bad: Vec<Row> = rows(&dir)
+            .into_iter()
+            .filter(|row| row.entry.is_none())
+            .collect();
+        assert_eq!(bad.len(), 1);
+        assert_eq!(bad[0].id, "c-2");
+        // Saving goes on working beside it, and a mended file comes back.
+        assert!(save(&dir, &chat("c-5", "five", 500)).is_ok());
+        assert_eq!(titles(&list(&dir)), ["five", "three", "one"]);
+        let mended = serde_json::to_string(&chat("c-2", "two", 200)).unwrap_or_default();
+        let _ = std::fs::write(chat_file(&dir, "c-2"), mended);
+        assert_eq!(titles(&list(&dir)), ["five", "three", "two", "one"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_project_lists_only_its_own_conversations() {
+        let dir = temp("project");
+        for (id, project, at) in [
+            ("c-1", Some("tonnta"), 100),
+            ("c-2", Some("siopa"), 200),
+            ("c-3", None, 300),
+            ("c-4", Some("tonnta"), 400),
+        ] {
+            let mut saved = chat(id, id, at);
+            saved.project = project.map(String::from);
+            assert!(save(&dir, &saved).is_ok());
+        }
+        assert_eq!(titles(&list_for(&dir, "tonnta")), ["c-4", "c-1"]);
+        assert_eq!(titles(&list_for(&dir, "/Users/demo/src/siopa")), ["c-2"]);
+        assert_eq!(list_for(&dir, "eile"), []);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
