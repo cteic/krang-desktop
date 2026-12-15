@@ -395,19 +395,47 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 
 ## Checking the look
 
-`scripts/visual-check.sh` draws six screens in dark and light with made-up
+Four layers check the window. Each catches what the one before cannot.
+
+| Layer | Run it with | What it catches | What it cannot |
+| --- | --- | --- | --- |
+| Unit tests | `cargo test` | Rules with no window: parsing, sorting, which agents an issue may go to | Whether anything is on screen |
+| Simulator tests | `cargo test` | A pane laid out with no window: a text is there, a click on it sends the right message, the pane then shows the right thing | Colours, overlap, and panes that need the app running: chat, terminal, web |
+| Self-test scenarios | `KRANG_SELFTEST=<name>` on the app | The real window from start to exit: what a restart brings back, and times | What the window looks like |
+| Visual check | `scripts/visual-check.sh` | What the real window draws, in dark and light, wide and narrow | Typed text in a message box, web views, and it needs a GUI session |
+
+The simulator tests use iced's own test crate, `iced_test`, as a
+dev-dependency. They live beside the code in `src/app/work.rs` and
+`src/app/usage.rs`, find a widget by its exact words and click its middle.
+Two more are marked `#[ignore]` and run only when asked:
+
+- `KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored whole_window` builds
+  the real window state, lays the whole window out and clicks a button in
+  the rail. It opens the `kd` socket, so it must not run on your own state
+  folder.
+- `cargo test -- --ignored kept_picture` compares the work pane with the
+  pictures in `tests/snapshots`, pixel for pixel. A picture is only right
+  for the renderer and fonts that drew it, so this is not run in CI.
+
+`scripts/visual-check.sh` draws nine screens in dark and light with made-up
 data and compares each with the picture kept in `tests/visual`. The app
 draws its own window to a file, so the check needs a GUI session and no
 screen recording permission.
 
-- A scene fails when more than 0.02% of its pixels change by more than a
-  small step. Its new picture stays in `target/visual`.
+- A scene fails when more than 0.05% of its pixels change by more than a
+  small step. `KRANG_VISUAL_LIMIT` sets another share. Its new picture
+  stays in `target/visual`.
 - After a change you meant, run `scripts/visual-check.sh --update`, look at
   the pictures, and commit them with the change.
 - Scenes: an empty chat, a chat with a reply, code and a failure, the
-  palette, the work pane, an open issue, and a chat started from an issue.
+  palette, the work pane, an open issue, a chat started from an issue, the
+  chat and the open issue again in a window 820 points wide, and three
+  projects in the rail.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
+- Keep the pointer off the window while it runs: a row under the pointer
+  is drawn as hovered. The text cursor blinks, and can change 22 pixels of
+  a chat scene. That is under the limit.
 
 ## The usage pane
 

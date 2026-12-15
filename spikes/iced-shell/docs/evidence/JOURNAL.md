@@ -487,3 +487,61 @@ Not verified: search and listing on a slow or network disk, more than
 1,000 conversations, and two windows saving at the same moment. Two saves
 inside one window take turns. Two windows each mend the index from the
 files, which is not tested.
+
+## 2026-12-15: iced's own test crate, tried
+
+The entry above left `iced_test` untried. It is now a dev-dependency at
+0.14.0 and it works with this app. Adding it put two packages in the lock
+file: `iced_test` and `iced_selector`.
+
+What it is: a `Simulator` lays one view out with no window, finds a widget
+by its exact text, clicks its middle and hands back the messages the click
+sent. It can also draw the view to a picture. An `Emulator` runs a whole
+program with its tasks. That one was not tried: this app builds its program
+inside `app::run` and does not hand it out.
+
+| Question | Answer | How it was checked |
+| --- | --- | --- |
+| Does it build with the vendored `iced_winit` and `iced_graphics`? | Yes | `cargo test`: 233 passed, 2 ignored |
+| Can a pane be tested without the window? | Yes: 7 tests on the work pane, 3 on the usage pane | each clicks or finds text in `WorkPane::view` or `UsagePane::view` |
+| Can the whole window be laid out? | Yes, from a module under `app`, which may call `App::boot`, `update` and `view` | one ignored test clicks Add pane and finds the palette's commands |
+| Why is that test ignored? | Starting the app opens the `kd` socket in the state folder, and a test cannot name another folder without changing the process environment | read in `App::boot` |
+| Are its pictures the same from run to run? | Yes on this Mac: the same bytes in 7 runs with the wgpu renderer and 3 with tiny-skia | `Snapshot::matches_image` |
+| Are they the same on the CI runner? | Unverified | the picture test is ignored for that reason |
+
+Limits found by reading its source. A picture is compared byte for byte,
+with no leeway. A missing picture is written and counted as a pass, so the
+test here fails when a new file appears. The file name carries the
+renderer, so a runner with no GPU would look for a tiny-skia picture that
+is not kept. Native web views are not widgets and never appear. Tasks do
+not run in a `Simulator`, so a reply from an agent or the tracker has to be
+given to `update` by hand.
+
+The visual check grew from six scenes to nine, and its limit went from
+0.5% to 0.05% of pixels.
+
+| Check | Result |
+| --- | --- |
+| 18 pictures, two runs in a row after `--update` | 0.000% on all 18, both runs |
+| The list of projects, tried as a tenth scene | 0.002% on 3 of 4 pictures: the text cursor. Dropped |
+| First try at the projects scene | 0.17% to 0.30%, and it passed the old 0.5% limit. The temp folder's random name was on screen, because macOS spells that folder two ways and the app only shortens a path under the home folder when the spelling matches |
+| `--update` with the pointer over the window | one kept picture changed: a row was drawn as hovered. Not kept |
+| `--update`, the chat with turns, light | 22 pixels changed: the text cursor. Not kept |
+
+Session timing, with `KRANG_SELFTEST=session` and the stand-in agent. These
+are the app's own overhead plus the start of a shell script. They say
+nothing about a provider. The machine was busy with other builds, at a
+load average over 300, so the spread is wide.
+
+| Measure | Median of 5 | Runs |
+| --- | --- | --- |
+| New chat, Send to first agent event | 58.5 ms | 50.4 57.7 72.4 58.5 86.1 |
+| Resumed chat, Send to first agent event | 58.4 ms | 50.2 101.4 54.8 88.5 58.4 |
+| Chat after a restart | 4 of 4 items back, session id kept, the same session resumed 5 times | |
+
+The stand-in prints its whole reply at once, so Send to the end of the turn
+is the same figure. The test looks at the chat once a millisecond.
+
+Not done: a timing against a real provider, and any simulator test of the
+chat pane. An existing test, `vault::index::tests::a_walk_stops_at_its_limits`,
+failed once in five full runs and passed alone. Not looked into.
