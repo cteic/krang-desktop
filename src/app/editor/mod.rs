@@ -15,6 +15,8 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding, Task};
 
+use crate::documents::{link, shelf};
+use crate::files::kind::Kind;
 use crate::shell::layout::EditorMode;
 use crate::style::{self, Mode, measure, size, space};
 use crate::vault::frontmatter::{self, Frontmatter, Value};
@@ -104,6 +106,8 @@ pub struct EditorPane {
     conflict: Option<disk::Conflict>,
     preview: markdown::Content,
     preview_stale: bool,
+    /// Where the pictures of the preview are on disk, by their links.
+    images: HashMap<String, PathBuf>,
     front: Frontmatter,
     drafts: HashMap<String, String>,
     generation: u64,
@@ -148,6 +152,7 @@ impl EditorPane {
             conflict: None,
             preview: markdown::Content::new(),
             preview_stale: false,
+            images: HashMap::new(),
             front: Frontmatter::default(),
             drafts: HashMap::new(),
             generation: 0,
@@ -241,6 +246,10 @@ impl EditorPane {
         if self.dirty && self.save_now().is_none() {
             return Task::none();
         }
+        if shelf::leaves(&self.root, path) {
+            self.error = Some(format!("{path} leads out of this folder"));
+            return Task::none();
+        }
         match std::fs::read_to_string(self.absolute(path)) {
             Ok(text) => {
                 self.size = text.len();
@@ -277,7 +286,29 @@ impl EditorPane {
     fn refresh_preview(&mut self, text: &str) {
         if self.mode != EditorMode::Edit && self.preview_stale {
             self.preview = markdown::Content::parse(&preview_source(text));
+            let links = self.preview.images().iter();
+            self.images = links
+                .filter_map(|link| Some((link.clone(), self.picture(link)?)))
+                .collect();
             self.preview_stale = false;
+        }
+    }
+
+    /// The picture a link names, when it is a file inside the pane's folder.
+    /// A picture on the web is never fetched.
+    fn picture(&self, url: &str) -> Option<PathBuf> {
+        let open = |path: &str| {
+            let picture = shelf::resolve(&self.root, path).ok()?;
+            let name = picture.file_name()?.to_string_lossy().into_owned();
+            (Kind::of(&name) == Kind::Image && picture.is_file()).then_some(picture)
+        };
+        if let Some(name) = url.strip_prefix(VAULT_SCHEME) {
+            let name = decode(name);
+            return open(&name).or_else(|| find_attachment(&self.root, &name));
+        }
+        match link::read(&self.root, self.path.as_deref()?, url) {
+            link::Link::File(path) => open(&path),
+            _ => None,
         }
     }
 
@@ -447,6 +478,20 @@ impl EditorPane {
                 .map(String::from)
                 .collect();
             switcher.selected = 0;
+        }
+    }
+
+    /// The file a message would open, when it opens one from a list. The
+    /// window looks here first, because a web page belongs in a web pane.
+    pub fn chosen(&self, message: &EditorMessage) -> Option<String> {
+        match message {
+            EditorMessage::Open(path) | EditorMessage::SearchOpen(path, _) => Some(path.clone()),
+            EditorMessage::SwitcherOpen(choice) => {
+                let switcher = self.switcher.as_ref()?;
+                let choice = choice.unwrap_or(switcher.selected);
+                switcher.items.get(choice).cloned()
+            }
+            _ => None,
         }
     }
 
@@ -1102,7 +1147,7 @@ impl EditorPane {
         editor_column = editor_column.push(editor_stack);
 
         let viewer = VaultViewer {
-            root: &self.root,
+            images: &self.images,
             focused,
         };
         let blocks = self.preview.items();
@@ -1246,22 +1291,14 @@ fn mode_button(
         .into()
 }
 
-/// What a link in the preview points at.
-pub enum PreviewTarget {
-    Note(String),
-    External(String),
-}
-
-pub fn preview_target(url: &str) -> PreviewTarget {
-    match url.strip_prefix(WIKI_SCHEME) {
-        Some(target) => PreviewTarget::Note(decode(target)),
-        None => PreviewTarget::External(url.to_string()),
-    }
+/// The note a wikilink in the preview names.
+pub fn wiki_target(url: &str) -> Option<String> {
+    url.strip_prefix(WIKI_SCHEME).map(decode)
 }
 
 /// Draws the preview's images from the vault's own files.
 struct VaultViewer<'a> {
-    root: &'a Path,
+    images: &'a HashMap<String, PathBuf>,
     /// Whether the pane is focused, which decides what a well stands on.
     focused: bool,
 }
@@ -1306,17 +1343,8 @@ impl<'a> markdown::Viewer<'a, String> for VaultViewer<'a> {
         _title: &'a str,
         alt: &markdown::Text,
     ) -> Element<'a, String> {
-        let path = url.strip_prefix(VAULT_SCHEME).map(|name| {
-            let name = decode(name);
-            let direct = self.root.join(&name);
-            if direct.exists() {
-                direct
-            } else {
-                find_attachment(self.root, &name).unwrap_or(direct)
-            }
-        });
-        match path {
-            Some(path) if path.exists() => image(image::Handle::from_path(path))
+        match self.images.get(url.as_str()) {
+            Some(path) => image(image::Handle::from_path(path))
                 .width(Length::Shrink)
                 .into(),
             _ => text(format!(
@@ -1333,19 +1361,26 @@ impl<'a> markdown::Viewer<'a, String> for VaultViewer<'a> {
     }
 }
 
-/// An embed names a file by name alone; Obsidian finds it anywhere in the vault.
+/// How many folders are searched for a picture that is named alone.
+const ATTACHMENT_FOLDERS: usize = 5_000;
+
+/// An embed names a file by name alone; Obsidian finds it anywhere in the
+/// vault. A link is not followed, so the search stays in the folder.
 fn find_attachment(root: &Path, name: &str) -> Option<PathBuf> {
     let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).ok()?.flatten() {
-            let path = entry.path();
-            if entry.file_name().to_string_lossy().starts_with('.') {
+    for _ in 0..ATTACHMENT_FOLDERS {
+        for entry in std::fs::read_dir(pending.pop()?).ok()?.flatten() {
+            let found = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if found.starts_with('.') {
                 continue;
             }
-            if path.is_dir() {
-                pending.push(path);
-            } else if entry.file_name().to_string_lossy() == name {
-                return Some(path);
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() && found == name {
+                return Some(entry.path());
             }
         }
     }

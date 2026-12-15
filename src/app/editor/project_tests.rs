@@ -113,6 +113,19 @@ fn a_document_opens_rendered_and_one_press_edits_it_and_goes_back() {
 }
 
 #[test]
+fn the_quick_list_holds_web_pages_and_hands_them_to_the_window() {
+    let mut fixture = project("quick");
+    let _ = fixture.pane.open_switcher(PANE, Some(&fixture.index));
+    let query = EditorMessage::SwitcherQuery("report".into());
+    let _ = fixture.pane.update(PANE, query, Some(&fixture.index));
+    let chosen = fixture.pane.chosen(&EditorMessage::SwitcherOpen(None));
+    assert_eq!(chosen.as_deref(), Some("docs/report.html"));
+    let open = EditorMessage::Open("PLAN.md".into());
+    assert_eq!(fixture.pane.chosen(&open).as_deref(), Some("PLAN.md"));
+    assert_eq!(fixture.pane.chosen(&EditorMessage::FindNext), None);
+}
+
+#[test]
 fn code_is_never_drawn_as_a_note() {
     let mut fixture = project("code");
     let _ = fixture.pane.open("src/lamp.rs");
@@ -121,4 +134,36 @@ fn code_is_never_drawn_as_a_note() {
     // The next note is read again, not edited.
     let _ = fixture.pane.open("PLAN.md");
     assert_eq!(fixture.pane.shown(), EditorMode::Preview);
+}
+
+#[test]
+fn nothing_opens_from_outside_the_folder() {
+    let mut fixture = project("outside");
+    let outside = fixture.pane.root.with_extension("outside.md");
+    std::fs::write(&outside, "elsewhere\n").unwrap();
+    let name = outside.file_name().unwrap().to_string_lossy().into_owned();
+    let _ = fixture.pane.open(&format!("../{name}"));
+    assert_eq!(fixture.pane.path, None);
+    assert!(fixture.shows(&format!("../{name} leads out of this folder")));
+    let _ = std::fs::remove_file(outside);
+}
+
+#[test]
+fn only_a_picture_inside_the_folder_is_drawn() {
+    let mut fixture = project("pictures");
+    let root = fixture.pane.root.clone();
+    std::fs::write(root.join("docs/lamp.png"), "made up").unwrap();
+    std::fs::write(root.with_extension("png"), "made up").unwrap();
+    let outside = format!("../../{}.png", root.file_name().unwrap().display());
+    let note = format!("![a](lamp.png) ![b]({outside}) ![c](https://example.org/c.png)\n");
+    std::fs::write(root.join("docs/steps.md"), note).unwrap();
+    let _ = fixture.pane.open("docs/steps.md");
+    let drawn: Vec<(&str, &PathBuf)> = fixture
+        .pane
+        .images
+        .iter()
+        .map(|(link, path)| (link.as_str(), path))
+        .collect();
+    assert_eq!(drawn, [("lamp.png", &root.join("docs/lamp.png"))]);
+    let _ = std::fs::remove_file(root.with_extension("png"));
 }

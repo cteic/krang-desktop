@@ -57,7 +57,7 @@ use crate::web::host::{self, ParentWindow, WebEvent, WebHost};
 
 use chat::{ChatMessage, ChatPane};
 use dashboard::{DashboardMessage, DashboardPane};
-use editor::{EditorMessage, EditorPane, PreviewTarget};
+use editor::{EditorMessage, EditorPane};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
@@ -1199,30 +1199,7 @@ impl App {
         let ids = leaf_ids(&self.tabs[tab].grid, self.tabs[tab].grid.layout());
         let address = path.to_string_lossy().into_owned();
         match Kind::of(&name).opens() {
-            Opens::Web => {
-                let web = ids.into_iter().find(|id| {
-                    matches!(
-                        self.panes.get(id).map(|pane| &pane.body),
-                        Some(Body::Web(_))
-                    )
-                });
-                match web {
-                    Some(id) => Task::batch([
-                        self.web_message(id, WebMessage::Address(address)),
-                        self.web_message(id, WebMessage::Go),
-                        self.focus_id(id),
-                    ]),
-                    None => self.split_beside(
-                        from,
-                        PaneSpec {
-                            title: None,
-                            kind: PaneKind::Web { url: address },
-                        },
-                        false,
-                        true,
-                    ),
-                }
-            }
+            Opens::Web => self.show_page(from, address),
             Opens::Editor => {
                 let editor = ids.into_iter().find(|id| {
                     matches!(
@@ -2359,6 +2336,9 @@ impl App {
         };
         let path = match index.resolve(target) {
             Some(note) => note.path.clone(),
+            None if index.shelf.is_some() => {
+                return self.say(format!("No document named {target}"));
+            }
             None => {
                 let name = target
                     .trim()
@@ -3081,13 +3061,15 @@ impl App {
             return self.follow(id, &target);
         }
         if let EditorMessage::PreviewLink(url) = &message {
-            return match editor::preview_target(url) {
-                PreviewTarget::Note(target) => self.follow(id, &target),
-                PreviewTarget::External(url) => {
-                    let _ = open::that_detached(url);
-                    Task::none()
-                }
-            };
+            let url = url.clone();
+            return self.document_link(id, &url);
+        }
+        let page = match self.panes.get(&id).map(|pane| &pane.body) {
+            Some(Body::Editor(editor)) => editor.chosen(&message),
+            _ => None,
+        };
+        if let Some(page) = page.filter(|page| Kind::of(page).opens() == Opens::Web) {
+            return self.document_chosen(id, &page);
         }
         let Some(Pane {
             body: Body::Editor(editor),
