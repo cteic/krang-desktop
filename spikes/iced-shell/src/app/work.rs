@@ -8,6 +8,7 @@ use iced::{Element, Length, Padding, Task};
 
 use crate::chat::Agent;
 use crate::shell::projects::name_of;
+use crate::shell::worktree::Place;
 use crate::style::{self, size, space};
 use crate::work::{self, Issue, Readiness};
 
@@ -23,6 +24,8 @@ pub enum WorkMessage {
     Everything(bool),
     /// Open a chat on this agent with the issue as its first message.
     Start(String, Agent),
+    /// The worktree for a started issue was made, or could not be.
+    Placed(String, Agent, Arc<Result<Place, String>>),
 }
 
 pub struct WorkPane {
@@ -33,6 +36,8 @@ pub struct WorkPane {
     error: Option<String>,
     loading: bool,
     selected: Option<String>,
+    /// The issue whose worktree is being made now.
+    starting: Option<String>,
 }
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -48,6 +53,7 @@ impl WorkPane {
             error: None,
             loading: true,
             selected: None,
+            starting: None,
         };
         (pane, load(id))
     }
@@ -93,8 +99,10 @@ impl WorkPane {
                 self.selected = (!open).then_some(issue);
             }
             WorkMessage::Everything(everything) => self.everything = everything,
-            // The window opens the chat, see `App::work`.
-            WorkMessage::Start(..) => {}
+            // The window makes the worktree and opens the chat, see
+            // `App::work`.
+            WorkMessage::Start(issue, _) => self.starting = Some(issue),
+            WorkMessage::Placed(..) => self.starting = None,
         }
         Task::none()
     }
@@ -138,6 +146,11 @@ impl WorkPane {
         if let Some(why) = why {
             return label(why).style(style::muted).into();
         }
+        if self.starting.is_some() {
+            return label("Making a worktree and a branch for this issue...")
+                .style(style::muted)
+                .into();
+        }
         let agents = work::agents_for(issue, available);
         let mut starts = row![].spacing(space::M);
         for agent in &agents {
@@ -155,7 +168,9 @@ impl WorkPane {
             }
             (true, false) => "Sensitive: offered only to models that run on this Mac.",
             (false, true) => "No agent is installed.",
-            (false, false) => "The chat opens read only with the issue typed in. You send it.",
+            (false, false) => {
+                "The chat opens in a new worktree on its own branch, read only, with the issue typed in. You send it."
+            }
         };
         column![starts.wrap(), label(note).style(style::muted)]
             .spacing(space::M)

@@ -36,7 +36,7 @@ def read(path):
 
 
 def main():
-    limit = float(sys.argv[3]) if len(sys.argv) > 3 else 0.5
+    limit = float(sys.argv[3]) if len(sys.argv) > 3 else 0.02
     wide, high, golden = read(sys.argv[1])
     fresh_wide, fresh_high, fresh = read(sys.argv[2])
     if (wide, high) != (fresh_wide, fresh_high):

@@ -24,6 +24,10 @@ trap 'rm -rf "$work"' EXIT
 rm -rf "$fresh"
 mkdir -p "$golden" "$fresh" "$work/home/src/demo-api/.git" "$work/home/src/tide-times/.git"
 : > "$work/home/.zshrc"
+# A real repository, so starting on an issue makes a real worktree.
+git -C "$work/home/src/demo-api" init -q -b trunk
+git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.com \
+  commit -q --allow-empty -m first
 
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1

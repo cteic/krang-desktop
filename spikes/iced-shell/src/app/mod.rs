@@ -19,6 +19,7 @@ mod work;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use alacritty_terminal::event::Event as TermSignal;
@@ -36,7 +37,7 @@ use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
 use crate::shell::projects::{self as registry, Projects};
-use crate::shell::{store, tabs};
+use crate::shell::{store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -907,21 +908,60 @@ impl App {
         else {
             return Task::none();
         };
-        let WorkMessage::Start(issue, agent) = &message else {
-            let task = pane.update(id, message);
-            self.save();
-            return task;
+        let (issue, agent, place) = match &message {
+            WorkMessage::Start(issue, agent) => (issue.clone(), *agent, None),
+            WorkMessage::Placed(issue, agent, place) => {
+                (issue.clone(), *agent, Some(place.clone()))
+            }
+            _ => {
+                let task = pane.update(id, message);
+                self.save();
+                return task;
+            }
         };
-        let Some(issue) = pane.issue(issue).cloned() else {
+        let (Some(issue), project) = (pane.issue(&issue).cloned(), pane.directory.clone()) else {
             return Task::none();
         };
-        // Checked again here: the list a button came from may be stale.
-        if !crate::work::agents_for(&issue, &self.available).contains(agent) {
+        let _ = pane.update(id, message);
+        // Checked on both steps: the list a button came from may be stale.
+        if !crate::work::agents_for(&issue, &self.available).contains(&agent) {
             return self.say(format!("{} may not be given {}", agent.label(), issue.id));
         }
+        let Some(place) = place else {
+            // Every session on an issue gets its own worktree and branch,
+            // made off the window's thread because git checks out files.
+            let (folder, title) = (
+                project.map(|folder| layout::expand_home(&folder)),
+                issue.title.clone(),
+            );
+            let name = issue.id.clone();
+            return Task::perform(
+                async move {
+                    let made = tokio::task::spawn_blocking(move || match folder {
+                        Some(folder) => {
+                            worktree::start(&folder, &name, &title, &worktree::Settings::load())
+                        }
+                        None => Err(String::from("the work pane has no project folder")),
+                    });
+                    made.await.unwrap_or_else(|error| Err(error.to_string()))
+                },
+                move |made| {
+                    Message::Work(
+                        id,
+                        WorkMessage::Placed(issue.id.clone(), agent, Arc::new(made)),
+                    )
+                },
+            );
+        };
+        // No worktree, no session: an agent never starts in the project's
+        // own checkout because making its worktree failed.
+        let place = match &*place {
+            Ok(place) => place.clone(),
+            Err(error) => return self.say(format!("{} was not started: {error}", issue.id)),
+        };
         let chat = PaneKind::Chat {
-            agent: *agent,
-            directory: pane.directory.clone(),
+            agent,
+            directory: Some(place.path().to_string_lossy().into_owned()),
             mode: crate::chat::Mode::ReadOnly,
             trusted: false,
             transcript: Default::default(),
@@ -942,9 +982,18 @@ impl App {
                 chat.keep_local();
             }
             chat.draft =
-                iced::widget::text_editor::Content::with_text(&crate::work::brief(&issue, *agent));
+                iced::widget::text_editor::Content::with_text(&crate::work::brief(&issue, agent));
         }
-        task
+        let told = match &place {
+            worktree::Place::Worktree(plan) => {
+                self.say(format!("{} works on branch {}", issue.id, plan.branch))
+            }
+            worktree::Place::Folder(_) => self.say(format!(
+                "{} works in the project folder: it is not a git repository",
+                issue.id
+            )),
+        };
+        Task::batch([task, told])
     }
 
     fn files_nav(&mut self, id: u64, nav: Nav) -> Task<Message> {
@@ -2876,7 +2925,6 @@ impl App {
                 container(
                     container(style::named(kind, context))
                         .height(measure::CONTROL)
-                        .width(Length::Fill)
                         .align_y(iced::Alignment::Center)
                         .clip(true),
                 )

@@ -319,6 +319,48 @@ pub fn create(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a session on an issue works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// A new worktree on a new branch.
+    Worktree(Plan),
+    /// The folder is not a git repository, so the session works in it.
+    Folder(PathBuf),
+}
+
+impl Place {
+    pub fn path(&self) -> &Path {
+        match self {
+            Place::Worktree(plan) => &plan.path,
+            Place::Folder(path) => path,
+        }
+    }
+}
+
+/// Makes the worktree a session on an issue works in. It fetches first, so
+/// the branch starts from the newest integration branch it can reach. A
+/// failed fetch is not an error: the Mac may be offline. Any other failure
+/// is one, and no session should start in the project's own checkout then.
+pub fn start(
+    project_dir: &Path,
+    issue: &str,
+    title: &str,
+    settings: &Settings,
+) -> Result<Place, String> {
+    if main_checkout(project_dir).is_err() {
+        return Ok(Place::Folder(project_dir.to_path_buf()));
+    }
+    let _ = Command::new("git")
+        .arg("-C")
+        .arg(project_dir)
+        .args(["fetch", "--quiet", "--prune", "origin"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output();
+    let plan = plan(project_dir, &slug(Some(issue), title), settings)?;
+    create(&plan)?;
+    Ok(Place::Worktree(plan))
+}
+
 /// One working folder of a repository, as git lists it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -522,6 +564,33 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "a\n").unwrap();
         run(dir, &["add", "a.txt"]);
         run(dir, &["commit", "-q", "-m", "first"]);
+    }
+
+    #[test]
+    fn a_session_starts_in_its_own_worktree_or_in_a_plain_folder() {
+        let dir = scratch("start");
+        let settings = Settings {
+            root: Some(dir.join("trees")),
+        };
+        // A folder that is no repository is used as it is.
+        let plain = dir.join("notes");
+        std::fs::create_dir_all(&plain).unwrap();
+        let place = start(&plain, "DEMO-1", "Tidy up", &settings).unwrap();
+        assert_eq!(place, Place::Folder(plain));
+        // A repository gets a worktree on a new branch. It has no remote,
+        // so the fetch fails, and the session still starts.
+        let project = dir.join("api");
+        repo(&project);
+        let place = start(&project, "DEMO-12", "Keep blank dates", &settings).unwrap();
+        let Place::Worktree(plan) = &place else {
+            panic!("expected a worktree, got {place:?}");
+        };
+        assert_eq!(plan.branch, "feat/demo-12-keep-blank-dates");
+        assert!(place.path().join("a.txt").exists());
+        assert_ne!(place.path(), project);
+        // Starting the same issue again never reuses or overwrites it.
+        let again = start(&project, "DEMO-12", "Keep blank dates", &settings).unwrap();
+        assert_ne!(again.path(), place.path());
     }
 
     #[test]

@@ -380,7 +380,7 @@ data and compares each with the picture kept in `tests/visual`. The app
 draws its own window to a file, so the check needs a GUI session and no
 screen recording permission.
 
-- A scene fails when more than 0.5% of its pixels change by more than a
+- A scene fails when more than 0.02% of its pixels change by more than a
   small step. Its new picture stays in `target/visual`.
 - After a change you meant, run `scripts/visual-check.sh --update`, look at
   the pictures, and commit them with the change.
