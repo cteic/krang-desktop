@@ -35,12 +35,43 @@ done
 : > "$work/home/.zshrc"
 # A real repository, so starting on an issue makes a real worktree.
 git -C "$work/home/src/demo-api" init -q -b trunk
-git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.com \
-  commit -q --allow-empty -m first
+GIT_AUTHOR_DATE=2026-03-01T09:00:00Z GIT_COMMITTER_DATE=2026-03-01T09:00:00Z \
+  git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.com \
+  -c commit.gpgsign=false commit -q --allow-empty -m first
+
+# Remotes and a branch ahead of its base, for the reviews pane. The dates
+# are fixed so each commit has the same name on every run. `ledger-app`
+# is outside the two namespaces, so the app must ask nothing about it.
+demo="$work/home/src/demo-api"
+as_demo() {
+  folder=$1
+  shift
+  GIT_AUTHOR_DATE=2026-03-01T12:00:00Z GIT_COMMITTER_DATE=2026-03-01T12:00:00Z \
+    git -C "$folder" -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false "$@"
+}
+git -C "$demo" config user.name Demo
+git -C "$demo" config user.email demo@example.com
+git -C "$demo" remote add origin git@github.com:cteic/demo-api.git
+git -C "$demo" update-ref refs/remotes/origin/trunk HEAD
+git -C "$demo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+blank="$work/home/src/demo-api-worktrees/date-range"
+git -C "$demo" worktree add -q -b fix/date-range "$blank"
+mkdir -p "$blank/src/import"
+printf 'fn rows() {}\nfn blank() {}\n' > "$blank/src/import/rows.rs"
+as_demo "$blank" add . && as_demo "$blank" commit -q -m "fix(import): check the date range after the blank"
+printf '# Import format\n\nA blank date is kept.\n' > "$blank/import-format.md"
+as_demo "$blank" add . && as_demo "$blank" commit -q -m "Added notes." -m "Co-Authored-By: Other Tool <tool@example.org>"
+echo "unsaved" > "$blank/scratch.txt"
+for remote in pete-watters/tide-times acme-labs/ledger-app; do
+  rm -rf "$work/home/src/${remote#*/}/.git"
+  git -C "$work/home/src/${remote#*/}" init -q -b main
+  git -C "$work/home/src/${remote#*/}" remote add origin "git@github.com:$remote.git"
+done
 
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
+export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
 for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
 done
@@ -81,6 +112,22 @@ JSON
 {"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
 {"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
 JSON
+done
+
+# The reviews pane reads the saved projects too, at the dashboard's time.
+for scene in reviews reviews-pull reviews-branch reviews-review; do
+  for theme in dark light; do
+    state="$work/state-$scene-$theme"
+    mkdir -p "$state"
+    cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Reviews","named":true,"tree":{"pane":{"type":"reviews"}}}]}
+JSON
+    cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":3},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":2},
+{"path":"$HOME/src/ledger-app","favourite":false,"opened":1}]}
+JSON
+  done
 done
 
 cat > "$work/usage.toml" <<TOML
@@ -224,6 +271,12 @@ scene() {
 scene chat-empty chat 2 KRANG_SELFTEST_PROMPTS=' '
 scene chat-turns chat 9
 scene palette chat 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=palette
+# Before the work scenes: starting on an issue adds branches to demo-api.
+reviews="KRANG_NOW=$dashboard_now TZ=UTC"
+scene reviews - 3 KRANG_SELFTEST_PROMPTS=' ' $reviews
+scene reviews-pull - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-pull $reviews
+scene reviews-branch - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-branch $reviews
+scene reviews-review - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-review $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start

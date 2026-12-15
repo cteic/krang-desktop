@@ -35,7 +35,10 @@
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
-//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=permit`
+//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=reviews`
+//! shows the Reviews tab, `reviews-pull` opens its first pull request with
+//! a failed check, `reviews-branch` its first local branch, and
+//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
@@ -726,6 +729,32 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 // The issues have not loaded yet.
                 Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
                 None => Task::none(),
+            }
+        }
+        // Shows the Reviews tab. `reviews-pull` then opens the first pull
+        // request with a failed check, `reviews-branch` the first local
+        // branch, and `reviews-review` also reviews that branch.
+        Ok(show @ ("reviews" | "reviews-pull" | "reviews-branch" | "reviews-review")) => {
+            use super::reviews::ReviewsMessage;
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Reviews(reviews) => Some((*id, reviews.first(show != "reviews-pull"))),
+                _ => None,
+            });
+            let again = after(Duration::from_millis(200), Step::Show(number));
+            match found {
+                None if show == "reviews" => Task::done(Message::Pinned(super::Pinned::Reviews)),
+                None => Task::batch([Task::done(Message::Pinned(super::Pinned::Reviews)), again]),
+                Some(_) if show == "reviews" => Task::none(),
+                Some((id, Some(selected))) => {
+                    let send = |message| Task::done(Message::Reviews(id, message));
+                    let review = match show {
+                        "reviews-review" => send(ReviewsMessage::ConfirmReview),
+                        _ => Task::none(),
+                    };
+                    Task::batch([send(ReviewsMessage::Select(selected)), review])
+                }
+                // Nothing has loaded yet.
+                Some((_, None)) => again,
             }
         }
         Ok("switcher") => {

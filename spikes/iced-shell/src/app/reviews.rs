@@ -212,6 +212,27 @@ impl ReviewsPane {
         self.detail.as_ref()?.as_ref().ok()?.stored.as_ref()
     }
 
+    /// The first row of a kind, for the self-test: a local branch, or a
+    /// pull request with a failed check. None until it has loaded.
+    pub fn first(&self, local: bool) -> Option<Selected> {
+        self.projects.iter().find_map(|project| match local {
+            true => {
+                let branch = project.branches.as_ref().ok()?.first()?;
+                Some(Selected::Branch(
+                    project.folder.clone(),
+                    branch.name.clone(),
+                ))
+            }
+            false => {
+                let listing = project.pulls.as_ref()?.as_ref().ok()?;
+                let failed =
+                    |pull: &&crate::review::Pull| matches!(rules::ci(pull), rules::Ci::Failed(_));
+                let pull = listing.pulls.iter().find(failed)?;
+                Some(Selected::Pull(project.repo()?.slug(), pull.number))
+            }
+        })
+    }
+
     /// Every pull request that was read.
     fn pulls(&self) -> impl Iterator<Item = &crate::review::Pull> {
         let listings = self
