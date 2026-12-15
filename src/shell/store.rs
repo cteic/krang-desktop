@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use super::layout::{WORKSPACE_VERSION, Workspace};
+use super::projects::Projects;
+use super::worklog::zone::{Zone, day_text};
 
 /// `KRANG_STATE_DIR` when set, so a test run never touches the real state,
 /// or else the platform's data folder.
@@ -79,6 +81,56 @@ pub fn load(dir: &Path) -> Option<Workspace> {
     serde_json::from_str::<Workspace>(&text)
         .ok()
         .filter(|workspace| workspace.version == WORKSPACE_VERSION && !workspace.tabs.is_empty())
+}
+
+/// Moves the saved workspace and the projects out of the way when they do
+/// not read, so the next save does not replace what a person might mend.
+/// `workspace_read` is whether [`load`] gave one. Gives a line for the
+/// person for each file moved. An `Err` is a file that could not be moved:
+/// nothing may be saved in this run then.
+pub fn set_aside_unreadable(dir: &Path, workspace_read: bool) -> Result<Vec<String>, String> {
+    let mut told = Vec::new();
+    // A workspace with no tabs in it is whole, and there is nothing to keep.
+    let workspace = |text: &str| {
+        let known = |saved: &Workspace| saved.version == WORKSPACE_VERSION;
+        serde_json::from_str::<Workspace>(text).is_ok_and(|saved| known(&saved))
+    };
+    if !workspace_read {
+        let what = "The saved tabs could not be read, so the window starts empty.";
+        told.extend(set_aside(dir, "workspace", what, workspace)?);
+    }
+    let projects = |text: &str| serde_json::from_str::<Projects>(text).is_ok();
+    let what = "The list of projects could not be read, so it starts empty.";
+    told.extend(set_aside(dir, "projects", what, projects)?);
+    Ok(told)
+}
+
+fn set_aside(
+    dir: &Path,
+    name: &str,
+    what: &str,
+    reads: impl Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    let file = dir.join(format!("{name}.json"));
+    match std::fs::read(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(bytes) if std::str::from_utf8(&bytes).is_ok_and(reads) => return Ok(None),
+        _ => {}
+    }
+    let today = day_text(Zone::system().day(super::ledger::now_seconds() as i64));
+    let names = (1..100).map(|count| match count {
+        1 => format!("{name}.unreadable-{today}.json"),
+        count => format!("{name}.unreadable-{today}-{count}.json"),
+    });
+    let free = names.map(|name| dir.join(name)).find(|to| !to.exists());
+    let moved = free.map(|to| (std::fs::rename(&file, &to), to));
+    match moved {
+        Some((Ok(()), to)) => Ok(Some(format!("{what} The old file is {}", to.display()))),
+        _ => Err(format!(
+            "{} cannot be read or moved. Nothing is saved until you move it and start again.",
+            file.display()
+        )),
+    }
 }
 
 /// Writes to a temporary file and renames it over the old one, so a crash

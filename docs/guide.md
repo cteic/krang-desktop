@@ -316,6 +316,10 @@ window closes, and comes back at the next start. `--fresh` starts empty.
 `KRANG_STATE_DIR` moves the folder, which the tests use. A window opened
 with `--layout` does not save.
 
+A `workspace.json` or `projects.json` that cannot be read is moved to
+`workspace.unreadable-<date>.json` in the same folder, and the window says
+where. If it cannot be moved, the window says so and saves nothing.
+
 One copy of the app runs for each state folder. A second one says so and
 stops, because two would write over each other's saved work.
 

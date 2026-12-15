@@ -258,3 +258,50 @@ fn what_is_typed_and_not_sent_comes_back_after_a_restart_and_after_closing() {
     let _ = app.close_pane(id);
     assert!(history::list(&folder.0).is_empty());
 }
+
+#[test]
+fn a_damaged_file_is_moved_aside_and_the_window_says_where() {
+    let folder = Folder::new("damaged");
+    let damaged = ["{\"version\":1,\"tabs\":[{\"ti", "{\"list\":[{\"pa"];
+    std::fs::write(folder.0.join("workspace.json"), damaged[0]).unwrap();
+    std::fs::write(folder.0.join("projects.json"), damaged[1]).unwrap();
+    let app = folder.boot();
+    app.save();
+    app.save_projects();
+    let kept = std::fs::read_dir(&folder.0).unwrap().flatten();
+    let mut kept: Vec<PathBuf> = kept
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().contains(".unreadable-"))
+        .collect();
+    kept.sort();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let told = app.notice.as_ref().map(|(_, told)| told.clone()).unwrap();
+    for (path, was) in kept.iter().zip([damaged[1], damaged[0]]) {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), was);
+        assert!(told.contains(&path.display().to_string()), "{told}");
+    }
+    let mut ui = iced_test::simulator(app.view());
+    assert!(ui.find(told.as_str()).is_ok(), "the window does not say it");
+    drop(ui);
+    drop(app);
+    // What was saved since reads, so the next start moves nothing.
+    let app = folder.boot();
+    assert_eq!(app.notice, None);
+}
+
+#[test]
+fn a_damaged_file_that_cannot_be_moved_is_not_saved_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("stuck");
+    let file = folder.0.join("workspace.json");
+    std::fs::write(&file, "{").unwrap();
+    // A folder in which nothing can be renamed.
+    let mode = |mode| std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(&folder.0, mode(0o500)).unwrap();
+    let app = folder.boot();
+    app.save();
+    std::fs::set_permissions(&folder.0, mode(0o700)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
+    let told = app.notice.as_ref().map(|(_, told)| told.clone());
+    assert!(told.is_some_and(|told| told.contains("Nothing is saved")));
+}

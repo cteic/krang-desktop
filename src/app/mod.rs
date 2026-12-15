@@ -300,7 +300,24 @@ impl App {
                 None
             }
         };
-        let persist = options.layouts.is_empty();
+        let mut persist = options.layouts.is_empty();
+        let saved = state_dir
+            .as_deref()
+            .filter(|_| persist)
+            .and_then(store::load);
+        // Before anything is read or saved in their place.
+        let aside = state_dir
+            .as_deref()
+            .filter(|_| persist)
+            .map(|dir| store::set_aside_unreadable(dir, saved.is_some()));
+        let aside = match aside {
+            Some(Ok(told)) => told.join(" "),
+            Some(Err(problem)) => {
+                persist = false;
+                problem
+            }
+            None => String::new(),
+        };
         let home = dirs::home_dir();
         let started_in = std::env::current_dir().ok();
         // Opened from the Dock, the app starts in `/`. Panes start at home.
@@ -359,7 +376,8 @@ impl App {
             renaming: None,
             tab_drag: None,
             tab_hover: None,
-            notice: None,
+            // It stays until something else is said.
+            notice: (!aside.is_empty()).then_some((0, aside)),
             notices: 0,
         };
 
@@ -384,9 +402,8 @@ impl App {
             }
         }
         if specs.is_empty()
-            && persist
             && !options.fresh
-            && let Some(saved) = app.state_dir.as_deref().and_then(store::load)
+            && let Some(saved) = saved
         {
             active = saved.active;
             specs = saved.tabs;
