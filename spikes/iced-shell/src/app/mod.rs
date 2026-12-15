@@ -484,7 +484,6 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
             Body::Reviews(_) => None,
         }
     }
@@ -1381,7 +1380,6 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
                 Body::Reviews(_) => {}
             }
         }
@@ -3733,15 +3731,16 @@ pub enum Pinned {
     Dashboard,
     Usage,
     Worklog,
-}
-
-impl Pinned {
-    const ALL: [Pinned; 3] = [Pinned::Dashboard, Pinned::Usage, Pinned::Worklog];
     Reviews,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 3] = [Pinned::Dashboard, Pinned::Usage, Pinned::Reviews];
+    const ALL: [Pinned; 4] = [
+        Pinned::Dashboard,
+        Pinned::Usage,
+        Pinned::Worklog,
+        Pinned::Reviews,
+    ];
 
     fn label(self) -> &'static str {
         match self {
