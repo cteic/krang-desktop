@@ -504,15 +504,33 @@ pub const TAGS_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most of a model list this reads. A real list is a few kilobytes.
 const TAGS_LIMIT: u64 = 1 << 20;
 
+/// A model in Ollama's list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Installed {
+    pub tag: String,
+    /// Where Ollama sends what this model is given, when it is not run
+    /// here. A hosted model is listed beside the local ones.
+    pub remote: Option<String>,
+}
+
+impl From<&str> for Installed {
+    fn from(tag: &str) -> Self {
+        Self {
+            tag: String::from(tag),
+            remote: None,
+        }
+    }
+}
+
 /// The tags installed on the Ollama at `OLLAMA_HOST`, from its `/api/tags`.
 /// An empty list means Ollama answered and has no models. An error says why
 /// there is no list. This blocks, so the window runs it off its own thread.
-pub fn installed_models() -> Result<Vec<String>, String> {
+pub fn installed_models() -> Result<Vec<Installed>, String> {
     let host = Host::parse(std::env::var(ENV_HOST).ok().as_deref())?;
     installed_models_within(&host, TAGS_TIMEOUT)
 }
 
-pub fn installed_models_within(host: &Host, timeout: Duration) -> Result<Vec<String>, String> {
+pub fn installed_models_within(host: &Host, timeout: Duration) -> Result<Vec<Installed>, String> {
     let Some(mut stream) = connect(host) else {
         return Err(format!(
             "Cannot reach Ollama at {}. Start Ollama at that address, then refresh.",
@@ -544,23 +562,31 @@ pub fn installed_models_within(host: &Host, timeout: Duration) -> Result<Vec<Str
     read_tags(&body).map_err(|error| format!("Ollama at {} sent {error}", host.url()))
 }
 
-/// The tag names in an `/api/tags` reply, sorted, each once.
-pub fn read_tags(body: &str) -> Result<Vec<String>, String> {
+/// The models in an `/api/tags` reply, sorted by tag, each once. A hosted
+/// one carries `remote_host` and `remote_model`.
+pub fn read_tags(body: &str) -> Result<Vec<Installed>, String> {
     let value: Value = serde_json::from_str(body.trim())
         .map_err(|_| String::from("a model list this cannot read"))?;
     let models = value
         .get("models")
         .and_then(Value::as_array)
         .ok_or_else(|| String::from("a reply with no model list"))?;
-    let mut tags: Vec<String> = models
+    let said = |model: &Value, key: &str| {
+        let text = str_at(model, key).map(str::trim);
+        text.filter(|text| !text.is_empty()).map(String::from)
+    };
+    let mut tags: Vec<Installed> = models
         .iter()
-        .filter_map(|model| str_at(model, "name").or_else(|| str_at(model, "model")))
-        .map(str::trim)
-        .filter(|tag| !tag.is_empty())
-        .map(String::from)
+        .filter_map(|model| {
+            Some(Installed {
+                tag: said(model, "name").or_else(|| said(model, "model"))?,
+                remote: said(model, "remote_host").or_else(|| said(model, "remote_model")),
+            })
+        })
         .collect();
-    tags.sort();
-    tags.dedup();
+    // A tag listed twice keeps the entry that names a host.
+    tags.sort_by(|a, b| (&a.tag, b.remote.is_some()).cmp(&(&b.tag, a.remote.is_some())));
+    tags.dedup_by(|later, first| later.tag == first.tag);
     Ok(tags)
 }
 

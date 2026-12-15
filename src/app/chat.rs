@@ -7,6 +7,7 @@ use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
+use crate::chat::local::Installed;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::state::{self, State};
@@ -38,7 +39,7 @@ pub enum ChatMessage {
     /// Ask Ollama which models it has installed.
     RefreshModels,
     /// Ollama's installed tags, or why there is no list.
-    ModelsFound(Result<Vec<String>, String>),
+    ModelsFound(Result<Vec<Installed>, String>),
     Link(String),
     /// Put a reply, or one block of code from it, on the clipboard.
     Copy(String),
@@ -285,15 +286,16 @@ impl ChatPane {
 
     /// Takes the result of a model check. The chosen model never changes
     /// here: a tag Ollama no longer has stays chosen and is named.
-    pub fn models_found(&mut self, found: Result<Vec<String>, String>) {
+    pub fn models_found(&mut self, found: Result<Vec<Installed>, String>) {
         self.refreshing = false;
-        let tags = match found {
-            Ok(tags) => tags,
+        let installed = match found {
+            Ok(installed) => installed,
             Err(error) => {
                 self.local_note = Some(error);
                 return;
             }
         };
+        let tags: Vec<String> = installed.into_iter().map(|known| known.tag).collect();
         let chosen = self.selected_model().map(String::from);
         let mut choices: Vec<String> = tags
             .iter()

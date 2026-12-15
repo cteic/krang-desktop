@@ -240,7 +240,7 @@ fn opencode_runs_here(endpoints: &Endpoints) -> bool {
 /// cannot be read is treated as hosted.
 pub fn runs_here(agent: Agent, endpoints: &Endpoints) -> bool {
     match agent {
-        Agent::Local => true,
+        Agent::Local => is_loopback(&super::qwen::base_url_for(endpoints.ollama_host.as_deref())),
         Agent::Qwen => qwen_runs_here(endpoints),
         Agent::OpenCode => opencode_runs_here(endpoints),
         Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity => false,
@@ -375,6 +375,11 @@ mod tests {
             "provider":{"ollama":{"options":{"baseURL":"http://127.0.0.1:11434/v1"}}}}"#;
         let all_local = endpoints(Some("{}"), Some(local));
         assert!(runs_here(Agent::Local, &Endpoints::default()));
+        let away = Endpoints {
+            ollama_host: Some(String::from("models.example.com:11434")),
+            ..Endpoints::default()
+        };
+        assert!(!runs_here(Agent::Local, &away));
         for hosted in [
             Agent::Claude,
             Agent::Codex,
