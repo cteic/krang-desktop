@@ -145,6 +145,11 @@ struct Gaps {
     starts: usize,
 }
 
+/// The message that shows the output view, for the self-test.
+pub fn show_output() -> WorklogMessage {
+    WorklogMessage::Output(output::OutputMessage::Show(true))
+}
+
 /// The zone the worklog counts days in: the Mac's own.
 pub fn zone() -> Zone {
     Zone::system()

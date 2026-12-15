@@ -151,6 +151,31 @@ done
 # longer than the others.
 worklog_now=$((dashboard_now + 2 * 86400 + 5 * 3600))
 midnight=$((worklog_now - 14 * 3600))
+# A repository with two commits on the worklog's day, for the output view:
+# one in its own checkout and one in a session worktree. It is outside the
+# project roots, so no other scene lists it.
+harbour="$work/home/work/harbour-log"
+mkdir -p "$harbour"
+git -C "$harbour" init -q -b trunk
+git -C "$harbour" config user.name Demo
+git -C "$harbour" config user.email demo@example.com
+git -C "$harbour" config commit.gpgsign false
+# on_day <folder> <seconds after midnight> <git arguments>
+on_day() {
+  folder=$1 at=$2
+  shift 2
+  GIT_AUTHOR_DATE="@$((midnight + at)) +0000" GIT_COMMITTER_DATE="@$((midnight + at)) +0000" \
+    git -C "$folder" "$@"
+}
+printf 'tide,height\n' > "$harbour/readings.csv"
+on_day "$harbour" 30000 add .
+on_day "$harbour" 30000 commit -q -m "feat: keep the readings"
+range="$work/home/.krang-worktrees/harbour-log/range-check"
+on_day "$harbour" 30100 worktree add -q "$range" -b feat/range-check
+printf 'fn check() {}\nfn range() {}\n' > "$range/check.rs"
+printf 'tide,height,checked\n' > "$range/readings.csv"
+on_day "$range" 36000 add .
+on_day "$range" 36000 commit -q -m "fix: check the range"
 cat > "$work/made-up.ics" <<ICS
 BEGIN:VCALENDAR
 VERSION:2.0
@@ -199,15 +224,17 @@ RRULE:FREQ=MONTHLY;BYMONTHDAY=4
 END:VEVENT
 END:VCALENDAR
 ICS
+for scene in worklog worklog-output; do
 for theme in dark light; do
-  state="$work/state-worklog-$theme"
+  state="$work/state-$scene-$theme"
   mkdir -p "$state"
   cat > "$state/workspace.json" <<JSON
 {"version":1,"active":0,"tabs":[{"title":"Worklog","named":true,"tree":{"pane":{"type":"worklog"}}}]}
 JSON
   cat > "$state/projects.json" <<JSON
 {"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((worklog_now - 7200))},
-{"path":"$HOME/src/tide-times","favourite":false,"opened":$((worklog_now - 86400))}]}
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((worklog_now - 86400))},
+{"path":"$HOME/work/harbour-log","favourite":false,"opened":$((worklog_now - 172800))}]}
 JSON
   cat > "$state/settings.toml" <<TOML
 [[calendars]]
@@ -218,6 +245,9 @@ TOML
 {"at":$((midnight + 8 * 3600 + 2400)),"agent":"claude","directory":"$HOME/src/demo-api","usage":{"input_tokens":18400,"output_tokens":2100}}
 {"at":$((midnight + 9 * 3600 + 1200)),"agent":"codex","directory":"$HOME/src/demo-api","usage":{"input_tokens":9200,"output_tokens":800}}
 {"at":$((midnight + 10 * 3600 + 1800)),"agent":"qwen","directory":"$HOME/src/tide-times","usage":{"input_tokens":11000,"output_tokens":1300}}
+{"at":$((midnight + 11 * 3600 + 1500)),"agent":"claude","directory":"$HOME/work/harbour-log","seconds":1260,"usage":{"cost_usd":0.42,"input_tokens":26400,"output_tokens":3100}}
+{"at":$((midnight + 12 * 3600)),"agent":"claude","directory":"$range","seconds":540,"usage":{"cost_usd":0.18,"input_tokens":9800,"output_tokens":1200}}
+{"at":$((midnight + 12 * 3600 + 900)),"agent":"codex","directory":"$HOME/src/demo-api","seconds":95,"usage":{"input_tokens":4100,"output_tokens":600}}
 JSON
   cat > "$state/worklog.jsonl" <<JSON
 {"id":1,"project":"$HOME/src/demo-api","start":$((midnight - 2 * 86400 + 9 * 3600)),"end":$((midnight - 2 * 86400 + 12 * 3600 + 1800)),"written":1}
@@ -226,7 +256,12 @@ JSON
 {"id":4,"project":"$HOME/src/tide-times","start":$((midnight + 10 * 3600)),"end":$((midnight + 10 * 3600 + 2700)),"written":4}
 {"id":5,"project":"$HOME/src/demo-api","start":$((midnight + 13 * 3600 + 1800)),"written":5}
 {"id":6,"kind":"plan","project":"$HOME/src/tide-times","start":$((midnight + 15 * 3600)),"end":$((midnight + 16 * 3600)),"written":6}
+{"id":7,"project":"$HOME/work/harbour-log","start":$((midnight + 11 * 3600)),"end":$((midnight + 12 * 3600 + 1800)),"mode":"deep","paused":600,"written":7}
 JSON
+  cat > "$state/dayplan.jsonl" <<JSON
+{"day":"2026-03-04","target":27000,"stop":64800,"mode":"deep","written":1}
+JSON
+done
 done
 
 # The plan at the dashboard's time, so tonight's window is 23:00 to 07:00
@@ -326,4 +361,8 @@ scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
 # A made-up chat in every state, listed on the dashboard and marked in the rail.
 scene sessions - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=sessions KRANG_NOW=$dashboard_now TZ=UTC
 scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NOW=$dashboard_now TZ=UTC
+# A break over a chat: the cover hides every tab until the break ends.
+scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NOW=$worklog_now TZ=UTC
+# Hours beside agent run time, with commits counted from a made-up repository.
+scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
 exit $failed

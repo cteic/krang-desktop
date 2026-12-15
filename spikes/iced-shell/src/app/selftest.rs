@@ -37,6 +37,9 @@
 //! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
 //! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
 //! shows one of those chats with a note from another waiting as a card.
+//! `KRANG_SELFTEST_SHOW=break` puts the work timer on a break, so the
+//! cover is over the window. `KRANG_SELFTEST_SHOW=output` shows the first
+//! worklog pane's view of hours beside agent run time.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=plan`
 //! shows a work pane's plan and `plan-end` the end of it.
@@ -677,6 +680,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("sessions") => super::sessions::scene(app),
         // The same chats, with a note from one waiting as a card in another.
         Ok("note") => super::sessions::note_scene(app),
+        Ok("break") => Task::done(Message::Break(super::breaks::BreakMessage::Show)),
+        Ok("output") => match find_pane(app, |pane| matches!(pane.body, Body::Worklog(_))) {
+            Some(id) => Task::done(Message::Worklog(id, super::worklog::show_output())),
+            None => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        },
         // Opens the first chat's list of agents.
         Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
