@@ -219,6 +219,26 @@ with `--layout` does not save, as in the current app.
 
 Layouts saved from the app go in the `layouts` folder beside that file.
 
+### Chat history
+
+Each conversation is kept in a file of its own, `chats/<id>.json` in the
+same folder, so a chat can be found again after its pane is closed. The
+file holds the title, agent, model, folder, project, permission and the
+whole transcript. `chats/index.json` holds everything but the transcripts,
+so the list opens without reading every file. The app builds that index
+again from the files when it is missing or out of date, and a file it
+cannot read is left out of the list and not touched.
+
+| What happens | What is kept |
+| --- | --- |
+| A chat in which nothing was said | Nothing |
+| A chat closed in the middle of a reply | The part that had arrived, marked stopped |
+| A chat opened on a sensitive issue | A `local_only` mark, so reopening it stays on a model that runs on this Mac |
+| Delete | The file moves to `chats/trash`. Nothing is removed until the trash is emptied |
+
+The files are plain JSON and are not encrypted. The storage is in
+`src/shell/history.rs`. Showing the list in the window is not built yet.
+
 A new editor pane opens the folder in `KRANG_VAULT`, or else the folder the
 app was started in.
 

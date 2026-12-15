@@ -438,3 +438,52 @@ turn showed it. "Help" means the CLI's own help text.
 | Claude Code | 4 | 2 | $0.16 in total, of which $0.14 was the plan-mode turn |
 | Codex | 3 | 2 | 350,707 input tokens, 293,693 of them cached, and 514 output tokens. No price |
 | Antigravity | 3, one through `agy acp` | 2 | 44,410 input and 1,900 output tokens. No price |
+
+## 2026-12-15: keeping conversations after a pane closes
+
+Found: a chat lived only in its pane. `workspace.json` held the transcript
+of open panes, so closing a chat pane lost the conversation.
+
+Built: the storage half of a history, `src/shell/history.rs`. One JSON
+file per conversation under `chats/`, an index beside them, delete to a
+trash folder, search over titles and then over what was said. It is not
+wired into the window yet, so nothing here has been seen on screen.
+
+Decided:
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| One file or one per conversation | One per conversation, plus an index | A bad file costs one conversation, and the list reads one file |
+| When is the index stale | Each row keeps its file's size and time written | Only new or changed files are read again |
+| A chat closed mid-reply | Saved as stopped, with the partial reply | The same rule the workspace uses for a restart mid-run |
+| Delete | Move to `chats/trash` | A slip loses nothing. Emptying the trash is a separate call |
+| Search | Plain substring, any case | Simple and correct first. No search index to go stale |
+| Sidebar headings | Today and Yesterday by calendar day, then the last 7 and 30 days | A calendar week would be empty every Monday |
+
+Measured, 1,000 made-up conversations of 20 messages, 13.8 MB in all, on
+this Mac while other builds were running (load average above 100), so
+treat the figures as upper bounds. Three runs each.
+
+| Call | Release build | Debug build |
+| --- | --- | --- |
+| List, index in place | 4.3 to 6.2 ms | 18.4 ms |
+| List, index missing, built from the files | 28.9 to 57.6 ms | 82.1 ms |
+| Search, words in no conversation (reads every file) | 53.0 to 76.4 ms | 337.0 ms |
+| Search, words in 11 titles (reads the other 989 files) | 40.5 to 82.4 ms | 395.0 ms |
+| Save one more conversation | 5.4 to 8.6 ms | 30.7 ms |
+
+Debug figures: `cargo test --lib -- --ignored --nocapture a_thousand`, one
+run. Release figures: the same steps through the public functions in a
+temporary test file that was not kept, because the crate's unit tests do
+not build with `--release` (errors in `src/app/scroll.rs`, not looked
+into).
+
+Got wrong on the way: three test expectations, not the code. One assumed
+a clock 13 hours ahead still put "11 hours ago" in yesterday. The tests
+caught a real gap too: a file with no title listed with an empty title,
+and now takes one from its first message.
+
+Not verified: search and listing on a slow or network disk, more than
+1,000 conversations, and two windows saving at the same moment. Two saves
+inside one window take turns. Two windows each mend the index from the
+files, which is not tested.
