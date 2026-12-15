@@ -317,8 +317,8 @@ pub fn belongs(issue: &Issue, folder: Option<&str>) -> bool {
 }
 
 /// The issues of one project, or all of them, by heading and then by
-/// priority. `folder` is a project folder's name such as `tonnta`: it
-/// matches the tracker's `tonnta` and `tonnta-expo-launch`.
+/// priority. `folder` is a project folder's name such as `tide-times`: it
+/// matches the tracker's `tide-times` and `tide-times-launch`.
 pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a Issue)> {
     let belongs = |issue: &&Issue| belongs(issue, folder);
     let mut rows: Vec<(usize, &Issue)> = issues

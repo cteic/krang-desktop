@@ -27,8 +27,15 @@ impl Project {
     }
 }
 
+/// What a project folder is called: its own name, or for a repository kept
+/// as `<project>/main` beside its worktrees, the name of `<project>`.
 pub fn name_of(path: &str) -> String {
-    Path::new(path).file_name().map_or_else(
+    let folder = Path::new(path);
+    let outer = folder
+        .file_name()
+        .filter(|name| *name == "main")
+        .and_then(|_| folder.parent()?.file_name());
+    outer.or(folder.file_name()).map_or_else(
         || path.to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
@@ -175,8 +182,9 @@ pub fn roots(listed: Option<&str>, home: Option<&Path>) -> Vec<PathBuf> {
     }
 }
 
-/// The git repositories directly inside each root, by name. It reads one
-/// folder listing per root and opens no repository.
+/// The git repositories directly inside each root, by name, and those kept
+/// as `<project>/main`. It reads one folder listing per root and opens no
+/// repository.
 pub fn discover(roots: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for root in roots {
@@ -186,8 +194,11 @@ pub fn discover(roots: &[PathBuf]) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             let hidden = entry.file_name().to_string_lossy().starts_with('.');
-            if !hidden && path.join(".git").exists() {
-                found.push(path.to_string_lossy().into_owned());
+            let repository = [path.clone(), path.join("main")]
+                .into_iter()
+                .find(|folder| folder.join(".git").exists());
+            if let Some(repository) = repository.filter(|_| !hidden) {
+                found.push(repository.to_string_lossy().into_owned());
             }
         }
     }
@@ -209,22 +220,22 @@ mod tests {
     #[test]
     fn favourites_come_first_by_name_then_the_most_recent() {
         let mut projects = Projects::default();
-        projects.open_at("/src/tonnta", 10);
-        projects.open_at("/src/stackr", 30);
+        projects.open_at("/src/tide-times", 10);
+        projects.open_at("/src/shop", 30);
         projects.open_at("/src/Foundry", 20);
         projects.open_at("/src/krang", 5);
-        assert!(projects.toggle_favourite("/src/tonnta"));
+        assert!(projects.toggle_favourite("/src/tide-times"));
         assert!(projects.toggle_favourite("/src/Foundry"));
         let names: Vec<String> = projects.ordered().iter().map(|p| p.name()).collect();
-        assert_eq!(names, ["Foundry", "tonnta", "stackr", "krang"]);
+        assert_eq!(names, ["Foundry", "tide-times", "shop", "krang"]);
         // Opening again moves a project up, and never adds it twice.
         projects.open_at("/src/krang", 40);
         assert_eq!(projects.list.len(), 4);
         assert_eq!(projects.ordered()[2].name(), "krang");
-        assert!(!projects.toggle_favourite("/src/tonnta"));
+        assert!(!projects.toggle_favourite("/src/tide-times"));
         assert!(!projects.toggle_favourite("/src/unknown"));
-        projects.forget("/src/stackr");
-        assert_eq!(projects.get("/src/stackr"), None);
+        projects.forget("/src/shop");
+        assert_eq!(projects.get("/src/shop"), None);
     }
 
     #[cfg(unix)]
@@ -277,8 +288,8 @@ mod tests {
     fn projects_are_saved_and_a_broken_file_is_an_empty_list() {
         let dir = scratch("projects");
         let mut projects = Projects::default();
-        projects.open_at("/src/tonnta", 10);
-        projects.toggle_favourite("/src/tonnta");
+        projects.open_at("/src/tide-times", 10);
+        projects.toggle_favourite("/src/tide-times");
         assert!(projects.save(&dir).is_ok());
         assert_eq!(Projects::load(&dir), projects);
         let _ = std::fs::write(file(&dir), "{not json");
@@ -289,7 +300,14 @@ mod tests {
     #[test]
     fn discovery_finds_repositories_and_nothing_else() {
         let root = scratch("roots");
-        for made in ["zeta/.git", "Alpha/.git", "plain/src", ".hidden/.git"] {
+        for made in [
+            "zeta/.git",
+            "Alpha/.git",
+            "plain/src",
+            ".hidden/.git",
+            "nested/main/.git",
+            "nested/worktrees/fix/.git",
+        ] {
             let _ = std::fs::create_dir_all(root.join(made));
         }
         // A worktree's `.git` is a file, and it is a project too.
@@ -297,7 +315,9 @@ mod tests {
         let _ = std::fs::write(root.join("tree/.git"), "gitdir: elsewhere");
         let found = discover(&[root.clone(), root.join("missing")]);
         let names: Vec<String> = found.iter().map(|path| name_of(path)).collect();
-        assert_eq!(names, ["Alpha", "tree", "zeta"]);
+        assert_eq!(names, ["Alpha", "nested", "tree", "zeta"]);
+        assert!(found[1].ends_with("nested/main"));
+        assert_eq!(name_of("main"), "main");
         let _ = std::fs::remove_dir_all(root);
     }
 

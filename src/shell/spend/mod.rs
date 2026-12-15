@@ -10,6 +10,8 @@ pub mod history;
 pub mod plans;
 pub mod standing;
 
+use std::path::Path;
+
 use crate::chat::Agent;
 
 use super::ledger::Entry;
@@ -213,7 +215,7 @@ pub fn project_folder(directory: Option<&str>, projects: &[String]) -> String {
     let Some(directory) = directory.filter(|directory| !directory.is_empty()) else {
         return String::from("No folder");
     };
-    let path = std::path::Path::new(directory);
+    let path = Path::new(directory);
     let holding = projects
         .iter()
         .filter(|project| path.starts_with(project))
@@ -221,8 +223,18 @@ pub fn project_folder(directory: Option<&str>, projects: &[String]) -> String {
     if let Some(project) = holding {
         return project.clone();
     }
+    // A repository kept as `<project>/main` has its task worktrees beside
+    // it, in `<project>/worktrees/<task>`.
+    let beside = path
+        .ancestors()
+        .filter(|folder| folder.file_name().is_some_and(|name| name == "worktrees"))
+        .filter_map(|folder| Some(folder.parent()?.join("main")))
+        .find_map(|main| projects.iter().find(|project| main == Path::new(project)));
+    if let Some(project) = beside {
+        return project.clone();
+    }
     let mut folders = path.ancestors();
-    let in_root = |folder: &&std::path::Path| {
+    let in_root = |folder: &&Path| {
         let root = folder.parent().and_then(|root| root.file_name());
         root.is_some_and(|root| root == ".krang-worktrees")
     };
@@ -416,6 +428,17 @@ pub(crate) mod tests {
         );
         assert_eq!(of("/Users/demo/src/notes"), "notes");
         assert_eq!(project_of(None, &projects), "No folder");
+        let nested = [
+            String::from("/src/shop/main"),
+            String::from("/src/till/main"),
+        ];
+        let folder = |directory| project_folder(Some(directory), &nested);
+        assert_eq!(folder("/src/shop/worktrees/fix-date/src"), "/src/shop/main");
+        assert_eq!(folder("/src/till/worktrees/fix-date"), "/src/till/main");
+        assert_eq!(
+            folder("/src/other/worktrees/fix"),
+            "/src/other/worktrees/fix"
+        );
         let session = "/Users/demo/.krang-worktrees/demo-api/low/src";
         assert_eq!(project_folder(Some(session), &projects), projects[0]);
         let twice = [

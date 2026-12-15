@@ -171,13 +171,13 @@ mod tests {
 
     #[test]
     fn tabs_sit_under_their_project_and_the_rest_come_last() {
-        let mut projects = known(&["/src/tonnta", "/src/stackr"]);
-        projects.toggle_favourite("/src/stackr");
+        let mut projects = known(&["/src/tide-times", "/src/shop"]);
+        projects.toggle_favourite("/src/shop");
         let tabs = [
-            Some("/src/tonnta"),
+            Some("/src/tide-times"),
             None,
             Some("/src/gone"),
-            Some("/src/tonnta"),
+            Some("/src/tide-times"),
         ];
         let shown: Vec<(Option<&str>, Vec<usize>)> = groups(&projects, &tabs)
             .into_iter()
@@ -186,8 +186,8 @@ mod tests {
         assert_eq!(
             shown,
             [
-                (Some("/src/stackr"), vec![]),
-                (Some("/src/tonnta"), vec![0, 3]),
+                (Some("/src/shop"), vec![]),
+                (Some("/src/tide-times"), vec![0, 3]),
                 (Some("/src/gone"), vec![2]),
                 (None, vec![1]),
             ]
@@ -209,13 +209,13 @@ mod tests {
 
     #[test]
     fn the_switcher_lists_known_projects_first_and_narrows_by_name() {
-        let projects = known(&["/src/tonnta"]);
-        let found = vec![String::from("/src/stackr"), String::from("/src/tonnta")];
+        let projects = known(&["/src/tide-times"]);
+        let found = vec![String::from("/src/shop"), String::from("/src/tide-times")];
         let mut switcher = Switcher::new(&projects, found);
-        assert_eq!(switcher.matches, ["/src/tonnta", "/src/stackr"]);
-        switcher.query = String::from("stk");
+        assert_eq!(switcher.matches, ["/src/tide-times", "/src/shop"]);
+        switcher.query = String::from("sp");
         switcher.filter();
-        assert_eq!(switcher.chosen().as_deref(), Some("/src/stackr"));
+        assert_eq!(switcher.chosen().as_deref(), Some("/src/shop"));
         switcher.query = String::from("zzz");
         switcher.filter();
         assert_eq!(switcher.chosen(), None);

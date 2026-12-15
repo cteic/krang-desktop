@@ -215,8 +215,7 @@ mod tests {
     #[test]
     fn two_projects_in_folders_with_one_name_have_a_row_each() {
         let mut log = Log::default();
-        let projects =
-            ["demo-api", "tide-times"].map(|name| format!("/Users/demo/src/{name}/main"));
+        let projects = ["demo-api", "tide-times"].map(|name| format!("/Users/demo/src/{name}/web"));
         for (project, hours) in projects.iter().zip([1, 2]) {
             let draft = Draft {
                 project: project.clone(),
@@ -247,8 +246,8 @@ mod tests {
         assert_eq!(
             rows.iter().map(shown).collect::<Vec<_>>(),
             [
-                (String::from("demo-api/main"), 3600, 0, 3),
-                (String::from("tide-times/main"), 7200, 1, 4),
+                (String::from("demo-api/web"), 3600, 0, 3),
+                (String::from("tide-times/web"), 7200, 1, 4),
             ]
         );
     }

@@ -1054,29 +1054,29 @@ pub(super) mod tests {
     fn projects_in_folders_with_one_name_are_told_apart_everywhere() {
         let mut pane = pane("alike");
         let dir = pane.dir.clone().unwrap();
-        let projects = r#"{"list":[{"path":"/Users/demo/src/tide-times/main","opened":5},
-            {"path":"/Users/demo/src/demo-api/main","favourite":true,"opened":1}]}"#;
+        let projects = r#"{"list":[{"path":"/Users/demo/src/tide-times/web","opened":5},
+            {"path":"/Users/demo/src/demo-api/web","favourite":true,"opened":1}]}"#;
         std::fs::write(dir.join("projects.json"), projects).unwrap();
         let entry = |id: u64, name: &str, hours: u64| {
             format!(
-                "{{\"id\":{id},\"project\":\"/Users/demo/src/{name}/main\",\"start\":{},\"end\":{MONDAY}}}\n",
+                "{{\"id\":{id},\"project\":\"/Users/demo/src/{name}/web\",\"start\":{},\"end\":{MONDAY}}}\n",
                 MONDAY - hours * 3600
             )
         };
         let entries = [entry(1, "tide-times", 1), entry(2, "demo-api", 2)].concat();
         std::fs::write(crate::shell::worklog::file(&dir), entries).unwrap();
         let _ = pane.update(PANE, WorklogMessage::Tick);
-        // Nothing on the pane reads only "main": no button, entry or total.
-        assert!(shows(&pane, "tide-times/main") && shows(&pane, "demo-api/main"));
-        assert!(!shows(&pane, "main"));
+        // Nothing on the pane reads only "web": no button, entry or total.
+        assert!(shows(&pane, "tide-times/web") && shows(&pane, "demo-api/web"));
+        assert!(!shows(&pane, "web"));
         click(&mut pane, "Add an entry");
-        assert!(!shows(&pane, "main"));
+        assert!(!shows(&pane, "web"));
         click(&mut pane, "Output");
-        assert!(shows(&pane, "demo-api/main") && !shows(&pane, "main"));
+        assert!(shows(&pane, "demo-api/web") && !shows(&pane, "web"));
         click(&mut pane, "Export this day as Markdown");
         let file = dir.join("exports/worklog-2026-03-02.md");
         let text = std::fs::read_to_string(file).unwrap();
-        assert!(text.contains("| tide-times/main |") && !text.contains("| main |"));
+        assert!(text.contains("| tide-times/web |") && !text.contains("| web |"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

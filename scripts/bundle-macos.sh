@@ -15,6 +15,8 @@ cargo build --release --manifest-path "$here/Cargo.toml"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$here/target/release/krang-desktop" "$app/Contents/MacOS/krang-desktop"
+# App Nap would slow the timer and the agents' replies while the window is
+# hidden, so the bundle asks macOS not to apply it.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSAppNapIsDisabled</key><true/>
 </dict>
 </plist>
 PLIST

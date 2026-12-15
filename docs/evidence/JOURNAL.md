@@ -1823,3 +1823,19 @@ subfolder did not stop a review.
 - `handoff.rs` in the chat code adds to its own file in the old way, so a
   cut line there can still swallow the next.
 - Two copies of the app that write at once can still give one id twice.
+
+### Combining the reviews, the fixes and the documents
+
+Two reviewers who had not written the code read the evening's work. They
+reported 30 findings, 8 of them high. 29 are fixed with tests, and one is
+written down as a known limit. The worst were wrong hours, agents that ran
+on after Cmd+Q, and a chat that stopped being local-only after a restart.
+
+Found while combining:
+
+- A repository kept as `<project>/main` was named "main" and was not found
+  by the project list. It now takes the outer folder's name, and its
+  worktrees count for it.
+- Test data held two real project names. They are made up now.
+- The bundle asks macOS not to apply App Nap, which could slow the timer
+  while the window is hidden. Unverified: the effect was not measured.

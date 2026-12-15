@@ -271,10 +271,10 @@ mod tests {
         let _ = std::fs::write(workspace_file(&dir), older);
         let mut workspace = load(&dir).unwrap_or_else(|| panic!("the older file loads"));
         assert_eq!(workspace.tabs[0].project, None);
-        workspace.tabs[0].project = Some("/src/tonnta".into());
+        workspace.tabs[0].project = Some("/src/tide-times".into());
         assert!(save(&dir, &workspace).is_ok());
         let back = load(&dir).map(|workspace| workspace.tabs[0].project.clone());
-        assert_eq!(back, Some(Some("/src/tonnta".into())));
+        assert_eq!(back, Some(Some("/src/tide-times".into())));
         let _ = std::fs::remove_dir_all(dir);
     }
 

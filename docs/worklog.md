@@ -124,7 +124,7 @@ Three limits change what you see, and the tab says each under the day:
   Example: 22:00 to 02:00 with an hour paused is 1 h 30 min on each day,
   also when the whole pause was before midnight.
 - **Two projects in folders with one name** are kept apart, and each shows
-  the folder above it: `demo-api/main` and `tide-times/main`.
+  the folder above it: `demo-api/web` and `tide-times/web`.
 - The tab left open on today moves to the new day after midnight. Another
   day that you chose stays.
 - **Agents** lists the chat turns that ended in each project on the shown

@@ -501,8 +501,8 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   `KRANG_WORK_BIN` names another program, such as `scripts/fake-krang`,
   which prints made-up issues.
 - Issues sit under four headings: **In progress** (who has it), **In
-  review**, **Ready to start** and **Waiting**. A project folder `tonnta`
-  shows the tracker's `tonnta` and `tonnta-expo-launch`. **Every project**
+  review**, **Ready to start** and **Waiting**. A project folder `tide-times`
+  shows the tracker's `tide-times` and `tide-times-launch`. **Every project**
   shows all of them.
 - Click an issue for its description, what it is done by, the evidence a
   worker submitted, its pull requests and its handoff.

@@ -916,8 +916,8 @@ mod tests {
         let mut saved = chat("c-1", "Why does the import fail?", 100);
         saved.agent = Agent::Codex;
         saved.model = Some("gpt-x".into());
-        saved.directory = Some("/Users/demo/src/tonnta".into());
-        saved.project = Some("tonnta".into());
+        saved.directory = Some("/Users/demo/src/tide-times".into());
+        saved.project = Some("tide-times".into());
         saved.mode = Mode::Edit;
         saved.trusted = true;
         let written = save(&dir, &saved).ok().flatten();
@@ -1053,7 +1053,7 @@ mod tests {
             title: None,
             kind: PaneKind::Chat {
                 agent: Agent::Codex,
-                directory: Some("/Users/demo/src/tonnta/api".into()),
+                directory: Some("/Users/demo/src/tide-times/api".into()),
                 mode: Mode::Edit,
                 trusted: true,
                 transcript: said("Tidy the importer", "Done."),
@@ -1062,10 +1062,10 @@ mod tests {
                 draft: "and the exporter".into(),
             },
         };
-        let project = Some("/Users/demo/src/tonnta");
+        let project = Some("/Users/demo/src/tide-times");
         let saved = Saved::of("c-1", &pane, project, true, 50).unwrap_or_default();
         assert_eq!(saved.title, "Tidy the importer");
-        assert_eq!(saved.project.as_deref(), Some("tonnta"));
+        assert_eq!(saved.project.as_deref(), Some("tide-times"));
         assert_eq!((saved.created, saved.turns, saved.named), (50, 1, false));
         assert!(saved.local_only);
         assert_eq!(saved.pane(), pane);
@@ -1210,16 +1210,16 @@ mod list_tests {
     fn a_project_lists_only_its_own_conversations() {
         let dir = temp("project");
         for (id, project, at) in [
-            ("c-1", Some("tonnta"), 100),
+            ("c-1", Some("tide-times"), 100),
             ("c-2", Some("siopa"), 200),
             ("c-3", None, 300),
-            ("c-4", Some("tonnta"), 400),
+            ("c-4", Some("tide-times"), 400),
         ] {
             let mut saved = chat(id, id, at);
             saved.project = project.map(String::from);
             assert!(save(&dir, &saved).is_ok());
         }
-        assert_eq!(titles(&list_for(&dir, "tonnta")), ["c-4", "c-1"]);
+        assert_eq!(titles(&list_for(&dir, "tide-times")), ["c-4", "c-1"]);
         assert_eq!(titles(&list_for(&dir, "/Users/demo/src/siopa")), ["c-2"]);
         assert_eq!(list_for(&dir, "eile"), []);
         let _ = std::fs::remove_dir_all(dir);

@@ -12,7 +12,6 @@
 //! `targets` who a chat may go to, opens a new chat, and puts the brief in
 //! its message box, not sent, so the person reads it first.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -525,32 +524,20 @@ pub fn records_file(dir: &Path) -> PathBuf {
 
 /// Adds one handoff to the end of `handoffs.jsonl` in the state folder.
 pub fn append(dir: &Path, record: &Record) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut line = serde_json::to_vec(record).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(records_file(dir))?;
-    file.write_all(&line)
+    crate::shell::jsonl::append(&records_file(dir), record)
 }
 
 /// Every handoff recorded, oldest first. A missing file is none, and a
 /// line that does not parse is skipped, so a half-written line after a
 /// crash costs one record and never the file.
 pub fn read(dir: &Path) -> Vec<Record> {
-    let Ok(text) = std::fs::read_to_string(records_file(dir)) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    crate::shell::jsonl::read(&records_file(dir)).0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn local(agent: Agent) -> bool {
         agent.runs_locally()

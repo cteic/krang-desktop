@@ -89,7 +89,7 @@ pub fn project_name(project: &str) -> String {
 
 /// What to call each project's folder where several are shown together.
 /// Folders with the same name get as many of the folders above them as
-/// tell them apart: `demo-api/main` and `tide-times/main`.
+/// tell them apart: `demo-api/web` and `tide-times/web`.
 #[derive(Debug, Clone, Default)]
 pub struct Names(BTreeMap<String, String>);
 
@@ -439,27 +439,27 @@ mod tests {
     #[test]
     fn folders_with_one_name_are_told_apart_by_the_folders_above_them() {
         let names = Names::of([
-            "/Users/demo/src/demo-api/main",
-            "/Users/demo/src/tide-times/main",
-            "/Users/demo/old/tide-times/main",
+            "/Users/demo/src/demo-api/web",
+            "/Users/demo/src/tide-times/web",
+            "/Users/demo/old/tide-times/web",
             "/Users/demo/src/notes",
             "",
         ]);
-        assert_eq!(names.name("/Users/demo/src/demo-api/main"), "demo-api/main");
+        assert_eq!(names.name("/Users/demo/src/demo-api/web"), "demo-api/web");
         assert_eq!(
-            names.name("/Users/demo/src/tide-times/main"),
-            "src/tide-times/main"
+            names.name("/Users/demo/src/tide-times/web"),
+            "src/tide-times/web"
         );
         assert_eq!(
-            names.name("/Users/demo/old/tide-times/main"),
-            "old/tide-times/main"
+            names.name("/Users/demo/old/tide-times/web"),
+            "old/tide-times/web"
         );
         assert_eq!(names.name("/Users/demo/src/notes"), "notes");
         assert_eq!(names.name(""), "No project");
         // One folder is the end of the other.
-        let names = Names::of(["/a/main", "/b/a/main"]);
-        assert_eq!(names.name("/a/main"), "/a/main");
-        assert_eq!(names.name("/b/a/main"), "b/a/main");
+        let names = Names::of(["/a/web", "/b/a/web"]);
+        assert_eq!(names.name("/a/web"), "/a/web");
+        assert_eq!(names.name("/b/a/web"), "b/a/web");
     }
 
     #[test]
