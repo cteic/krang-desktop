@@ -81,6 +81,8 @@ pub enum PaneKind {
         #[serde(default)]
         everything: bool,
     },
+    /// The daily briefing and what waits on the owner, across projects.
+    Dashboard,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +184,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             },
         },
         "usage" => PaneKind::Usage,
+        "dashboard" => PaneKind::Dashboard,
         "work" => PaneKind::Work {
             directory: text(table, "directory"),
             everything: table.get("everything").and_then(toml::Value::as_bool) == Some(true),
@@ -389,6 +392,7 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
             set("directory", directory.as_deref());
         }
         PaneKind::Usage => set("type", Some("usage")),
+        PaneKind::Dashboard => set("type", Some("dashboard")),
         PaneKind::Work { directory, .. } => {
             set("type", Some("work"));
             set("directory", directory.as_deref());
@@ -868,5 +872,46 @@ mode = "edit"
         let json = serde_json::to_string(&workspace).unwrap_or_default();
         let back: Option<Workspace> = serde_json::from_str(&json).ok();
         assert_eq!(back, Some(workspace));
+    }
+
+    #[test]
+    fn a_dashboard_reads_and_writes_and_an_older_workspace_still_loads() {
+        let source = "title = \"today\"\n[[panes]]\nid = \"home\"\ntype = \"dashboard\"\n";
+        let tab = parse_layout(source).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(tab.tree.leaves()[0].kind, PaneKind::Dashboard);
+        let written = write_layout(&tab).unwrap_or_default();
+        assert!(written.contains("type = \"dashboard\""));
+        assert_eq!(
+            parse_layout(&written).map(|tab| tab.tree),
+            Ok(tab.tree.clone())
+        );
+        let workspace = Workspace {
+            version: WORKSPACE_VERSION,
+            tabs: vec![tab],
+            active: 0,
+        };
+        let json = serde_json::to_string(&workspace).unwrap_or_default();
+        assert!(json.contains(r#""type":"dashboard""#));
+        assert_eq!(
+            serde_json::from_str::<Workspace>(&json).ok(),
+            Some(workspace)
+        );
+        // Saved before there was a dashboard: the kinds it holds read as before.
+        let older = r#"{"version":1,"active":0,"tabs":[{"title":"demo","tree":{"split":{
+            "axis":"vertical","ratio":0.5,
+            "a":{"pane":{"type":"work","directory":"/src/demo","everything":false}},
+            "b":{"pane":{"type":"usage"}}}}}]}"#;
+        let loaded: Workspace =
+            serde_json::from_str(older).unwrap_or_else(|error| panic!("{error}"));
+        let kinds: Vec<&PaneKind> = loaded.tabs[0]
+            .tree
+            .leaves()
+            .iter()
+            .map(|leaf| &leaf.kind)
+            .collect();
+        assert!(matches!(
+            kinds[..],
+            [PaneKind::Work { .. }, PaneKind::Usage]
+        ));
     }
 }

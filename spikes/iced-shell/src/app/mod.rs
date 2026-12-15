@@ -2,6 +2,7 @@
 //! of every message to the pane it is for.
 
 mod chat;
+mod dashboard;
 mod editor;
 mod feed;
 mod files;
@@ -47,6 +48,7 @@ use crate::vault::index::Index;
 use crate::web::host::{self, ParentWindow, WebEvent, WebHost};
 
 use chat::{ChatMessage, ChatPane};
+use dashboard::{DashboardMessage, DashboardPane};
 use editor::{EditorMessage, EditorPane, PreviewTarget};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
@@ -89,6 +91,7 @@ pub enum Message {
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
+    Dashboard(u64, DashboardMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -131,6 +134,7 @@ enum Body {
     Files(FilesPane),
     Usage(usage::UsagePane),
     Work(WorkPane),
+    Dashboard(Box<DashboardPane>),
 }
 
 struct Pane {
@@ -430,6 +434,7 @@ impl App {
             },
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
+            NewPane::Dashboard => PaneKind::Dashboard,
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -463,7 +468,7 @@ impl App {
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
-            Body::Web(_) | Body::Usage(_) => None,
+            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
         }
     }
 
@@ -521,6 +526,7 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Dashboard => Body::Dashboard(Box::new(DashboardPane::new())),
             PaneKind::Work {
                 directory,
                 everything,
@@ -662,6 +668,7 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -791,6 +798,7 @@ impl App {
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
             Body::Work(_) => String::from("work"),
+            Body::Dashboard(_) => String::from("dashboard"),
         })
     }
 
@@ -918,6 +926,29 @@ impl App {
         };
         let (task, effect) = files.update(id, message);
         Task::batch([task, self.files_effect(id, effect)])
+    }
+
+    /// A dashboard's message. A link or a copy from the briefing carries no
+    /// pane id, and needs none. Opening a work pane or the usage tab from
+    /// the dashboard is not wired yet: those two messages do nothing here.
+    fn dashboard(&mut self, id: u64, message: DashboardMessage) -> Task<Message> {
+        match message {
+            DashboardMessage::Link(url) => {
+                let _ = open::that_detached(url);
+                Task::none()
+            }
+            DashboardMessage::Copy(copied) => Task::batch([
+                iced::clipboard::write(copied),
+                self.say(String::from("Copied")),
+            ]),
+            message => match self.panes.get_mut(&id) {
+                Some(Pane {
+                    body: Body::Dashboard(pane),
+                    ..
+                }) => pane.update(message),
+                _ => Task::none(),
+            },
+        }
     }
 
     /// A work pane's message. Starting on an issue opens a chat beside the
@@ -1282,7 +1313,7 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) | Body::Work(_) => {}
+                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
             }
         }
     }
@@ -1314,6 +1345,7 @@ impl App {
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
                             Body::Work(_) => "work",
+                            Body::Dashboard(_) => "dashboard",
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
@@ -2214,6 +2246,7 @@ impl App {
                     return usage.update(id, message);
                 }
             }
+            Message::Dashboard(id, message) => return self.dashboard(id, message),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2784,6 +2817,7 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
+            Body::Dashboard(dashboard) => ("Dashboard", dashboard.context(), String::new()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens and cost by agent"),
@@ -3261,6 +3295,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
+                Some(Body::Dashboard(dashboard)) => dashboard.view(id),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
