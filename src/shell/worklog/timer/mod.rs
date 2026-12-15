@@ -7,6 +7,11 @@
 //! never a count of ticks, so a late tick or a restart cannot make it drift.
 //! Example: a Pomodoro started at 09:00 that gets its first tick at 09:27
 //! is closed at 09:25.
+//!
+//! A tick that comes more than [`GAP`] after the one before means the Mac
+//! slept or the app was closed. Nobody can say whether that was work, so
+//! it is left out as a pause and kept in [`State::left`], and the person
+//! can count it after all.
 
 pub mod eye;
 pub mod skips;
@@ -61,6 +66,14 @@ pub const STALE: u64 = 60;
 /// A block shorter than this is dropped on stop, so a stray press logs
 /// nothing.
 pub const SHORTEST: u64 = 1;
+/// Longer than this with no tick is a gap: asleep, or closed.
+pub const GAP: u64 = 5 * 60;
+/// How often an open block keeps that it was seen. A gap is measured from
+/// the last time kept, so it may begin this much early.
+pub const BEAT: u64 = 60;
+/// How many gaps are offered at once, newest first, and for how long.
+const GAPS: usize = 3;
+const GAP_OFFERED: u64 = 24 * 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -107,6 +120,18 @@ pub struct Running {
     /// A postponed break comes back after this much work in this block.
     #[serde(default)]
     pub owed: Option<u64>,
+    /// The last tick that was kept. None is a block from an older build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
+}
+
+/// A time with no tick while a block was open, left out of its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gap {
+    /// The block's entry in the worklog.
+    pub id: u64,
+    pub from: u64,
+    pub to: u64,
 }
 
 impl Running {
@@ -152,6 +177,9 @@ pub struct State {
     pub skips_day: i64,
     #[serde(default)]
     pub skips: u32,
+    /// The gaps left out lately that can still be counted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Gap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +218,10 @@ pub enum Event {
     /// The emergency exit from a break.
     Exit {
         at: u64,
+    },
+    /// Count the gap that began at this time after all.
+    Count {
+        from: u64,
     },
 }
 
@@ -242,6 +274,8 @@ pub enum Effect {
         end: u64,
     },
     Notify(Notice, Mode),
+    /// A gap counts after all, and its block is closed: its entry changes.
+    Counted(Gap),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,14 +324,26 @@ pub(super) fn open(mode: Mode, id: u64, project: &str, at: u64) -> (Running, Eff
         eye_marks: 0,
         eye_rest_until: None,
         owed: None,
+        seen: Some(at),
     };
     let opened = Effect::Opened(block(&running, at));
     (running, opened)
 }
 
 /// The effect that ends a block at a stop: kept, or dropped when too short.
-fn closed(running: &Running, at: u64) -> Effect {
+/// A block stopped straight after a gap ends where the gap began, so its
+/// time stays on the day it was worked.
+fn closed(state: &State, running: &Running, at: u64) -> Effect {
     let end = running.started.max(running.paused_at.unwrap_or(at));
+    let last = state.left.last().filter(|gap| gap.id == running.id);
+    if let Some(gap) = last.filter(|gap| end.saturating_sub(gap.to) < BEAT) {
+        let mut kept = block(running, gap.from);
+        kept.paused = running.paused.saturating_sub(gap.to - gap.from);
+        return match gap.from.saturating_sub(running.started + kept.paused) {
+            0 => Effect::Dropped(running.id),
+            _ => Effect::Saved(kept),
+        };
+    }
     if running.active(at) < SHORTEST {
         return Effect::Dropped(running.id);
     }
@@ -344,17 +390,75 @@ fn finish_work(state: &State, running: &Running, at: u64, limit: u64) -> Step {
     tick_break(state, &rest, at, effects)
 }
 
+/// The open block as it is at `at`: a gap since it was last seen is left
+/// out of it, and is kept to be offered.
+fn caught_up(state: &State, running: &Running, at: u64) -> (State, Running) {
+    let (mut state, mut running) = (state.clone(), running.clone());
+    match running.seen {
+        _ if running.paused_at.is_some() => {}
+        Some(from) if at.saturating_sub(from) > GAP => {
+            running.paused += at - from;
+            running.seen = Some(at);
+            state.left.push(Gap {
+                id: running.id,
+                from,
+                to: at,
+            });
+            let extra = state.left.len().saturating_sub(GAPS);
+            state.left.drain(..extra);
+        }
+        Some(seen) if (seen..seen + BEAT).contains(&at) => {}
+        _ => running.seen = Some(at),
+    }
+    state.phase = Phase::Running(running.clone());
+    (state, running)
+}
+
 fn tick_running(state: &State, running: &Running, at: u64, settings: &Settings) -> Step {
     if running.paused_at.is_some() {
         return unchanged(state);
     }
+    let (state, running) = caught_up(state, running, at);
     match running.limit() {
-        Some(limit) if running.active(at) >= limit => finish_work(state, running, at, limit),
-        _ => eye::tick(state, running, at, settings),
+        Some(limit) if running.active(at) >= limit => finish_work(&state, &running, at, limit),
+        _ => eye::tick(&state, &running, at, settings),
     }
 }
 
+/// Counts a gap after all: in the block when it is still open, or in its
+/// entry when it is closed.
+fn count(state: &State, from: u64) -> Step {
+    let Some(at) = state.left.iter().position(|gap| gap.from == from) else {
+        return unchanged(state);
+    };
+    let mut state = state.clone();
+    let gap = state.left.remove(at);
+    let mut effects = Vec::new();
+    match &mut state.phase {
+        Phase::Running(running) if running.id == gap.id => {
+            running.paused = running.paused.saturating_sub(gap.to - gap.from);
+        }
+        _ => effects.push(Effect::Counted(gap)),
+    }
+    Step { state, effects }
+}
+
 fn running(state: &State, running: &Running, event: &Event, settings: &Settings) -> Step {
+    // The person may press before the first tick after a sleep or a start
+    // of the app. The block is brought up to date first, and a block whose
+    // time was up is closed at its own end and not at the press.
+    let caught = match *event {
+        Event::Pause { at } | Event::Stop { at } => caught_up(state, running, at),
+        _ => (state.clone(), running.clone()),
+    };
+    let (state, running) = (&caught.0, &caught.1);
+    if let Event::Pause { at } | Event::Stop { at } = *event
+        && running.paused_at.is_none()
+        && let Some(limit) = running.limit()
+        && running.active(at) >= limit
+    {
+        return finish_work(state, running, at, limit);
+    }
     let keep = |running: Running| step(state, Phase::Running(running), Vec::new());
     match *event {
         Event::Pause { at } if running.paused_at.is_none() => keep(Running {
@@ -366,12 +470,13 @@ fn running(state: &State, running: &Running, event: &Event, settings: &Settings)
             Some(paused_at) => keep(Running {
                 paused_at: None,
                 paused: running.paused + at.saturating_sub(paused_at),
+                seen: Some(at),
                 ..running.clone()
             }),
             None => unchanged(state),
         },
         Event::Stop { at } => {
-            let effects = vec![closed(running, at)];
+            let effects = vec![closed(state, running, at)];
             // A postponed break is still owed: stopping brings it back.
             match (running.owed, running.mode.rest()) {
                 (Some(_), Some(length)) => {
@@ -397,6 +502,7 @@ fn running(state: &State, running: &Running, event: &Event, settings: &Settings)
 /// nothing gives back an equal state and no effects.
 pub fn transition(state: &State, event: &Event, settings: &Settings) -> Step {
     match (&state.phase, event) {
+        (_, Event::Count { from }) => count(state, *from),
         (
             Phase::Idle,
             Event::Start {
@@ -407,7 +513,10 @@ pub fn transition(state: &State, event: &Event, settings: &Settings) -> Step {
             },
         ) => {
             let (opened, effect) = open(*mode, *id, project, *at);
-            step(state, Phase::Running(opened), vec![effect])
+            let mut state = state.clone();
+            let offered = |gap: &Gap| at.saturating_sub(gap.to) < GAP_OFFERED;
+            state.left.retain(offered);
+            step(&state, Phase::Running(opened), vec![effect])
         }
         (Phase::Idle, _) => unchanged(state),
         // A break ends by itself, or by one of the three ways out. Starting
@@ -453,7 +562,24 @@ pub(super) mod tests {
             harness
         }
 
+        /// Sends an event after the ticks an open app gives before it.
         pub fn send(&mut self, event: Event) {
+            let at = match event {
+                Event::Pause { at } | Event::Stop { at } | Event::Tick { at } => at,
+                _ => 0,
+            };
+            while let Some(running) = self.running().filter(|block| block.paused_at.is_none()) {
+                let next = running.seen.unwrap_or(at) + BEAT;
+                if next >= at {
+                    break;
+                }
+                self.raw(Event::Tick { at: next });
+            }
+            self.raw(event);
+        }
+
+        /// Sends an event with no tick before it, as after a sleep.
+        pub fn raw(&mut self, event: Event) {
             let step = transition(&self.state, &event, &self.settings);
             self.state = step.state;
             self.effects.extend(step.effects);
@@ -696,22 +822,90 @@ pub(super) mod tests {
     fn a_late_first_tick_closes_a_pomodoro_at_its_25_minute_mark() {
         let mut timer = Harness::default();
         timer.start("09:00", Mode::Pomodoro, 7);
-        timer.send(Event::Tick { at: at("09:27") });
+        timer.tick_until("09:00", "09:24");
+        timer.raw(Event::Tick { at: at("09:27") });
         assert_eq!(timer.saved()[0].end, at("09:25"));
         assert!(matches!(&timer.state.phase, Phase::Break(rest) if rest.ends == at("09:30")));
         assert!(notices(&timer).is_empty(), "two minutes late is stale");
     }
 
     #[test]
-    fn a_long_gap_saves_the_block_and_the_break_and_stays_quiet() {
+    fn a_gap_in_a_break_ends_it_quietly_at_its_own_end() {
         let mut timer = Harness::default();
         timer.start("09:00", Mode::Pomodoro, 7);
-        timer.send(Event::Tick { at: at("14:00") });
+        timer.tick_until("09:00", "09:26");
+        timer.raw(Event::Tick { at: at("14:00") });
         assert_eq!(timer.state.phase, Phase::Idle);
-        assert_eq!(timer.saved().len(), 1);
-        assert!(notices(&timer).is_empty());
-        // Nobody worked in the app from 09:25 to 09:30, so the break counts.
+        assert_eq!(notices(&timer), [Notice::WorkDone]);
         assert_eq!(rests(&timer), [(Outcome::Taken, at("09:25"), at("09:30"))]);
+        assert!(timer.state.left.is_empty());
+    }
+
+    #[test]
+    fn a_sleep_is_left_out_of_the_block_and_can_be_counted_after_all() {
+        let mut timer = Harness::default();
+        timer.start("09:00", Mode::Pomodoro, 7);
+        timer.tick_until("09:00", "09:20");
+        timer.raw(Event::Tick { at: at("17:00") });
+        let gap = Gap {
+            id: 7,
+            from: at("09:20"),
+            to: at("17:00"),
+        };
+        assert_eq!(timer.state.left, [gap]);
+        assert_eq!(timer.running().unwrap().active(at("17:00")), 20 * MINUTE);
+        // It reads back, so the offer is there after a restart.
+        let text = serde_json::to_string(&timer.state).unwrap();
+        assert_eq!(serde_json::from_str::<State>(&text).unwrap(), timer.state);
+        // Five minutes late is not a gap.
+        timer.raw(Event::Tick { at: at("17:05") });
+        assert_eq!(timer.saved()[0].paused, 460 * MINUTE);
+        assert_eq!(timer.saved()[0].end, at("17:05"));
+
+        // The block is closed, so counting it changes its entry. Once.
+        timer.raw(Event::Count { from: gap.from });
+        timer.raw(Event::Count { from: gap.from });
+        let counted = |effect: &&Effect| matches!(effect, Effect::Counted(_));
+        assert_eq!(timer.effects.iter().filter(counted).count(), 1);
+        assert!(timer.state.left.is_empty());
+
+        // In an open block it is taken off the pause.
+        let mut timer = Harness::default();
+        timer.start("09:00", Mode::Stopwatch, 8);
+        timer.raw(Event::Tick { at: at("12:00") });
+        assert_eq!(timer.running().unwrap().active(at("12:00")), 0);
+        timer.raw(Event::Count { from: at("09:00") });
+        assert_eq!(timer.running().unwrap().active(at("12:00")), 180 * MINUTE);
+    }
+
+    #[test]
+    fn a_stop_or_a_pause_before_the_first_tick_never_takes_in_the_gap() {
+        // The app was closed at 09:10. It opens at 23:00 and the person
+        // presses before any tick.
+        let late = |event: fn(u64) -> Event, mode| {
+            let mut timer = Harness::default();
+            timer.start("09:00", mode, 7);
+            timer.tick_until("09:00", "09:10");
+            timer.raw(event(at("23:00")));
+            timer.raw(Event::Stop {
+                at: at("23:00") + 4,
+            });
+            timer.saved()[0].clone()
+        };
+        for mode in [Mode::Pomodoro, Mode::Stopwatch] {
+            let stopped = late(|at| Event::Stop { at }, mode);
+            let paused = late(|at| Event::Pause { at }, mode);
+            for saved in [stopped, paused] {
+                // It ends where the gap began, on the day it was worked.
+                assert_eq!((saved.end, saved.paused), (at("09:10"), 0));
+            }
+        }
+        // A block over its time by a late tick ends at its own end.
+        let mut timer = Harness::default();
+        timer.start("09:00", Mode::Pomodoro, 7);
+        timer.tick_until("09:00", "09:24");
+        timer.raw(Event::Stop { at: at("09:27") });
+        assert_eq!(timer.saved()[0].end, at("09:25"));
     }
 
     #[test]

@@ -1154,6 +1154,8 @@ END:VCALENDAR\n";
     fn worked_time_is_drawn_on_the_timeline_beside_the_calendar() {
         let mut pane = pane("drawn");
         click(&mut pane, "Start");
+        let dir = pane.dir.clone().unwrap();
+        session::tests::pass(&dir, MONDAY + 5400, &pane.rest_settings);
         pane.fixed = Some(MONDAY + 5400);
         let _ = pane.update(PANE, WorklogMessage::Tick);
         assert!(shows(&pane, "since 09:00 · timer running"));
@@ -1180,6 +1182,7 @@ END:VCALENDAR\n";
 
         // Fifty minutes pass, and the app is closed and opened again.
         let dir = pane.dir.clone();
+        session::tests::pass(dir.as_ref().unwrap(), MONDAY + 4800, &pane.rest_settings);
         let mut pane = WorklogPane::open(dir, Zone::fixed("UTC", 0), Some(MONDAY + 3000));
         assert!(shows(&pane, "since 09:00"));
         assert_eq!(pane.status_note(), "50 min today");

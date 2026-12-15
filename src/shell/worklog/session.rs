@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::timer::{self, Block, Effect, Event, Mode, Notice, Outcome, Phase, Running, State};
+use super::timer::{self, Block, Effect, Event, Gap, Mode, Notice, Outcome, Phase, Running, State};
 use super::{Kind, Log, REFUSED, Record};
 use crate::chat::harness::SETTINGS_FILE;
 use crate::shell::jsonl;
@@ -189,6 +189,7 @@ pub fn settled(mut stored: Stored, log: &Log) -> Stored {
             eye_marks: 0,
             eye_rest_until: None,
             owed: None,
+            seen: None,
         }),
         None => Phase::Idle,
     };
@@ -207,7 +208,9 @@ fn written<T>(result: std::io::Result<T>, file: &str) -> Result<T, String> {
 /// What the person or the clock asks of the timer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Start { project: String },
+    Start {
+        project: String,
+    },
     Pause,
     Resume,
     Stop,
@@ -215,6 +218,30 @@ pub enum Request {
     Skip,
     Postpone,
     Exit,
+    /// Count the gap that began at this time after all.
+    Count {
+        from: u64,
+    },
+}
+
+/// A closed block's entry with a gap counted in it after all.
+fn counted(log: &Log, gap: &Gap, now: u64) -> Result<Record, String> {
+    let entry = log.any(gap.id).ok_or("That entry is no longer there.")?;
+    let mut entry = entry.clone();
+    let length = gap.to - gap.from;
+    match entry.end {
+        // The block held nothing but the gap, so it was dropped.
+        None if entry.deleted => (entry.end, entry.deleted) = (Some(gap.to), false),
+        Some(end) if end == gap.from && !entry.deleted => entry.end = Some(gap.to),
+        Some(_) if entry.paused >= length && !entry.deleted => entry.paused -= length,
+        _ => {
+            return Err(String::from(
+                "That entry was changed since. Edit it to count the time.",
+            ));
+        }
+    }
+    entry.written = now;
+    Ok(entry)
 }
 
 fn record(block: &Block, end: Option<u64>, now: u64) -> Record {
@@ -262,6 +289,7 @@ pub fn send(
         Request::Skip => Event::Skip { at: now, day, id },
         Request::Postpone => Event::Postpone { at: now, id },
         Request::Exit => Event::Exit { at: now },
+        Request::Count { from } => Event::Count { from },
     };
     let step = timer::transition(&stored.timer, &event, &settings.timer());
     if step.effects.is_empty() && step.state == stored.timer {
@@ -281,6 +309,10 @@ pub fn send(
                 if let Ok(gone) = log.delete(id, now) {
                     written(log.keep(dir, gone), "The worklog")?;
                 }
+            }
+            Effect::Counted(gap) => {
+                let entry = counted(&log, &gap, now)?;
+                written(log.keep(dir, entry), "The worklog")?;
             }
             Effect::Rest {
                 outcome,
@@ -333,7 +365,7 @@ pub fn choose(dir: &Path, mode: Mode) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub fn scratch(name: &str) -> PathBuf {
@@ -436,8 +468,24 @@ mod tests {
     const DAY: i64 = 20_514;
     const API: &str = "/Users/demo/src/demo-api";
 
+    /// Sends a request after the ticks an open app gives before it.
     fn ask(dir: &Path, request: Request, at: u64) -> Vec<(Notice, Mode)> {
-        send(dir, request, at, DAY, &Settings::default()).unwrap()
+        let mut notices = pass(dir, at, &Settings::default());
+        notices.extend(send(dir, request, at, DAY, &Settings::default()).unwrap());
+        notices
+    }
+
+    /// An open block gets a tick a minute until just before a time.
+    pub fn pass(dir: &Path, until: u64, settings: &Settings) -> Vec<(Notice, Mode)> {
+        let mut notices = Vec::new();
+        while let Phase::Running(running) = load(dir).timer.phase {
+            let next = running.seen.unwrap_or(until) + timer::BEAT;
+            if next >= until || running.paused_at.is_some() {
+                break;
+            }
+            notices.extend(send(dir, Request::Tick, next, DAY, settings).unwrap());
+        }
+        notices
     }
 
     fn start() -> Request {
@@ -546,12 +594,46 @@ mod tests {
             ..Settings::default()
         };
         send(&dir, start(), NINE, DAY, &settings).unwrap();
+        pass(&dir, NINE + 1200, &settings);
         let notices = send(&dir, Request::Tick, NINE + 1200, DAY, &settings).unwrap();
         assert_eq!(notices, [(Notice::EyeRest, Mode::Stopwatch)]);
         let (kept, _) = rests(&dir);
         assert_eq!((kept.len(), kept[0].what), (1, What::Eye));
         assert_eq!((kept[0].start, kept[0].end), (NINE + 1200, NINE + 1220));
         assert!(Log::read(&dir).running().is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_gap_is_counted_in_a_closed_entry_whatever_was_kept_of_it() {
+        let hours = |dir: &Path| {
+            let log = Log::read(dir);
+            let entry = log.entries().next().map(|entry| entry.seconds(0));
+            entry.unwrap_or(0)
+        };
+        let raw = |dir: &Path, request, at| {
+            send(dir, request, at, DAY, &Settings::default()).map(|notices| notices.len())
+        };
+        for (worked, before, after) in [(600, 600, 7200), (0, 0, 7200)] {
+            let dir = scratch(&format!("gap-{worked}"));
+            ask(&dir, start(), NINE);
+            ask(&dir, Request::Tick, NINE + worked);
+            raw(&dir, Request::Stop, NINE + 7200).unwrap();
+            assert_eq!(hours(&dir), before);
+            let from = load(&dir).timer.left[0].from;
+            raw(&dir, Request::Count { from }, NINE + 7300).unwrap();
+            assert_eq!(hours(&dir), after);
+            assert!(load(&dir).timer.left.is_empty());
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        // Work on both sides of the gap: the gap comes off the pause.
+        let dir = scratch("gap-both");
+        ask(&dir, start(), NINE);
+        raw(&dir, Request::Tick, NINE + 3600).unwrap();
+        ask(&dir, Request::Stop, NINE + 4200);
+        assert_eq!(hours(&dir), 600);
+        raw(&dir, Request::Count { from: NINE }, NINE + 4300).unwrap();
+        assert_eq!(hours(&dir), 4200);
         let _ = std::fs::remove_dir_all(dir);
     }
 

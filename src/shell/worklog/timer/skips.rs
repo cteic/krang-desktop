@@ -52,6 +52,7 @@ pub(super) fn skip(
             phase: Phase::Running(running),
             skips_day: day,
             skips: used(state, day) + 1,
+            left: state.left.clone(),
         },
         effects: vec![ended(rest, Outcome::Skipped, at), opened],
     }

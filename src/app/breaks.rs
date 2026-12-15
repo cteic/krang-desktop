@@ -267,7 +267,13 @@ impl Breaks {
                 let projects = dir.map(crate::shell::projects::Projects::load);
                 let first = projects.and_then(|projects| projects.list.into_iter().next());
                 let project = first.map(|project| project.path).unwrap_or_default();
-                self.send(Request::Start { project }, now - work - 48);
+                let began = now - work - 48;
+                self.send(Request::Start { project }, began);
+                // The ticks an open app gives, so no gap is left out.
+                let ticks = (began..now - 48).step_by(timer::BEAT as usize);
+                for at in ticks.skip(1) {
+                    self.send(Request::Tick, at);
+                }
                 self.send(Request::Tick, now)
             }
         }
@@ -489,10 +495,15 @@ mod tests {
         assert!(!breaks.holds(&Message::Shortcut(Action::Palette)));
 
         // The next Pomodoro runs out, and its break is postponed once.
+        let dir = breaks.dir.clone().unwrap();
+        session::tests::pass(&dir, MONDAY + 1500, &breaks.settings);
+        breaks.reload();
         breaks.fixed = Some(MONDAY + 1500);
         assert_eq!(breaks.update(BreakMessage::Tick).len(), 1);
         assert!(shows(&breaks, &[], "Skip (2 left today)"));
         assert_eq!(click(&mut breaks, "Postpone 5 min"), 1);
+        session::tests::pass(&dir, MONDAY + 1800, &breaks.settings);
+        breaks.reload();
         breaks.fixed = Some(MONDAY + 1800);
         breaks.update(BreakMessage::Tick);
         assert!(shows(&breaks, &[], "Postponed once already"));

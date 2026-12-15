@@ -178,7 +178,10 @@ mod tests {
     use crate::shell::worklog::session;
     use crate::shell::worklog::zone::Zone;
 
+    /// Time passes with the app open: the timer gets its ticks.
     fn later(pane: &mut WorklogPane, seconds: u64) {
+        let dir = pane.dir.clone().unwrap();
+        session::tests::pass(&dir, MONDAY + seconds, &pane.rest_settings);
         pane.fixed = Some(MONDAY + seconds);
         let _ = pane.update(PANE, WorklogMessage::Tick);
     }
@@ -186,6 +189,7 @@ mod tests {
     /// The window's own clock, which the pane does not have: one tick of
     /// the timer at the pane's time.
     fn tick(pane: &mut WorklogPane, seconds: u64) {
+        later(pane, seconds);
         let dir = pane.dir.clone().unwrap();
         let (at, day) = (MONDAY + seconds, pane.today());
         session::send(&dir, Request::Tick, at, day, &pane.rest_settings).unwrap();

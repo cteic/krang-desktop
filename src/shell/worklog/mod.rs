@@ -184,6 +184,11 @@ impl Log {
         self.live().find(|record| record.id == id)
     }
 
+    /// A record that may be deleted.
+    pub fn any(&self, id: u64) -> Option<&Record> {
+        self.records.iter().find(|record| record.id == id)
+    }
+
     /// Shows a running timer with this much of it paused, without writing
     /// anything: the file gets the pause when the timer stops.
     pub fn pause(&mut self, id: u64, paused: u64) {

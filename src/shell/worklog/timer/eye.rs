@@ -122,9 +122,12 @@ mod tests {
     fn a_long_gap_shows_one_prompt_at_most_and_none_for_a_stale_mark() {
         let mut timer = Harness::eyes();
         timer.start("09:00", Mode::Stopwatch, 7);
-        timer.send(Event::Tick { at: at("11:07") });
+        timer.raw(Event::Tick { at: at("11:07") });
+        // The gap was counted after all: 127 minutes, six marks passed.
+        timer.raw(Event::Count { from: at("09:00") });
+        timer.raw(Event::Tick { at: at("11:07:01") });
         assert_eq!(prompts(&timer), 0);
-        timer.tick_until("11:07", "11:20");
+        timer.tick_until("11:07:02", "11:20");
         assert_eq!(prompts(&timer), 1);
     }
 
