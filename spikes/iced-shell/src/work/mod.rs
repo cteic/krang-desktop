@@ -10,6 +10,8 @@ use serde::Deserialize;
 
 use crate::chat::Agent;
 
+pub mod briefing;
+
 /// The variable that names another program to run as `krang`.
 pub const ENV_BIN: &str = "KRANG_WORK_BIN";
 
