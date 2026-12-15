@@ -37,7 +37,7 @@ use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
 use crate::shell::projects::{self as registry, Projects};
-use crate::shell::{history, ledger, store, tabs, worktree};
+use crate::shell::{history, ledger, paths, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -1025,7 +1025,51 @@ impl App {
     /// Opens a file chosen in a files pane, in the pane for its type: a web
     /// page in a web pane, anything else in an editor. A pane of that kind
     /// in the same tab is used again; otherwise one opens beside the files.
+    /// Opens a path that a terminal or a chat showed, where its kind
+    /// belongs: a note as it reads, code in the editor, a folder in the
+    /// files pane. Anything else is shown in the Finder, not run.
+    fn open_found(&mut self, from: u64, found: &paths::Found) -> Task<Message> {
+        let Some(folder) = self.pane_directory(from) else {
+            return Task::none();
+        };
+        let Some(resolved) = paths::resolve(found, &folder) else {
+            return self.say(format!("No file at {}", found.text));
+        };
+        let address = resolved.path.to_string_lossy().into_owned();
+        match paths::how_to_open(resolved.kind) {
+            paths::Open::InEditorPreview => {
+                self.open_file_as(from, resolved.path, EditorMode::Preview)
+            }
+            paths::Open::InEditor => self.open_file(from, resolved.path),
+            paths::Open::InFiles => self.split_beside(
+                from,
+                PaneSpec {
+                    title: None,
+                    kind: PaneKind::Files {
+                        directory: Some(address),
+                        expanded: Vec::new(),
+                        hidden: false,
+                    },
+                },
+                false,
+                true,
+            ),
+            paths::Open::WithSystem if resolved.kind == paths::Kind::Image => {
+                let _ = open::that_detached(address);
+                Task::none()
+            }
+            paths::Open::WithSystem => {
+                reveal(&resolved.path);
+                Task::none()
+            }
+        }
+    }
+
     fn open_file(&mut self, from: u64, path: PathBuf) -> Task<Message> {
+        self.open_file_as(from, path, EditorMode::Edit)
+    }
+
+    fn open_file_as(&mut self, from: u64, path: PathBuf, mode: EditorMode) -> Task<Message> {
         let Some((tab, _)) = self.locate(from) else {
             return Task::none();
         };
@@ -1068,7 +1112,16 @@ impl App {
                     )
                 });
                 match editor {
-                    Some(id) => Task::batch([self.show_in_editor(id, &path), self.focus_id(id)]),
+                    Some(id) => {
+                        let shown = self.show_in_editor(id, &path);
+                        // An editor already there keeps its own mode for
+                        // code. A note asked for as it reads is shown so.
+                        let read = match mode {
+                            EditorMode::Edit => Task::none(),
+                            mode => self.editor(id, EditorMessage::Mode(mode)),
+                        };
+                        Task::batch([shown, read, self.focus_id(id)])
+                    }
                     None => self.split_beside(
                         from,
                         PaneSpec {
@@ -1076,7 +1129,7 @@ impl App {
                             kind: PaneKind::Editor {
                                 vault: None,
                                 path: Some(address),
-                                mode: EditorMode::Edit,
+                                mode,
                             },
                         },
                         false,
@@ -2259,6 +2312,7 @@ impl App {
             Input::OpenLink(url) => {
                 let _ = open::that_detached(url);
             }
+            Input::OpenPath(found) => return self.open_found(id, &found),
             Input::Focus => {}
         }
         Task::none()
@@ -2316,9 +2370,12 @@ impl App {
                 chat.next_model();
                 self.save();
             }
-            ChatMessage::Link(url) => {
-                let _ = open::that_detached(url);
-            }
+            ChatMessage::Link(url) => match file_link(&url) {
+                Some(found) => return self.open_found(id, &found),
+                None => {
+                    let _ = open::that_detached(url);
+                }
+            },
             ChatMessage::Copy(copied) => {
                 return Task::batch([
                     iced::clipboard::write(copied),
@@ -3226,4 +3283,48 @@ fn open_vault(root: PathBuf) -> Task<Message> {
         },
         move |slot| Message::VaultOpened(root.clone(), slot),
     )
+}
+
+/// The file a chat link names, when it names one and not a web address.
+fn file_link(url: &str) -> Option<paths::Found> {
+    (!url.contains("://") || url.starts_with("file://"))
+        .then(|| paths::find(url).into_iter().next())
+        .flatten()
+}
+
+/// Shows a file in the Finder. A file a program named is not opened with
+/// whatever the system would run it with.
+fn reveal(path: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+    } else if let Some(parent) = path.parent() {
+        let _ = open::that_detached(parent);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_link;
+
+    #[test]
+    fn a_chat_link_to_a_file_opens_in_the_app_and_a_web_address_does_not() {
+        let named = |url: &str| file_link(url).map(|found| (found.text, found.line_no));
+        assert_eq!(
+            named("docs/plan.md"),
+            Some((String::from("docs/plan.md"), None))
+        );
+        assert_eq!(
+            named("src/main.rs:12"),
+            Some((String::from("src/main.rs"), Some(12)))
+        );
+        assert_eq!(
+            named("file:///Users/demo/notes/a.md"),
+            Some((String::from("/Users/demo/notes/a.md"), None))
+        );
+        assert_eq!(named("https://example.com/docs/plan.md"), None);
+        assert_eq!(named("mailto:demo@example.com"), None);
+    }
 }

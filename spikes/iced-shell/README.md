@@ -531,6 +531,25 @@ screen recording permission.
   is drawn as hovered. The text cursor blinks, and can change 22 pixels of
   a chat scene. That is under the limit.
 
+## Opening a file from a terminal or a chat
+
+Hold Cmd and click a file path in a terminal, such as `src/main.rs:12` in a
+compiler error. A link to a file in a chat reply opens the same way with a
+plain click.
+
+| What the path is | Where it opens |
+| --- | --- |
+| A Markdown file | The editor pane, showing the note as it reads |
+| Code or other text | The editor pane |
+| A folder | A files pane beside |
+| A picture | The system's viewer |
+| Anything else | Shown in the Finder, never run |
+
+- A path is read against the pane's folder, then the home folder for `~/`.
+- A path that names no file opens nothing and says so.
+- A path that wraps onto a second terminal row is not joined.
+- The editor does not jump to the line number yet.
+
 ## The usage pane
 
 Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
