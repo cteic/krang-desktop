@@ -74,7 +74,7 @@ The path of one request:
    | --- | --- | --- |
    | Deny | the pane | "The person said no." |
    | Stop | the pane, before it ends the agent | "The person stopped the turn before answering." |
-   | The pane closes, or the app quits | the pane: both stop the chat first | the same |
+   | The pane closes, or the app quits | the pane: both stop the chat first, however the app is quit | the same |
    | The agent's process ends | the pane | "The turn ended before the person answered." |
    | The queue is dropped any other way | the queue, as it goes | the same |
    | Nobody answers in 25 minutes, not counting breaks | the socket's thread, which then tells the pane | "The person did not answer in time, so the answer is no." |

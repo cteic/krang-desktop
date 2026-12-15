@@ -320,6 +320,13 @@ A `workspace.json` or `projects.json` that cannot be read is moved to
 `workspace.unreadable-<date>.json` in the same folder, and the window says
 where. If it cannot be moved, the window says so and saves nothing.
 
+Quitting by any way, such as Cmd+Q, the Dock, a logout or the window's close
+button, stops every agent, answers waiting permission requests no, and
+saves. It takes two seconds at most, and an agent that ignores the stop is
+killed. An app that was itself killed cannot do this. It keeps a list of its
+agents in `running-agents.json`, and the next start stops any that still run
+and says how many.
+
 One copy of the app runs for each state folder. A second one says so and
 stops, because two would write over each other's saved work.
 

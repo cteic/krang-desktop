@@ -39,6 +39,7 @@ use iced::{Element, Length, Padding, Size, Subscription, Task, Theme, keyboard, 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::chat::handoff;
+use crate::chat::leftover;
 use crate::chat::note;
 use crate::chat::runner::RunEvent;
 use crate::chat::state;
@@ -214,6 +215,8 @@ pub struct App {
     note_draft: Option<(u64, String)>,
     persist: bool,
     saver: Option<Saver>,
+    /// The agents that run, as the state folder has them.
+    running: Vec<leftover::Agent>,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
     selftest: Option<selftest::SelfTest>,
@@ -326,6 +329,14 @@ impl App {
             }
             None => String::new(),
         };
+        // Before a chat can be resumed beside an agent still on its session.
+        let left = state_dir.as_deref().map_or(0, leftover::end);
+        let aside = match left {
+            0 => aside,
+            _ => format!(
+                "Krang Desktop ended without quitting, and agents it had started still ran. Stopped now: {left}. {aside}"
+            ),
+        };
         let home = dirs::home_dir();
         let started_in = std::env::current_dir().ok();
         // Opened from the Dock, the app starts in `/`. Panes start at home.
@@ -374,6 +385,7 @@ impl App {
             recent: state_dir.as_deref().map(history::list).unwrap_or_default(),
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
+            running: Vec::new(),
             saver: state_dir.clone().and_then(Saver::new),
             state_dir,
             default_vault,
@@ -863,6 +875,21 @@ impl App {
         let left = end.saturating_duration_since(Instant::now());
         if self.saver.as_ref().is_some_and(|saver| !saver.settle(left)) {
             eprintln!("krang-desktop: the last save was not finished in time");
+        }
+    }
+
+    /// Keeps the list of running agents that the next start reads.
+    fn note_running(&mut self) {
+        let group = |pane: &Pane| match &pane.body {
+            Body::Chat(chat) => chat.group(),
+            _ => None,
+        };
+        let groups: Vec<i32> = self.panes.values().filter_map(group).collect();
+        if leftover::update(&mut self.running, &groups)
+            && let Some(dir) = &self.state_dir
+            && let Err(error) = leftover::note(dir, &self.running)
+        {
+            eprintln!("krang-desktop: the running agents were not noted: {error}");
         }
     }
 
@@ -2571,6 +2598,7 @@ impl App {
         if let Some(tool) = &self.tool {
             tool.cover(self.breaks.blocking());
         }
+        self.note_running();
         self.live = self.sessions();
         task
     }

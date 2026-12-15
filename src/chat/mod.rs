@@ -9,6 +9,7 @@ pub mod failure;
 pub mod gemini;
 pub mod handoff;
 pub mod harness;
+pub mod leftover;
 pub mod local;
 pub mod note;
 pub mod opencode;

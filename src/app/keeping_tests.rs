@@ -383,7 +383,9 @@ fn ten_long_chats(app: &mut App) -> Vec<u64> {
     ids
 }
 
-/// `cargo test --release --lib -- --ignored --nocapture how_long_a_save`
+/// `CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test --lib -- --ignored --nocapture how_long`. A
+/// release build of the tests does not compile: the headless renderer they
+/// draw with is only in a debug build of iced.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn how_long_a_save_holds_the_window() {
@@ -466,4 +468,27 @@ fn quitting_stops_every_agent_refuses_what_waits_and_saves() {
     let app = folder.boot();
     find(&app, "Fix the importer");
     assert_eq!(find(&app, "Sort the ledger").typed(), "and then");
+}
+
+#[test]
+fn an_agent_left_by_a_killed_app_is_ended_before_its_chat_can_be_resumed() {
+    let folder = Folder::new("killed");
+    let mut app = folder.boot();
+    let id = open(&mut app, Agent::Claude, "Fix the importer", None);
+    chat(&mut app, id).run_for_test("sleep 60 & wait");
+    let group = chat(&mut app, id).group().unwrap();
+    let _ = app.update(Message::Chat(id, ChatMessage::Agents));
+    app.save();
+    // The app goes without a word to its agents.
+    drop(app);
+    assert!(crate::chat::runner::group_runs(group));
+
+    let app = folder.boot();
+    assert!(!crate::chat::runner::group_runs(group));
+    find(&app, "Fix the importer");
+    let told = app.notice.as_ref().map(|(_, told)| told.as_str());
+    assert!(
+        told.is_some_and(|told| told.contains("Stopped now: 1.")),
+        "{told:?}"
+    );
 }
