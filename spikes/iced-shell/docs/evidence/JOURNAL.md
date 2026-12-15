@@ -626,3 +626,37 @@ Pasted pictures are kept under `attachments` in the state folder. An
 agent needs the file only while its turn runs, but a retry after a failed
 turn needs it again. Suggested: prune at start-up what is older than 30
 days. `prune` exists and nothing calls it.
+## 2026-12-15: the terminal engine, and opening a file from the terminal
+
+The owner asked whether the terminal should use Ghostty's package in place
+of its own, and for a Markdown file named in the terminal to open rendered
+in the app.
+
+Compared `alacritty_terminal` 0.26.0 with `libghostty-vt` in
+`docs/terminal-engine.md`. Recommendation: adopt later, not now.
+
+| Check | Result |
+| --- | --- |
+| `libghostty-vt` tags on GitHub | `vt-1.0.0` on 6 November 2026, `vt-1.1.0` on 10 December 2026 |
+| Its packaging document | Semantic versioning, an ABI check in CI, Zig 0.17 to build from source |
+| Official Rust crate | None. Three community crates, the newest release on `vt-1.0.1` |
+| Scratch build of `ghostty-vt` 0.9.0 on this Mac, no Zig | 31 s cold, a prebuilt library downloaded and checked by sha256 |
+| Fed it OSC 7, OSC 8, a joined emoji and a Kitty keyboard push | All read back as expected, exit 0 |
+| `KRANG_SELFTEST=terminal-latency`, debug build | 60 of 60 keys echoed, 18.3 ms median to echo |
+
+What the current engine lacks, read from the code: OSC 7, OSC 133, images,
+a Kitty keyboard encoder, IME, joined emoji and combining marks.
+
+Why not now: nothing asked for today needs a new engine. The move costs
+about 6 to 9 days by estimate, the C ABI is 39 days old, and no Rust crate
+both tracks the newest release and supports Linux at run time.
+
+`src/shell/paths.rs` finds file paths in a line of terminal or chat text,
+checks that the file exists, and says where to open it: Markdown rendered
+in the editor pane, other text in the editor, a folder in the files pane,
+the rest with the system. It is tested against made-up compiler, test
+runner, `git`, `ls` and `grep` lines. The window does not call it yet.
+
+Not verified: Ghostty's speed and memory in this app, its render state API,
+a Linux build with Zig, the effect on the macOS CI job, the day estimates,
+and the 1.0 announcement itself, which was found only in press reports.
