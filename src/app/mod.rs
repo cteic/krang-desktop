@@ -1901,7 +1901,11 @@ impl App {
         let Some(chat) = chat else {
             return Err(note::Refusal::NoSuchChat);
         };
-        chat.hold_note(sender.map_or(note::Sender::Person, |(_, from)| from), text);
+        chat.hold_note(
+            sender.map_or(note::Sender::Person, |(_, from)| from),
+            party,
+            text,
+        );
         chat.unread |= !looking;
         Ok(())
     }

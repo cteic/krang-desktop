@@ -33,6 +33,12 @@ pub struct Note {
     /// The card's number in its chat, which a button press must carry.
     pub number: u64,
     pub from: Sender,
+    /// The sender's end as it was when the note was left. None when the
+    /// person wrote it. The rules are checked again when it is sent on,
+    /// because the chat it waits in may have moved to another agent.
+    pub party: Option<Party>,
+    /// Why the last press of Send passed nothing on, for the card.
+    pub refused: Option<String>,
     pub text: String,
 }
 
@@ -127,14 +133,7 @@ pub fn check(text: &str, from: Option<Party>, to: Option<Receiver>) -> Result<St
     let Some(from) = from else {
         return Ok(text);
     };
-    // What a local-only chat holds must not reach a hosted agent, and a
-    // hosted agent must not write into a local-only chat.
-    if from.local_only && to.party.hosted {
-        return Err(Refusal::SenderLocalOnly);
-    }
-    if to.party.local_only && from.hosted {
-        return Err(Refusal::ReceiverLocalOnly);
-    }
+    may_pass(from, to.party)?;
     if to.refuses {
         return Err(Refusal::Refuses);
     }
@@ -144,7 +143,32 @@ pub fn check(text: &str, from: Option<Party>, to: Option<Receiver>) -> Result<St
     Ok(text)
 }
 
+/// What a local-only chat holds must not reach a hosted agent, and a
+/// hosted agent must not write into a local-only chat.
+fn may_pass(from: Party, to: Party) -> Result<(), Refusal> {
+    if from.local_only && to.hosted {
+        return Err(Refusal::SenderLocalOnly);
+    }
+    if to.local_only && from.hosted {
+        return Err(Refusal::ReceiverLocalOnly);
+    }
+    Ok(())
+}
+
 impl Note {
+    /// Why the note may not go to the agent its chat is on now, if it may
+    /// not. The line is for the person, on the card.
+    pub fn held_back(&self, to: Party, agent: Agent) -> Option<String> {
+        let why = match may_pass(self.party?, to).err()? {
+            Refusal::SenderLocalOnly => format!(
+                "It came from a chat that stays on this Mac, and {} does not run here.",
+                agent.label()
+            ),
+            _ => String::from("This chat stays on this Mac, and a hosted agent wrote the note."),
+        };
+        Some(format!("Not sent. {why}"))
+    }
+
     /// The card's first line: who the note is from.
     pub fn heading(&self) -> String {
         match &self.from {
@@ -261,6 +285,8 @@ mod tests {
     #[test]
     fn the_agent_is_told_what_a_note_is_and_never_the_other_chats_title() {
         let note = Note {
+            party: Some(LOCAL),
+            refused: None,
             number: 1,
             from: Sender::Chat {
                 title: String::from("Port the importer"),

@@ -66,6 +66,11 @@ who it is from. The receiving agent is not told. Two buttons end it:
 While the receiving chat's turn runs, the card is held back and one line
 says how many notes wait.
 
+The rules below are checked when a note is left and again when you press
+Send, because the chat may have moved to another agent since. A refused
+note stays on its card, which says why. A chat that takes in a note from a
+local-only chat is local only from then on.
+
 The message the agent gets says the note came from another chat and names
 that chat's agent. It does not carry the other chat's title. Your own note
 is sent as you wrote it.

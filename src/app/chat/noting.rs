@@ -33,11 +33,13 @@ impl ChatPane {
 
     /// Holds a note the rules let through. Nothing starts: the note waits
     /// as a card, and the agent is not told.
-    pub(in crate::app) fn hold_note(&mut self, from: Sender, text: String) {
+    pub(in crate::app) fn hold_note(&mut self, from: Sender, party: Option<Party>, text: String) {
         self.note_numbers += 1;
         self.notes.push(Note {
             number: self.note_numbers,
             from,
+            party,
+            refused: None,
             text,
         });
     }
@@ -60,7 +62,9 @@ impl ChatPane {
 
     /// The person pressed Send on the card numbered `number`: the note
     /// becomes this chat's next message. Nothing happens while a turn
-    /// runs, or for a card that is no longer there.
+    /// runs, or for a card that is no longer there. A note the rules now
+    /// keep from this chat's agent stays as a card that says why.
+    /// A chat that takes in what a held chat said is held from then on.
     pub(in crate::app) fn send_note(
         &mut self,
         number: u64,
@@ -72,7 +76,19 @@ impl ChatPane {
         if self.is_running() {
             return;
         }
+        let here = crate::chat::harness::runs_on_this_machine;
+        let party = self.party(here);
+        let agent = self.agent;
+        if let Some(note) = self.notes.iter_mut().find(|note| note.number == number) {
+            note.refused = note.held_back(party, agent);
+            if note.refused.is_some() {
+                return;
+            }
+        }
         if let Some(note) = self.take_note(number) {
+            if note.party.is_some_and(|from| from.local_only) && !self.local_only {
+                self.keep_local();
+            }
             self.send_prompt(note.prompt(), pane, run, kd, sender);
         }
     }
@@ -117,10 +133,12 @@ impl ChatPane {
             .padding(Padding::from([space::M, space::L]))
             .width(Length::Fill)
             .style(style::well(false));
-            let told = format!(
-                "{} has not seen this note. Nothing is sent until you choose.",
-                self.agent.label()
-            );
+            let told = note.refused.clone().unwrap_or_else(|| {
+                format!(
+                    "{} has not seen this note. Nothing is sent until you choose.",
+                    self.agent.label()
+                )
+            });
             let answers = row![
                 text(told)
                     .size(size::META)
@@ -168,7 +186,7 @@ mod tests {
             title: String::from("Port the importer"),
             agent: Agent::Codex,
         };
-        pane.hold_note(from, String::from(TRAP));
+        pane.hold_note(from, None, String::from(TRAP));
         pane
     }
 
@@ -207,7 +225,7 @@ mod tests {
         let sent = click(&mut pane, TRAP);
         assert!(sent.is_empty(), "the note's text sent {sent:?}");
         // Text that hides or reorders itself is written out.
-        pane.hold_note(Sender::Person, String::from("safe\u{202e}txt.exe"));
+        pane.hold_note(Sender::Person, None, String::from("safe\u{202e}txt.exe"));
         let ui = &mut simulator(pane.view(PANE, style::Mode::Dark, true));
         assert!(ui.find("safe\\u{202e}txt.exe").is_ok());
     }
@@ -247,6 +265,30 @@ mod tests {
         assert!(text.starts_with("A note from another chat (Codex) in this app."));
         assert!(text.ends_with(TRAP));
         assert!(!pane.is_running());
+    }
+
+    #[test]
+    fn a_note_from_a_held_chat_is_not_sent_once_its_chat_is_on_a_hosted_agent() {
+        let mut pane = pane();
+        pane.notes.clear();
+        // Left while this chat was on a local agent. Then it moved.
+        let held = Party {
+            local_only: true,
+            hosted: false,
+        };
+        let from = Sender::Chat {
+            title: String::from("Reconcile the figures"),
+            agent: Agent::Local,
+        };
+        pane.hold_note(from, Some(held), String::from("The total is 42"));
+        let (sender, _events) = tokio::sync::mpsc::unbounded_channel();
+        pane.send_note(2, PANE, 1, None, &sender);
+        assert!(!pane.is_running());
+        // The chat is still empty, so it can move back to a local agent.
+        assert!(pane.can_switch_agent());
+        let mut ui = simulator(pane.view(PANE, style::Mode::Dark, true));
+        let why = "Not sent. It came from a chat that stays on this Mac, and Claude Code does not run here.";
+        assert!(ui.find(why).is_ok());
     }
 
     #[test]
