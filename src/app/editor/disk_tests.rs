@@ -120,3 +120,17 @@ fn a_file_with_no_edits_follows_the_disk() {
     assert!(pane.save_now().is_some());
     assert_eq!(on_disk(&pane), "later\n");
 }
+
+#[test]
+fn a_deleted_file_is_written_again_only_when_asked() {
+    let mut pane = editing("gone", "one\n");
+    type_in(&mut pane, 'x');
+    std::fs::remove_file(pane.absolute("plan.md")).unwrap();
+    assert_eq!(pane.save_now(), None);
+    assert!(!pane.absolute("plan.md").exists());
+    let kept = pane.unsaved().map(|(path, text)| (path.to_string(), text));
+    assert_eq!(kept, Some(("plan.md".into(), "xone\n".into())));
+    click(&mut pane, "Write it again");
+    assert_eq!(on_disk(&pane), "xone\n");
+    assert_eq!(pane.unsaved(), None);
+}

@@ -41,6 +41,27 @@ pub fn settings_refusal(error: &toml::de::Error) -> String {
     shown.join("\n")
 }
 
+/// Writes edits that could not be saved to a file of their own, in the
+/// `unsaved` folder beside the saved workspace. A copy is never replaced.
+pub fn keep_unsaved(dir: &Path, path: &str, text: &str) -> std::io::Result<PathBuf> {
+    let folder = dir.join("unsaved");
+    std::fs::create_dir_all(&folder)?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((name, "txt"));
+    let mut number = 1;
+    loop {
+        let file = folder.join(format!("{}-{number}.{ending}", slug(stem)));
+        match std::fs::File::create_new(&file) {
+            Ok(mut copy) => {
+                std::io::Write::write_all(&mut copy, text.as_bytes())?;
+                return Ok(file);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn workspace_file(dir: &Path) -> PathBuf {
     dir.join("workspace.json")
 }
@@ -111,6 +132,19 @@ pub fn resolve_layout(dir: Option<&Path>, given: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_that_were_not_saved_are_kept_and_never_replaced() {
+        let dir = std::env::temp_dir().join(format!("krang-unsaved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let keep = |text: &str| keep_unsaved(&dir, "docs/My Plan.md", text).ok();
+        let (first, second) = (keep("one"), keep("two"));
+        assert_eq!(first, Some(dir.join("unsaved/my-plan-1.md")));
+        assert_eq!(second, Some(dir.join("unsaved/my-plan-2.md")));
+        let text = first.and_then(|file| std::fs::read_to_string(file).ok());
+        assert_eq!(text.as_deref(), Some("one"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_settings_refusal_never_quotes_a_link() {

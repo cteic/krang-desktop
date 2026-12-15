@@ -160,6 +160,12 @@ impl EditorPane {
         Some(self.settle(path, text))
     }
 
+    /// The edits that no save has taken, for a copy when the pane closes.
+    pub fn unsaved(&self) -> Option<(&str, String)> {
+        let path = self.path.as_deref().filter(|_| self.dirty)?;
+        Some((path, note_text(&self.content)))
+    }
+
     /// Says that the file changed under unsaved edits, and asks which to keep.
     pub(super) fn conflict_view(&self, id: u64) -> Option<Element<'_, Message>> {
         let (said, keep) = match self.conflict? {

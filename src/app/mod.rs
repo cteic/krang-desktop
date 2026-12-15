@@ -4,6 +4,7 @@
 mod breaks;
 mod chat;
 mod dashboard;
+mod documents;
 mod editor;
 mod feed;
 mod files;
@@ -916,6 +917,7 @@ impl App {
     }
 
     fn focus(&mut self, pane: pane_grid::Pane) -> Task<Message> {
+        self.catch_up();
         self.tab_mut().focus = Some(pane);
         Task::batch([self.refresh_files(), self.focus_task()])
     }
@@ -1280,6 +1282,9 @@ impl App {
             None
         };
         self.store_saved(&root, saved);
+        if self.holds_edits(id) {
+            return Task::none();
+        }
         let (body, task) = self.editor_body(None, Some(path.to_string_lossy().into_owned()), mode);
         if let Some(pane) = self.panes.get_mut(&id) {
             pane.body = body;
@@ -1380,11 +1385,7 @@ impl App {
                     }
                 }
                 Body::Web(_) => self.web.close(id),
-                Body::Editor(editor) => {
-                    if editor.dirty {
-                        self.store_saved(&editor.root.clone(), editor.save_now());
-                    }
-                }
+                Body::Editor(editor) => self.close_editor(editor),
                 Body::Terminal(_) => {
                     if let Some(tool) = &self.tool {
                         tool.revoke(id);
@@ -2287,6 +2288,7 @@ impl App {
                 }
             }
             Action::Reload => {
+                self.catch_up();
                 if let Some(id) = self.focused_id() {
                     self.web.reload(id);
                 }
@@ -2500,6 +2502,7 @@ impl App {
                     if chat.receive(event) {
                         self.note_turn_end(pane);
                         self.keep_chat(pane);
+                        self.catch_up();
                         self.save();
                         for pane in self.panes.values_mut() {
                             if let Body::Usage(usage) = &mut pane.body {
@@ -2531,7 +2534,12 @@ impl App {
             Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
-            Message::WindowFocus(focused) => self.window_focused = focused,
+            Message::WindowFocus(focused) => {
+                self.window_focused = focused;
+                if focused {
+                    self.catch_up();
+                }
+            }
             Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
                 self.permit(call);
             }
