@@ -64,7 +64,13 @@ mod tests {
         // Another folder is another app's: a test run beside the real one.
         assert!(claim(&dir.join("other")).unwrap().is_some());
         drop(first);
-        assert!(claim(&dir).unwrap().is_some());
+        // A program another test starts at this moment holds a copy of the
+        // open file until it runs, so the claim may take a few tries.
+        let again = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            claim(&dir).unwrap().is_some()
+        });
+        assert!(again);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
