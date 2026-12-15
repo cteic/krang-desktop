@@ -662,8 +662,9 @@ agent cannot type into a new terminal or start an agent that may edit.
 | Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`
-still need the agent's own approval. A headless agent cannot ask, so they
-are refused, as its own shell commands are. Gemini CLI takes an MCP server
+still need the agent's own approval. Claude Code asks you in the pane, see
+"When an agent asks permission" below. Any other headless agent cannot
+ask, so they are refused, as its own shell commands are. Gemini CLI takes an MCP server
 only from its settings files, so it gets no `kd` yet.
 
 The app sets these in every terminal pane's shell:
@@ -697,6 +698,43 @@ How a request is checked:
 The secret is in the pane's environment, so every program started in that
 pane can read it. That is what lets a script use `kd`. It does not protect
 against a program the person runs in the pane on purpose.
+
+## When an agent asks permission
+
+A Claude Code chat in edit mode edits files in its folder without asking.
+For anything else that edit mode would refuse, such as most shell
+commands, it now asks you. The request appears above the message box:
+
+- the tool's name, and the whole command or path with every other field
+  of the request, never shortened;
+- **Allow once**, which lets that one call run as it is written;
+- **Deny**, which refuses it and tells the agent you said no.
+
+![A chat pane showing a request to run a shell command, with Deny and Allow once](docs/evidence/2026-12-15-permission/request-waiting-dark.png)
+
+Nothing runs while a request waits. The chat's marker in the rail turns
+into a ring and the pane's status reads "Needs you", so a chat in another
+tab shows that it is waiting. If several requests arrive, the pane shows
+one at a time and says how many more wait.
+
+| If you | The answer is |
+| ------ | ------------- |
+| click Allow once | yes, for that one call |
+| click Deny | no |
+| press Stop, close the pane or quit the app | no |
+| do nothing for 25 minutes | no |
+
+There is no "always allow". Each request is asked again, and no setting or
+variable answers for you. A rule that should always hold belongs in Claude
+Code's own settings. Only a click in that pane answers: `kd` has no command
+for it, and another pane or agent cannot answer.
+
+The transcript keeps each answer as a line, "Allowed" or "Not allowed".
+
+Read-only chats and the other agents do not ask yet. For them a call that
+would need a question is refused, and the pane shows "Not allowed".
+[docs/permission-requests.md](docs/permission-requests.md) says how it
+works, what each CLI offers, and what is not known.
 
 ## Layout files
 

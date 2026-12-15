@@ -757,3 +757,77 @@ wrong".
   and so whether a project can move Qwen Code's model off this Mac.
 - A project's own `opencode.json` is not read by the local-only check. It
   can change the provider, as the test itself did to reach port 11435.
+## 2026-12-15: answering a permission request in the pane
+
+A Claude Code chat in edit mode now shows what it wants to do with
+**Allow once** and **Deny**, and obeys the answer. The design and the
+rules are in `docs/permission-requests.md`. Pictures are in
+`2026-12-15-permission/`: a request waiting, an allowed one and a denied
+one, all drawn by the app with the fake agent and made-up data.
+
+### Verified, and how
+
+| Fact | How |
+| --- | --- |
+| Allow once is obeyed | Real `claude` 2.1.347 through the built app, in a scratch repo. The prompt asked for a `python3` one-liner that writes a file. The pane showed the request, the answer was allow, and the file was there afterwards |
+| Deny is obeyed | The same run in a second scratch repo with the answer deny. No file. The model wrote that the tool returned "The person said no." |
+| Who answered in those two runs | The self-test, not a hand: `KRANG_SELFTEST=showcase`, `KRANG_SELFTEST_SHOW=permit` and `KRANG_SELFTEST_PERMIT=allow` or `deny` send the same message the button sends |
+| The request reaches the pane through the real `kd mcp` and socket | Both real runs, and the fake agent, which pipes a `kd_permit` call into the `kd` it was given |
+| Claude Code gives up on a silent prompt tool after 1800 s | One real turn against a stand-in tool that slept 2700 s. The stream has the error at 30 minutes and 1 second after the tool call. The late allow ran nothing |
+| An answer after 1500 s, the app's own limit, is still obeyed | A second real turn against the stand-in, sleeping 1500 s and then allowing. The file was written |
+| A second client cannot answer | Test on the real socket loop: four made-up answer commands with either pane's secret are refused, and the first request still waits |
+| Stop, exit, time out and close are each a no | Tests on the pane with a real process group, and on the socket's wait with a 50 ms limit |
+| No variable answers outside a self-test | Test on `scripted_permit`, and a test that only `selftest.rs` names the variable |
+| An older saved transcript loads | Test with a transcript as the build before this one wrote it |
+
+Checks at the last commit: `cargo fmt --check`, `cargo clippy --locked
+--offline --all-targets -- -D warnings`, and `cargo test --locked
+--offline --all-targets`: 257 passed in the library, 12 in
+`tests/local_helper.rs`.
+
+### Seen in the pictures (opinion)
+
+- The request reads clearly: the tool's name, the whole command wrapped
+  in a fixed-width face, then `description:` under it.
+- With an untrusted folder the Trust notice and the request stack as two
+  blocks of the same colour. They are hard to tell apart at a glance.
+- Allow once is the filled button and Deny the outlined one, so the eye
+  lands on Allow. That may be the wrong way round for a safety question.
+- "Allowed" in the transcript repeats the command the Bash step above it
+  already shows.
+- The rail's ring for "needs you" is small. It shows in the picture, but
+  nothing else in the rail changes.
+
+### Got wrong, first try
+
+- The time limit was written as 30 minutes while the measurement was
+  still running. That is exactly when Claude Code gives up, so a click in
+  the last second could have been recorded as allowed and ignored. It is
+  25 minutes now, and a test keeps it under 1800 seconds.
+- The stand-in tool reads one message at a time, so its own log could not
+  show when Claude Code gave up. The times came from the stream.
+- After the pane code moved into `src/app/chat/asking.rs`, two methods
+  the pane calls and one the self-test calls were private to that file.
+- A new test made a channel it never used, and the type could not be
+  worked out.
+- `files::tree::tests::fifty_thousand_entries_are_one_pass` failed once
+  at 105 ms while the machine was very busy, and passed on the next run.
+  This work does not touch that code.
+
+### Not verified
+
+- A click by hand on the two buttons. The button and the self-test send
+  the same message, but no person pressed one.
+- Stop, pane close and app quit while a real Claude Code request waits.
+  The tests cover them. No real run did.
+- The 25 minute limit running out inside the app. The test uses 50 ms.
+- Two requests at once from a real agent, for example from a subagent.
+- A request over 64 KiB. It should be refused unseen by the size check.
+- Whether the model, after a time-out no, asks again by itself. After
+  Claude Code's own time-out it did, at once.
+
+### Real turns spent
+
+| Provider | Turns that reached a model | Reported by the CLI |
+| --- | --- | --- |
+| Claude Code, `haiku` | 4: the 45 minute wait (stopped by hand after its second request), allow, deny, and the 25 minute wait | Allow $0.0065, deny $0.0066. The 25 minute wait $0.0052. The stopped turn printed no total |
