@@ -412,6 +412,7 @@ Cmd is the Super key on Linux.
 | Cmd+N                    | New tab with a chat on the first installed agent |
 | Cmd+T                    | New tab with a terminal                        |
 | Cmd+Shift+O              | Open a project                                 |
+| Cmd+J, Cmd+Shift+J       | Go to the most urgent chat, show the sessions list |
 | Cmd+D, Cmd+Shift+D       | Split right, split down (a new terminal)       |
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
@@ -538,7 +539,8 @@ made-up issues.
 | --- | --- | --- |
 | Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
 | Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
-| In progress | Who has which issue, and the chats running or failed now | The tracker's claims, and the window |
+| Sessions | Every open chat with its state, most urgent first | The window, see "Sessions and notes" |
+| In progress | Who has which issue | The tracker's claims |
 | Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
 | Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
 | Projects | Favourites, then recent projects, with open issues each | The saved projects |
@@ -563,6 +565,28 @@ made-up issues.
   send a message that the window does not act on yet.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+## Sessions and notes
+
+Every chat is in one of five states, and each has its own marker in the
+rail: needs you (a ring), blocked (a square), ready (a bar), running (a
+dot) and idle (none). Ready means a turn ended and you have not looked at
+that chat since. The dashboard's first section lists every open chat by
+urgency, and its row in the rail shows the most urgent state and a count.
+Cmd+J goes to the most urgent chat.
+
+![The sessions list with a chat in every state](tests/visual/sessions-dark.png)
+
+One chat can leave a short note for another, with the `kd_note` tool or
+`kd note`. You can leave one too, with **Note** on a row. A note runs
+nothing: it waits as a card, and the other agent sees it only when you
+press **Send to this agent**. A local-only chat and a chat on a hosted
+agent never exchange notes.
+
+![A note from one chat waiting as a card in another](tests/visual/note-card-dark.png)
+
+`docs/sessions.md` has the states, every rule for a note, and what a
+hosted agent can learn through the two tools.
+
 ## Handing a chat to another agent
 
 Krang owns the context. Models and coding harnesses are interchangeable
@@ -798,6 +822,8 @@ always matches the app.
 | `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
+| `kd sessions` | Prints the other open chats and their states as JSON | `kd sessions` |
+| `kd note <chat> <text>` | Leaves a note for another chat, which waits there as a card | `kd note p3 the tests pass` |
 | `kd mcp` | Serves these commands as MCP tools on standard input and output | `claude mcp add krang -- kd mcp` |
 
 - A new pane opens to the right of the pane that called, or below it with
@@ -828,8 +854,9 @@ always matches the app.
 ### Use kd from any agent
 
 `kd mcp` is an MCP server. A coding agent started in a terminal pane gets
-the tools `kd_view`, `kd_web`, `kd_term`, `kd_chat`, `kd_title` and
-`kd_panes`, with the same arguments as the commands above. Register it
+the tools `kd_view`, `kd_web`, `kd_term`, `kd_chat`, `kd_title`,
+`kd_panes`, `kd_sessions` and `kd_note`, with the same arguments as the
+commands above. Register it
 once.
 
 Claude Code:
@@ -869,15 +896,15 @@ Each time a chat pane sends a message, the app makes that pane a new
 secret and starts the agent with the `kd` MCP server. The secret travels
 in the agent's environment, never in its arguments.
 
-A read-only chat's secret covers only `kd_view`, `kd_web`, `kd_panes` and
-`kd_title`. The app refuses `kd_term` and `kd_chat` from it, so a read-only
+A read-only chat's secret covers only `kd_view`, `kd_web`, `kd_panes`,
+`kd_title`, `kd_sessions` and `kd_note`: the six safe tools. The app refuses `kd_term` and `kd_chat` from it, so a read-only
 agent cannot type into a new terminal or start an agent that may edit.
 
 | Agent | Read only | Edit |
 | ----- | --------- | ---- |
-| Claude Code | no `kd`: plan mode refuses every MCP tool | the four safe tools run unasked |
-| Codex | the four safe tools | the four safe tools run unasked |
-| Qwen Code | the four safe tools, once the folder is trusted | the same |
+| Claude Code | no `kd`: plan mode refuses every MCP tool | the six safe tools run unasked |
+| Codex | the six safe tools | the six safe tools run unasked |
+| Qwen Code | the six safe tools, once the folder is trusted | the same |
 | Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`

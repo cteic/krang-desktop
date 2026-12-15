@@ -1344,3 +1344,104 @@ Unverified, and it matters:
 - "Re-review due" compares commit dates. A rebase that keeps old dates
   would be missed.
 
+
+## 2026-12-15: sessions and notes
+
+The owner asked which chats are going, what state each is in, and for a
+way to pass word between them. Every chat now has one of five states
+from one function. The dashboard lists every open chat by urgency. One
+chat can leave a note for another, and the note reaches the other agent
+only when the person presses Send on its card. Built with made-up chats
+only. No real agent was started and no real chat was read.
+
+### Measured
+
+| What | Result | How |
+| --- | --- | --- |
+| Tests in the library | 505 pass, 5 ignored. 487 and 3 before | `cargo test --locked --offline --all-targets` |
+| The two new tests that drive the whole window | both pass | `--ignored --test-threads=1` with `HOME` and `KRANG_STATE_DIR` in throwaway folders |
+| Status bar bindings in the build | not there | `cargo tree -e features -i objc2-app-kit@0.3.2`: `NSMenu` and `NSMenuItem` are on, `NSStatusBar`, `NSStatusItem` and `NSStatusBarButton` are not |
+| Where `objc2-app-kit` comes from | only through `wry` | `cargo tree -i objc2-app-kit@0.3.2`. It is not a dependency of this crate |
+| Free shortcut keys | Cmd+J and Cmd+Shift+J were unused | read `src/app/shortcuts.rs` |
+| New pictures | `sessions` and `note-card`, dark and light | `scripts/visual-check.sh`, looked at |
+
+### Judgement
+
+- **The list is the dashboard's first section, not a fifth rail row.** The
+  dashboard already listed running chats under In progress, so there is
+  still one place to look. A new pane kind would also need a place in the
+  saved workspace. Moving the section into a pane of its own later is
+  small: `sessions::view` takes only the rows.
+- **Ready is drawn as a bar.** A ring, a square and a dot were taken. At
+  10 pixels a hollow square is too like the ring.
+- **Stricter than asked on what a hosted agent learns.** `kd_sessions`
+  gives a title and a project name only for a chat in the caller's own
+  project. A title is the first words of what the person asked, and a
+  hosted agent that learns one from another project may repeat it in a
+  commit there.
+- **The receiving agent is not sent the other chat's title**, only that
+  chat's agent. The card shows the title to the person.
+- **A waiting note makes a chat ready, not needs-you.** Otherwise one
+  agent could put another chat at the top of the list whenever it liked.
+- **The person's own note also waits as a card.** One path, and it lets a
+  note be left for a chat whose turn is still running.
+- `kd panes` gave the title of a local-only chat to any caller. It now
+  says `Title hidden`.
+
+### The menu bar item: not built
+
+It needs a feature that is not in the build, so by the rule set for this
+work nothing was added. What it would take:
+
+1. `objc2-app-kit` 0.3.2 as a direct dependency with the features
+   `NSStatusBar`, `NSStatusItem` and `NSStatusBarButton`, beside the menu
+   ones `wry` already turns on. The source is in the cargo cache, so no
+   download. `Cargo.lock` changes by one edge.
+2. In those bindings `NSStatusBar::systemStatusBar`, `statusItemWithLength`,
+   `removeStatusItem` and `setMenu` are safe functions, and `button` takes a
+   main-thread marker. Read in the cached source, not compiled.
+3. A menu row needs an object to send its click to. That is one small
+   class made with `define_class!`, which needs `unsafe impl`. It would put
+   the chat's pane id on a channel that the window reads like its other
+   feeds.
+4. Made on the main thread at start unless `KRANG_QUIET` is set or a
+   `[menu_bar] enabled = false` setting says no. Removed on the close
+   request. macOS drops a status item when its process ends, so a crash
+   leaves none. Not tested.
+
+`tray-icon` 0.25.1 is in the cargo cache but not in `Cargo.lock`.
+
+### Got wrong, first try
+
+- A made-up running chat was given process group 0. Stopping it would
+  have signalled the app's own group, and the script that started it. It
+  now gets a sleeping process of its own. Found by reading `stop_group`
+  before the scene was ever run.
+- A test of Send on a card would have started the real Claude Code
+  program. It now runs in a chat the local-only rule refuses, so the
+  message is written and no program starts.
+- A timer in `Subscription::map` captured a value, which iced refuses
+  when the program is built for tests, not when it is linted.
+- The first window test said a hidden title was nowhere on screen. The
+  rail's recent chats showed it once an earlier test had saved history.
+  The test now checks the list's own row.
+- A throwaway `HOME` for a test run also moved the toolchain's home, and
+  rustup fetched a toolchain into the scratch folder. It was deleted.
+
+### Not verified
+
+- No real agent has called `kd_sessions` or `kd_note`. The tools were
+  driven through the MCP server's tests and the window's handler. Whether
+  Claude Code, Codex and Qwen Code list the two new tools was not seen.
+- A question is guessed from a closing question mark. How often real
+  agents end a turn that way was not measured.
+- No person has pressed Cmd+J, clicked a row or pressed a card's buttons.
+  The simulator did each.
+- The rail still shows the tab name of a local-only chat, as before this
+  work. Only the sessions list and the `kd` tools hide it.
+- Ready depends on the window's focus events. A window opened with
+  `KRANG_QUIET` never gets one, and is treated as in front.
+- The times in the list move on a 30 second tick. Nobody watched one
+  change.
+- Notes that wait, and the refuse-notes setting, are lost when the app
+  closes.

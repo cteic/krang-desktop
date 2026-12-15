@@ -103,7 +103,7 @@ shows as the shift sign, the command sign and `O`, in the text font.
 
 ## Pictures
 
-`scripts/visual-check.sh` draws twelve scenes at 1280x800, one pixel a
+`scripts/visual-check.sh` draws its scenes at 1280x800, one pixel a
 point. `KRANG_SCALE=2` draws two pixels a point for a Retina view. The window
 size is counted in scaled points, so scale 2 needs a screen 1600 pixels tall
 for the same scenes.
