@@ -53,10 +53,37 @@ fn now() -> u64 {
 impl Projects {
     /// The saved projects. A missing or unreadable file is an empty list.
     pub fn load(dir: &Path) -> Self {
-        std::fs::read_to_string(file(dir))
+        let saved: Self = std::fs::read_to_string(file(dir))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // A list written before two spellings of one folder were told
+        // apart may hold a project twice.
+        let mut projects = Self::default();
+        for project in saved.list {
+            match projects.place(&project.path) {
+                Some(index) => {
+                    let known = &mut projects.list[index];
+                    known.favourite |= project.favourite;
+                    known.opened = known.opened.max(project.opened);
+                }
+                None => projects.list.push(project),
+            }
+        }
+        projects
+    }
+
+    /// Where a project is in the list, by its path as written or by the
+    /// folder the path leads to. One folder reached through a link, such
+    /// as `/tmp` and `/private/tmp`, is one project.
+    fn place(&self, path: &str) -> Option<usize> {
+        let written = self.list.iter().position(|project| project.path == path);
+        written.or_else(|| {
+            let real = std::fs::canonicalize(path).ok()?;
+            self.list.iter().position(|project| {
+                std::fs::canonicalize(&project.path).ok().as_ref() == Some(&real)
+            })
+        })
     }
 
     /// Writes to a temporary file and renames it, as the workspace does.
@@ -69,7 +96,7 @@ impl Projects {
     }
 
     pub fn get(&self, path: &str) -> Option<&Project> {
-        self.list.iter().find(|project| project.path == path)
+        self.place(path).map(|index| &self.list[index])
     }
 
     /// Notes that a project was opened now, adding it when it is new.
@@ -78,8 +105,8 @@ impl Projects {
     }
 
     fn open_at(&mut self, path: &str, at: u64) {
-        match self.list.iter_mut().find(|project| project.path == path) {
-            Some(project) => project.opened = at,
+        match self.place(path) {
+            Some(index) => self.list[index].opened = at,
             None => self.list.push(Project {
                 path: path.to_string(),
                 favourite: false,
@@ -90,8 +117,9 @@ impl Projects {
 
     /// Returns whether the project is a favourite afterwards.
     pub fn toggle_favourite(&mut self, path: &str) -> bool {
-        match self.list.iter_mut().find(|project| project.path == path) {
-            Some(project) => {
+        match self.place(path) {
+            Some(index) => {
+                let project = &mut self.list[index];
                 project.favourite = !project.favourite;
                 project.favourite
             }
@@ -101,7 +129,9 @@ impl Projects {
 
     /// Takes a project off the list. Its folder is not touched.
     pub fn forget(&mut self, path: &str) {
-        self.list.retain(|project| project.path != path);
+        if let Some(index) = self.place(path) {
+            self.list.remove(index);
+        }
     }
 
     /// The order the sidebar lists them in: favourites by name, then the
@@ -195,6 +225,37 @@ mod tests {
         assert!(!projects.toggle_favourite("/src/unknown"));
         projects.forget("/src/stackr");
         assert_eq!(projects.get("/src/stackr"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_folder_reached_through_a_link_is_one_project() {
+        let dir = scratch("link");
+        let (real, link) = (dir.join("real"), dir.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (real, link) = (real.to_string_lossy(), link.to_string_lossy());
+        let mut projects = Projects::default();
+        projects.open_at(&real, 1);
+        projects.open_at(&link, 2);
+        assert_eq!(projects.list.len(), 1);
+        assert_eq!(projects.get(&link).map(|p| p.opened), Some(2));
+        assert!(projects.toggle_favourite(&link));
+        // A list saved with both spellings loads as one project.
+        projects.list.push(Project {
+            path: link.to_string(),
+            favourite: false,
+            opened: 9,
+        });
+        projects.save(&dir).unwrap();
+        let loaded = Projects::load(&dir);
+        assert_eq!(loaded.list.len(), 1);
+        assert!(loaded.list[0].favourite);
+        assert_eq!(loaded.list[0].opened, 9);
+        projects.forget(&link);
+        projects.forget(&link);
+        assert!(projects.list.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
