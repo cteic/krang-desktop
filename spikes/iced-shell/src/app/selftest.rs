@@ -635,6 +635,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
+        // Opens the newest conversation in the chat history.
+        Ok("reopen") => match app.recent.first() {
+            Some(entry) => Task::done(Message::Reopen(entry.id.clone())),
+            None => Task::none(),
+        },
         Ok(show @ ("work" | "work-start")) => {
             let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
                 Body::Work(work) => Some((*id, work.first_ready().cloned())),

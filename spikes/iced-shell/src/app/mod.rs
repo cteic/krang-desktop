@@ -773,7 +773,12 @@ impl App {
                 .clone()
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| String::from("web")),
-            Body::Chat(chat) => format!("chat · {}", chat.agent.label()),
+            // A chat is known by what was first asked in it, as in the
+            // history. An empty one is known by its agent.
+            Body::Chat(chat) if chat.transcript.items.is_empty() => {
+                format!("chat · {}", chat.agent.label())
+            }
+            Body::Chat(chat) => history::title_of(&chat.transcript, None),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
             Body::Work(_) => String::from("work"),
@@ -2874,21 +2879,18 @@ impl App {
             );
         }
         for entry in recent {
-            let line = row![
-                text(style::clip_end(&entry.title, measure::TAB_TITLE_CHARS))
+            // Clipped by the row, not cut by a count of letters, so a
+            // title uses the width the rail has.
+            let line = container(
+                text(entry.title.as_str())
                     .size(size::LABEL)
                     .style(style::inherit)
-                    .wrapping(text::Wrapping::None)
-                    .width(Length::Fill),
-                text(entry.agent.label())
-                    .size(size::TAG)
-                    .style(style::muted)
                     .wrapping(text::Wrapping::None),
-            ]
-            .spacing(space::M)
-            .align_y(iced::Alignment::Center);
+            )
+            .width(Length::Fill)
+            .clip(true);
             tabs = tabs.push(
-                button(container(line).clip(true))
+                button(line)
                     .width(Length::Fill)
                     .padding(Padding::from([space::XS, space::L]))
                     .style(style::outline_item(false))
