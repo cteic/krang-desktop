@@ -6,6 +6,7 @@
 use serde::Deserialize;
 
 pub mod gh;
+pub mod local;
 pub mod repo;
 pub mod rules;
 
