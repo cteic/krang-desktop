@@ -26,11 +26,14 @@ pub struct RunEvent {
 
 /// Where agents are usually installed. An app opened from the Dock inherits
 /// a bare PATH that has none of these.
-const EXTRA_BIN_DIRS: [&str; 4] = [
+const EXTRA_BIN_DIRS: [&str; 5] = [
     ".local/bin",
     ".cargo/bin",
     "/opt/homebrew/bin",
     "/usr/local/bin",
+    // Where mise puts a tool installed with `npm install -g`, such as
+    // Qwen Code and OpenCode, and the `node` they run on.
+    ".local/share/mise/shims",
 ];
 
 pub fn agent_path(home: Option<&Path>, inherited: Option<&str>) -> String {
@@ -215,7 +218,7 @@ mod tests {
     fn install_directories_come_before_the_inherited_path() {
         assert_eq!(
             agent_path(Some(Path::new("/Users/x")), Some("/usr/bin:/bin")),
-            "/Users/x/.local/bin:/Users/x/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            "/Users/x/.local/bin:/Users/x/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/Users/x/.local/share/mise/shims:/usr/bin:/bin"
         );
         assert_eq!(agent_path(None, None), "/opt/homebrew/bin:/usr/local/bin");
     }
