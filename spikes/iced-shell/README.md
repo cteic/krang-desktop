@@ -487,6 +487,44 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The dashboard
+
+One screen for the start of the day, across every project. Add one from
+the palette (**Add a dashboard pane**) or with `type = "dashboard"` in a
+layout. It reads the tracker through the `krang` command and never writes
+to it. `KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and
+made-up issues.
+
+| Part | What it shows | Where it comes from |
+| --- | --- | --- |
+| Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
+| Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
+| In progress | Who has which issue, and the chats running or failed now | The tracker's claims, and the window |
+| Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
+| Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
+| Projects | Favourites, then recent projects, with open issues each | The saved projects |
+
+- The app never approves or accepts. A review or approval row ends in the
+  command you run, such as `krang issue review DEMO-7 --accept`. Click it
+  to copy it.
+- A sensitive issue shows its id and project and the words "Title hidden".
+  **Show sensitive titles** shows them. It is off each time the app starts.
+  An issue with no sensitivity set counts as sensitive.
+- The briefing lists issues too, so any line of it that names a sensitive
+  issue by id or by title is cut down to the id while titles are hidden.
+  The rest of the briefing is your own notes and is shown as written. If
+  the issue list did not load, the briefing is held back until you show
+  sensitive titles.
+- Each part loads on its own. If `krang briefing` fails, the top says so
+  and the lists still load. If the issue list fails, Today and Projects
+  still show.
+- It reads again on **Refresh** and when it is opened. It has no timer of
+  its own.
+- A click on a project goes to that project. **Open work** and **Usage**
+  send a message that the window does not act on yet.
+- `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
+  kept picture shows the same date every day.
+
 ## Checking the look
 
 Four layers check the window. Each catches what the one before cannot.
@@ -512,6 +550,7 @@ Two more are marked `#[ignore]` and run only when asked:
   for the renderer and fonts that drew it, so this is not run in CI.
 
 `scripts/visual-check.sh` draws nine screens in dark and light with made-up
+`scripts/visual-check.sh` draws seven screens in dark and light with made-up
 data and compares each with the picture kept in `tests/visual`. The app
 draws its own window to a file, so the check needs a GUI session and no
 screen recording permission.
@@ -527,6 +566,8 @@ screen recording permission.
   projects in the rail.
   palette, the work pane, an open issue, a chat started from an issue, and
   the usage pane at its top, at its subscriptions and at its end.
+  palette, the work pane, an open issue, a chat started from an issue, and
+  the dashboard.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
 - Keep the pointer off the window while it runs: a row under the pointer

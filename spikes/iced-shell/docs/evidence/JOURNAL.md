@@ -912,3 +912,63 @@ it. So every figure on the pane has one of three sources, and says which.
 - Nothing writes Claude Code's limits or the limit hits during a chat
   yet. The pictures show both because the made-up state folder holds
   them.
+## 2026-12-15: the dashboard
+
+A pane for the start of the day: the briefing, what waits on the owner,
+who has what, what may start, today's turns and the projects. It was
+built against `scripts/fake-krang` only. The real tracker was never asked
+for issues, and its files were never opened.
+
+### What each part reads
+
+| Part | Command or file | How the shape is known |
+| --- | --- | --- |
+| Briefing | `krang briefing` | Usage line in `krang --help`: `krang briefing [--instance <name>] [--since <days>]`. It lists no JSON flag. See the mistake below for the shape of the text |
+| Issue lists | `krang issue ls --json --limit 500` | The work pane already reads it. `krang issue --help` lists `--limit` and does not list `--json` |
+| Review command | `krang issue review <id> --accept` | `krang issue --help`, word for word |
+| Approve command | `krang issue approve <id>` | `krang issue --help`, word for word |
+| Today | `ledger.jsonl` | The app writes it |
+| Projects | `projects.json` | The app writes it |
+
+### Got wrong, first try
+
+- `krang briefing --help` is not a help flag. The command ran and printed
+  the real briefing to the terminal of the session that built this.
+  Nothing from it was written to a file, a test, a fixture or a commit.
+  Only its shape was used: headings in capitals at the margin, rows under
+  them indented by two spaces, and Markdown from the owner's notes in
+  between. `krang issue ls --help` answered "Unknown flag --help", so no
+  other subcommand was tried with it.
+- The dashboard pane made the window's pane type twice as big, and the
+  linter refused it. The pane is boxed, as the editor is.
+- The scene first opened from a layout file. A window opened that way does
+  not read the saved projects, so the Projects part was empty. The scene
+  now opens a saved workspace.
+
+### For the owner to check once, on the real tool
+
+- That the briefing reads well. Its capital headings are drawn strong and
+  the rows under them as a list. This was drawn from a made-up text of
+  the same shape, not from the real one.
+- That `krang briefing` exits with a status other than zero, or prints
+  nothing, when it cannot answer. The dashboard treats either as a failure
+  and shows the first line it printed.
+- That the briefing holds nothing that should stay off a shared screen.
+  Lines naming a sensitive issue are cut, by id and by title. The owner's
+  own notes in the briefing are shown as written, whatever they say.
+- That a claimed issue carries `claimed_by` in `krang issue ls --json`
+  with the worker's name, as the made-up listing does.
+- That `--limit 500` is enough. An issue past the limit is treated as
+  closed, so it would block nothing and be counted nowhere.
+
+### Not verified
+
+- A real `krang issue ls --json` answer. The field names are the ones the
+  work pane already reads.
+- Whether the briefing can name a sensitive issue in words that are
+  neither its id nor its title. Such a line is not cut.
+- **Open work** and **Usage** send a message the window does not act on
+  yet, and no chat is listed under In progress yet: the window has to
+  hand the running chats to the pane.
+- Typed against a time zone other than UTC by test only. The date comes
+  from the system's local time.
