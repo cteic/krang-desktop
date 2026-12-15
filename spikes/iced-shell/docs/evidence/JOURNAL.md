@@ -342,3 +342,99 @@ itself and has no force option. Not verified: any editor, Spotlight, Time
 Machine, `node_modules` lookup, submodules. The module is tested against
 temporary repositories and is not called by the window yet. No real
 repository was moved.
+
+## 2026-12-15: what the agents say when they are refused or fail
+
+Real turns in a scratch repo of two made-up files, with the argument
+lists the adapters build. Raw output stayed out of the repository. The
+tests hold cut-down lines with made-up paths and ids. "Run" means a real
+turn showed it. "Help" means the CLI's own help text.
+
+### Claude Code 2.1.347
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | No tool call is tried and no event marks it. The model says plan mode blocks edits, and writes a plan file under its own folder in the home directory | Run |
+| Read only and the shell | Plan mode still ran a read-only shell command | Run, once |
+| Edit, file edit | `tool_use` Edit, then a tool result with `permission_decision` `accept`, source `config` | Run |
+| Edit, shell command the mode does not allow | Its own event: `system` / `permission_denied` with `tool_name` and `tool_use_id`. The result repeats it under `permission_denials` with the full input | Run |
+| Unknown model | An `assistant` line marked `is_api_error_message`, then a result with `is_error` true and `subtype` still `success`. Exit code 1 | Run, no tokens |
+| Unknown session id | Result `error_during_execution`: "No conversation found with session ID: ..." | Run, no tokens |
+| Allowance | A `rate_limit_event` line after each reply: `utilization`, `resetsAt` and `status` for a five-hour and a seven-day window | Run |
+| Answering a request | `--permission-prompt-tool` with an MCP tool. One allow and one deny both obeyed | Run |
+
+### Codex 0.175.0
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | No event on standard output for the rejected patch. One log line on standard error: "error=patch rejected: writing is blocked by read-only sandbox" | Run |
+| Read only, shell command that writes | No event and no log line. Only the model's words: "failed with Operation not permitted" | Run |
+| Edit, file edit | `file_change` item, started then completed, with the path and `kind` | Run |
+| Unknown model | A top-level `error` line and `turn.failed`, same words: "The '...' model is not supported when using Codex with a ChatGPT account." Exit code 1 | Run |
+| Unknown session id | Nothing on standard output. Standard error: "no rollout found for thread id ...". Exit code 1 | Run |
+| Allowance | `codex exec --json` prints none, and `codex --help` lists no command for it | Run, help |
+| Answering a request | Not in `codex exec`. The experimental `app-server` has approval requests and `account/rateLimits/read` | Its generated schema, not run |
+
+### Antigravity CLI 1.5.31
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | The `edit_file` step ends in state `ERROR` with `tool_info.error.message`: "permission check failed for write_file ...". The result has `denied_actions` | Run |
+| Edit, file edit | `edit_file` step, `ACTIVE` then `DONE` | Run |
+| Edit, shell command | Refused, yet the `run_command` step ends in `DONE` like one that ran. Only `denied_actions` on the result says it did not. The file was not made | Run |
+| After any refusal | The result is `SUCCESS` with an empty `response`, and the exit code is 0. The model writes nothing | Run, twice |
+| Unknown model | One `result` line, status `ERROR`, with `error`: "invalid model selection ..." and the list of models. Exit code 1 | Run, no tokens |
+| Unknown conversation id | Status `ERROR`, `error`: `conversation "..." not found`. Exit code 1 | Run, no tokens |
+| Allowance and models | `agy usage --json` gives `remaining_fraction` and `reset_time` per limit. `agy models` prints an id, a tab and a label on each of 20 lines | Commands |
+| Answering a request | `agy acp` sends `session/request_permission` with `allow` and `deny`. A deny was obeyed | Run |
+
+### What changed in the code
+
+- A refusal is its own transcript line, "Not allowed", for all three.
+  Codex's comes from standard error through `codex::refusals`, which the
+  window does not call yet.
+- The Antigravity adapter read a refusal from a field that does not
+  exist, so a refused turn showed a tool step and then nothing.
+- Claude Code's unknown-model message was shown as a reply and then again
+  as a failure. It is now one failure.
+- Two phrases were added to the failure reader, for the unknown-model
+  messages of Claude Code and Codex, which matched nothing before. All
+  three captured messages are in its test.
+- `src/chat/quota.rs` reads `agy usage --json`, `agy models` and Claude
+  Code's `rate_limit_event`. Nothing shows them yet.
+- `docs/permission-requests.md` has the design for Allow once and Deny.
+
+### Got wrong, first try
+
+- The outside-the-folder test for Codex wrote its file. The scratch repo
+  sat under the temporary folder, which the workspace-write sandbox lets
+  an agent write to. A write in read-only mode gave the refusal instead.
+- The first permission prompt test asked Claude Code to run `touch`. Edit
+  mode allows it, so the prompt tool was never called. A `python3`
+  one-liner was.
+- A new transcript test counted seven items where there were six.
+
+### Not verified
+
+- A real usage limit, on purpose. The limit phrases are still typical
+  text, not captured text.
+- What `utilization` counts. The stream gives a number and no unit.
+- Whether Codex's `cached_input_tokens` is already inside `input_tokens`.
+  The adapter adds the two. In all three turns the cached count was the
+  smaller one, which fits either reading.
+- Why a plan-mode turn asked for `haiku` reported its tokens against a
+  Sonnet model. Seen once.
+- An Antigravity tool error that is not a refusal, and an allow through
+  `agy acp`.
+- A failed run that also writes to standard error shows a second failure
+  line under the first. Claude Code and Antigravity both did this for an
+  unknown model. That is in the transcript's exit handling, which this
+  work did not touch.
+
+### Real turns spent
+
+| Provider | Turns that reached a model | Failed starts, no tokens | Reported by the CLI |
+| --- | --- | --- | --- |
+| Claude Code | 4 | 2 | $0.16 in total, of which $0.14 was the plan-mode turn |
+| Codex | 3 | 2 | 350,707 input tokens, 293,693 of them cached, and 514 output tokens. No price |
+| Antigravity | 3, one through `agy acp` | 2 | 44,410 input and 1,900 output tokens. No price |
