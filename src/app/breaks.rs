@@ -11,7 +11,9 @@
 //! permission. The emergency exit always works, and so does quitting.
 //!
 //! Agents keep running under the cover. A permission request that comes
-//! in waits, as it does when the person is away. Nothing answers it.
+//! in waits, as it does when the person is away. Nothing answers it. The
+//! wait has an end, after which the agent is told no, so the cover steps
+//! aside before that for as long as a request waits.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,6 +22,7 @@ use iced::widget::{button, column, container, opaque, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::chat::state::State;
+use crate::kd::protocol::PERMIT_ANSWER_WITHIN;
 use crate::shell::ledger;
 use crate::shell::notify;
 use crate::shell::worklog::Log;
@@ -30,12 +33,18 @@ use crate::shell::worklog::totals::{project_name, spell, totals};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text};
 use crate::style::{self, measure, size, space};
 use crate::term::view::Input;
+use crate::web::host::WebEvent;
 
-use super::{App, Message};
+use super::{App, Body, Message};
 
 /// The word that ends a break early. Typing it is the deliberate act.
 pub const EXIT_WORD: &str = "exit";
 const EXIT_INPUT: &str = "break-exit-input";
+
+/// How long a permission request may wait before the cover steps aside:
+/// five minutes less than the app waits for an answer.
+const ASIDE_AFTER: u64 = PERMIT_ANSWER_WITHIN.as_secs() - 5 * 60;
+const ASIDE: &str = "The cover is down while a permission request waits: its time to be answered is nearly up. The break goes on.";
 
 #[derive(Debug, Clone)]
 pub enum BreakMessage {
@@ -63,6 +72,8 @@ pub struct Breaks {
     now: u64,
     typed: String,
     problem: Option<String>,
+    /// When a permission request was first seen to wait, until none does.
+    asked: Option<u64>,
 }
 
 /// The title and body of a notice. `enforced` is whether the cover is on.
@@ -130,6 +141,7 @@ impl Breaks {
             now: 0,
             typed: String::new(),
             problem: None,
+            asked: None,
         };
         breaks.reload();
         breaks
@@ -190,7 +202,18 @@ impl Breaks {
 
     /// Whether the cover is up.
     pub fn blocking(&self) -> bool {
-        self.on_break() && self.settings.overlay
+        self.on_break() && self.settings.overlay && !self.aside()
+    }
+
+    /// Takes in whether a permission request waits for the person now.
+    fn waits(&mut self, waiting: bool) {
+        self.asked = waiting.then(|| self.asked.unwrap_or(self.now));
+    }
+
+    /// Whether the cover steps aside, so a request can be answered in time.
+    fn aside(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| self.now.saturating_sub(asked) >= ASIDE_AFTER)
     }
 
     /// How often the timer wants the clock. None when nothing is open.
@@ -221,7 +244,8 @@ impl Breaks {
             | Message::Nav(_)
             | Message::PaneAction(..)
             | Message::PaletteQuery(_)
-            | Message::PaletteRun(_) => true,
+            | Message::PaletteRun(_)
+            | Message::WebEvent(WebEvent::Shortcut { .. } | WebEvent::Focused(_)) => true,
             _ => false,
         }
     }
@@ -374,6 +398,9 @@ impl App {
         let before = self.breaks.stored.clone();
         let (covered, problem) = (self.breaks.blocking(), self.breaks.problem.clone());
         let notices = self.breaks.update(message);
+        let waiting = |body: &Body| matches!(body, Body::Chat(chat) if chat.needs_person());
+        let waiting = self.panes.values().any(|pane| waiting(&pane.body));
+        self.breaks.waits(waiting);
         let enforced = self.breaks.settings.overlay;
         let mut tasks = Vec::new();
         if let Some((title, body)) = self.breaks.nudge() {
@@ -389,10 +416,19 @@ impl App {
             let kind = notify::Kind::Done;
             let _ = notify::send(&notify::Note { title, body, kind });
         }
+        if covered && self.breaks.on_break() && self.breaks.aside() {
+            tasks.push(self.say(String::from(ASIDE)));
+        }
         if before != self.breaks.stored || problem != self.breaks.problem {
             tasks.push(Task::done(Message::WorklogTick));
         }
         if self.breaks.blocking() {
+            // A page has the keyboard outside iced, so it is taken back too.
+            for (id, pane) in &self.panes {
+                if matches!(pane.body, Body::Web(_)) {
+                    self.web.blur(*id);
+                }
+            }
             tasks.push(iced::widget::operation::focus(EXIT_INPUT));
         } else if covered || before.timer.phase != self.breaks.stored.timer.phase {
             tasks.push(self.focus_task());
@@ -483,6 +519,14 @@ mod tests {
             cell_height: 16,
         };
         assert!(!breaks.holds(&Message::Terminal(1, Input::Resize(size))));
+        // A page under the cover may still have the keyboard.
+        let shortcut = WebEvent::Shortcut {
+            pane: 1,
+            key: String::from("t"),
+            shift: false,
+            alt: false,
+        };
+        assert!(breaks.holds(&Message::WebEvent(shortcut)));
         assert!(!breaks.holds(&Message::WorklogTick));
         assert!(!breaks.holds(&Message::Break(BreakMessage::Tick)));
         assert!(!breaks.holds(&Message::WindowFocus(true)));
@@ -567,6 +611,60 @@ mod tests {
         assert!(!breaks.on_break());
         assert_eq!(breaks.typed, "");
         let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn the_cover_steps_aside_before_a_permission_request_runs_out() {
+        let mut breaks = on_break("permit", "");
+        // It began to wait 19 minutes and 59 seconds ago.
+        breaks.now = MONDAY - 1199;
+        breaks.waits(true);
+        breaks.now = MONDAY;
+        breaks.waits(true);
+        assert!(breaks.blocking());
+        breaks.now = MONDAY + 1;
+        breaks.waits(true);
+        assert!(!breaks.blocking() && breaks.overlay(&[]).is_none());
+        assert!(breaks.on_break(), "the break goes on");
+        // Answered: the cover is back. The next request has its own time.
+        breaks.waits(false);
+        assert!(breaks.blocking());
+        breaks.waits(true);
+        assert!(breaks.blocking());
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    /// The real window state with a web pane, in a state folder of its own.
+    #[test]
+    fn a_web_pane_gives_the_keyboard_back_when_the_cover_comes_up() {
+        let state = std::env::temp_dir().join(format!("krang-cover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let layout = state.join("web.toml");
+        let source = "title = \"demo-api\"\n[[panes]]\nid = \"web\"\ntype = \"web\"\n\
+                      url = \"http://localhost:3000\"\n";
+        std::fs::write(&layout, source).unwrap();
+        let (mut app, _unrun) = App::boot(crate::app::Options {
+            layouts: vec![layout],
+            fresh: true,
+            state_dir: Some(state.clone()),
+            ..crate::app::Options::default()
+        });
+        app.persist = false;
+        let web = |pane: &crate::app::Pane| matches!(pane.body, Body::Web(_));
+        let panes = app.panes.iter().filter(|(_, pane)| web(pane));
+        let panes: Vec<u64> = panes.map(|(id, _)| *id).collect();
+        assert_eq!(panes.len(), 1);
+        app.web.blurred.borrow_mut().clear();
+        app.breaks = on_break("web", "");
+        let _ = app.rest(BreakMessage::Tick);
+        assert_eq!(*app.web.blurred.borrow(), panes);
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+        for dir in [Some(state), app.breaks.dir.clone()].into_iter().flatten() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

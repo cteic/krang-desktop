@@ -132,6 +132,9 @@ pub struct WebHost {
     parent: Option<ParentWindow>,
     views: HashMap<u64, View>,
     sender: UnboundedSender<WebEvent>,
+    /// The panes that were told to give the keyboard back.
+    #[cfg(test)]
+    pub blurred: std::cell::RefCell<Vec<u64>>,
 }
 
 impl WebHost {
@@ -140,6 +143,8 @@ impl WebHost {
             parent: None,
             views: HashMap::new(),
             sender,
+            #[cfg(test)]
+            blurred: std::cell::RefCell::default(),
         }
     }
 
@@ -278,6 +283,8 @@ impl WebHost {
 
     /// Gives the keyboard back to the iced view.
     pub fn blur(&self, pane: u64) {
+        #[cfg(test)]
+        self.blurred.borrow_mut().push(pane);
         if let Some(view) = self.views.get(&pane) {
             let _ = view.webview.focus_parent();
         }
