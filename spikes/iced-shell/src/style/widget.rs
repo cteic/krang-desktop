@@ -1077,10 +1077,9 @@ pub fn close_mark<'a>() -> iced::widget::Text<'a> {
         .line_height(super::leading::GLYPH)
 }
 
-/// A key or a shortcut, set in monospace.
+/// A key or a shortcut, written as the system writes it.
 pub fn keys<'a, Message: 'a>(label: &'a str) -> Element<'a, Message> {
-    text(label)
-        .font(mono())
+    text(super::shortcut(label))
         .size(size::META)
         .style(inherit)
         .into()
@@ -1134,8 +1133,10 @@ pub fn choice_row<'a, Message: Clone + 'a>(
 
 /// The quiet note at the right of a row in an overlay panel.
 pub fn choice_note<'a, Message: 'a>(note: String, selected: bool) -> Element<'a, Message> {
-    text(note)
-        .font(mono())
+    let written = super::shortcut(&note);
+    let font = if written == note { mono() } else { ui() };
+    text(written)
+        .font(font)
         .size(size::META)
         .wrapping(text::Wrapping::None)
         .style(if selected { inherit } else { muted })

@@ -287,6 +287,41 @@ pub fn default_text_size() -> Pixels {
     Pixels(size::BODY)
 }
 
+/// A shortcut as macOS writes it: `Cmd+Shift+O` becomes `⇧⌘O`. Text that
+/// is not modifiers and then one key is left as it is, and so is every
+/// shortcut on other systems.
+pub fn shortcut(label: &str) -> String {
+    if cfg!(target_os = "macos") {
+        mac_shortcut(label)
+    } else {
+        label.to_string()
+    }
+}
+
+fn mac_shortcut(label: &str) -> String {
+    let Some((modifiers, key)) = label.rsplit_once('+') else {
+        return label.to_string();
+    };
+    // Apple's order: Control, Option, Shift, Command.
+    const SIGNS: [(&str, char); 4] = [("Ctrl", '⌃'), ("Alt", '⌥'), ("Shift", '⇧'), ("Cmd", '⌘')];
+    let named: Vec<&str> = modifiers.split('+').collect();
+    let known = |name: &&str| SIGNS.iter().any(|(modifier, _)| modifier == name);
+    if key.is_empty() || !named.iter().all(known) {
+        return label.to_string();
+    }
+    let mut written: String = SIGNS
+        .iter()
+        .filter(|(modifier, _)| named.contains(modifier))
+        .map(|(_, sign)| *sign)
+        .collect();
+    written.push_str(match key {
+        "Enter" => "↩",
+        "Tab" => "⇥",
+        key => key,
+    });
+    written
+}
+
 /// Shortens a title to a number of characters, marking the cut.
 pub fn clip_end(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
@@ -403,6 +438,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_shortcut_is_written_with_the_signs_of_the_mac_keyboard() {
+        assert_eq!(mac_shortcut("Cmd+K"), "⌘K");
+        assert_eq!(mac_shortcut("Cmd+Shift+O"), "⇧⌘O");
+        assert_eq!(mac_shortcut("Shift+Cmd+Enter"), "⇧⌘↩");
+        assert_eq!(mac_shortcut("Ctrl+Alt+Cmd+."), "⌃⌥⌘.");
+        // Not a shortcut: left alone.
+        assert_eq!(mac_shortcut("notes/C++"), "notes/C++");
+        assert_eq!(mac_shortcut("a+b"), "a+b");
+        assert_eq!(mac_shortcut("Enter"), "Enter");
+        assert_eq!(mac_shortcut("Cmd+"), "Cmd+");
     }
 
     #[test]
