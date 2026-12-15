@@ -17,7 +17,8 @@ bin=${2:-"$here/target/release/krang-shell"}
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-work=$(mktemp -d)
+# The real path, so the app can show folders under the demo home with "~".
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/home/src/demo-api/src" "$work/home/notes"
 printf '# Demo API\n\nA small service used for pictures.\n' > "$work/home/src/demo-api/README.md"
@@ -34,7 +35,8 @@ export KRANG_CODEX_BIN="$here/scripts/fake-agent"
 real_home=$HOME
 export HOME="$work/home"
 export SHELL=/bin/zsh
-: > "$HOME/.zshrc"
+# A fixed prompt keeps the account and machine names out of the pictures.
+echo "PROMPT='demo %1~ %# '" > "$HOME/.zshrc"
 
 cat > "$work/trio.toml" <<TOML
 title = "demo-api"

@@ -431,12 +431,15 @@ impl FilesPane {
                 .on_press(message(on))
         };
         let toolbar = row![
-            text(self.title())
-                .size(size::META)
-                .font(style::ui_strong())
-                .style(style::muted)
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill),
+            container(
+                text(self.title())
+                    .size(size::META)
+                    .font(style::ui_strong())
+                    .style(style::muted)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .clip(true),
             tool(
                 "Hidden files",
                 self.tree.show_hidden(),

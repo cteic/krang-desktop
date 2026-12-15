@@ -420,10 +420,13 @@ impl ChatPane {
                         .size(size::LABEL)
                         .font(style::ui_strong())
                         .wrapping(text::Wrapping::None),
-                    text(summary.as_str())
-                        .size(size::MONO)
-                        .font(style::mono())
-                        .style(style::muted),
+                    text(style::short_paths(
+                        summary,
+                        self.directory.as_deref().map(expand_home).as_deref()
+                    ))
+                    .size(size::MONO)
+                    .font(style::mono())
+                    .style(style::muted),
                 ]
                 .spacing(space::L)
                 .align_y(iced::Alignment::Center),
@@ -550,10 +553,12 @@ impl ChatPane {
             self.agent.has_tools() && !self.is_running(),
             ChatMessage::ToggleMode,
         ))
-        .push(Space::new().width(Length::Fill))
-        .push(send)
         .spacing(space::S)
         .align_y(iced::Alignment::Center);
+        // Send keeps its size in a narrow pane; the choices beside it clip.
+        let controls = row![container(controls).width(Length::Fill).clip(true), send]
+            .spacing(space::S)
+            .align_y(iced::Alignment::Center);
         container(column![input, controls].spacing(space::XS))
             .padding(space::M)
             .style(style::composer_card(focused))

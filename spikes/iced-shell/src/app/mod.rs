@@ -2870,9 +2870,17 @@ impl App {
             .padding(Padding::default().left(space::L))
             .style(style::status_end(focused));
             let title_bar = pane_grid::TitleBar::new(
-                container(style::named(kind, context))
-                    .height(measure::CONTROL)
-                    .align_y(iced::Alignment::Center),
+                // Clipped, so a long folder stops at the pane's edge. In a
+                // narrow pane the two controls that stay are drawn over
+                // the title, so the title leaves them room.
+                container(
+                    container(style::named(kind, context))
+                        .height(measure::CONTROL)
+                        .width(Length::Fill)
+                        .align_y(iced::Alignment::Center)
+                        .clip(true),
+                )
+                .padding(Padding::default().right(measure::CONTROL * 2.0 + space::XL)),
             )
             .controls(pane_grid::Controls::dynamic(full, compact))
             .always_show_controls()

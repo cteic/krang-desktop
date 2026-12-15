@@ -19,7 +19,7 @@ bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 
 golden=tests/visual
 fresh=target/visual
-work=$(mktemp -d)
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 rm -rf "$fresh"
 mkdir -p "$golden" "$fresh" "$work/home/src/demo-api/.git" "$work/home/src/tide-times/.git"

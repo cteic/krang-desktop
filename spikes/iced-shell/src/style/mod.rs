@@ -260,6 +260,25 @@ pub fn tilde(path: &std::path::Path) -> String {
     }
 }
 
+/// What a tool was used on, with paths made short: a path inside the
+/// chat's folder loses the folder, and the home folder is written `~`.
+pub fn short_paths(text: &str, folder: Option<&std::path::Path>) -> String {
+    let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
+    let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+    short_paths_in(text, folder.as_deref(), home.as_deref())
+}
+
+fn short_paths_in(text: &str, folder: Option<&str>, home: Option<&str>) -> String {
+    let mut shown = text.to_string();
+    if let Some(folder) = folder.filter(|folder| folder.len() > 1) {
+        shown = shown.replace(&format!("{}/", folder.trim_end_matches('/')), "");
+    }
+    if let Some(home) = home.filter(|home| home.len() > 1) {
+        shown = shown.replace(&format!("{}/", home.trim_end_matches('/')), "~/");
+    }
+    shown
+}
+
 fn tilde_in(path: &str, home: &str) -> String {
     match path.strip_prefix(home) {
         Some("") => String::from("~"),
@@ -287,6 +306,20 @@ mod tests {
     fn titles_are_cut_at_the_end_and_paths_at_the_start() {
         assert_eq!(clip_end("short", 10), "short");
         assert_eq!(clip_end("a long tab title", 7), "a long…");
+        let (folder, home) = (Some("/Users/demo/src/api"), Some("/Users/demo"));
+        assert_eq!(
+            short_paths_in("/Users/demo/src/api/src/main.rs", folder, home),
+            "src/main.rs"
+        );
+        assert_eq!(
+            short_paths_in("cat /Users/demo/notes/a.md /etc/hosts", folder, home),
+            "cat ~/notes/a.md /etc/hosts"
+        );
+        assert_eq!(
+            short_paths_in("/Users/demolition/x", folder, home),
+            "/Users/demolition/x"
+        );
+        assert_eq!(short_paths_in("ls /", Some("/"), None), "ls /");
         assert_eq!(clip_start("~/src/demo", 20), "~/src/demo");
         assert_eq!(clip_start("~/src/demo/notes/today.md", 9), "…today.md");
         assert_eq!(clip_end("naïve café", 6).chars().count(), 6);
