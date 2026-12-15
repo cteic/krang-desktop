@@ -300,6 +300,12 @@ impl ChatPane {
                 false
             }
             RunOutput::Exit { code, stderr } => {
+                // Codex says a patch was refused only on standard error.
+                if self.agent == Agent::Codex {
+                    for refusal in crate::chat::codex::refusals(&stderr) {
+                        self.transcript.apply(refusal);
+                    }
+                }
                 self.transcript.exit(code, &stderr);
                 self.run = None;
                 true

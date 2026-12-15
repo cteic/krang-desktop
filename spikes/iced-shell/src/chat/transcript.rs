@@ -258,10 +258,12 @@ impl Transcript {
             }
             return;
         }
-        let tail = stderr_tail(stderr);
-        if tail.is_empty() && self.status == Status::Error {
+        // The agent's own error line already says what went wrong. What
+        // it also wrote to standard error would be a second failure line.
+        if self.status == Status::Error {
             return;
         }
+        let tail = stderr_tail(stderr);
         let ending = match code {
             None => String::from("The agent was stopped by a signal"),
             Some(code) => format!("The agent exited with code {code}"),
@@ -359,6 +361,25 @@ mod tests {
             Some(&Item::Error {
                 text: "The agent exited with code 2\nline one\nfatal: no login".into()
             })
+        );
+    }
+
+    #[test]
+    fn an_agent_that_said_why_it_failed_gets_one_failure_line() {
+        let mut transcript = Transcript::default();
+        transcript.send("hi".into());
+        transcript.apply(AgentEvent::Error("usage limit reached".into()));
+        transcript.exit(Some(1), "warning: retrying\nerror: usage limit reached\n");
+        let errors: Vec<_> = transcript
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Error { .. }))
+            .collect();
+        assert_eq!(
+            errors,
+            vec![&Item::Error {
+                text: "usage limit reached".into()
+            }]
         );
     }
 
