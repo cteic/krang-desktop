@@ -4,6 +4,9 @@
 //! agents did is listed apart, as a count of turns, and is never added.
 
 mod entries;
+// The view that uses these layout rules comes next.
+#[cfg(test)]
+mod timeline;
 
 use std::path::PathBuf;
 

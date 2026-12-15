@@ -1,6 +1,6 @@
 //! The entries of the shown day, and the form that adds or corrects one.
 
-use iced::widget::{Space, button, column, container, row, text_input};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::worklog::totals::{self, project_name, spell};
@@ -181,11 +181,12 @@ pub fn list<'a>(
             Some(end) => format!("{start} to {}", clock_text(zone.wall(end as i64))),
             None => format!("{start}, running"),
         };
+        let one_line = |words: String| label(words).wrapping(text::Wrapping::None);
         let mut line = row![
-            label(span).width(Length::FillPortion(3)),
-            label(project_name(&entry.project)).width(Length::FillPortion(3)),
-            container(meta(entry.note.as_str())).width(Length::FillPortion(4)),
-            label(spell(entry.seconds(now))).width(Length::FillPortion(2)),
+            one_line(span).width(Length::FillPortion(4)),
+            one_line(project_name(&entry.project)).width(Length::FillPortion(3)),
+            container(meta(entry.note.as_str())).width(Length::FillPortion(3)),
+            one_line(spell(entry.seconds(now))).width(Length::FillPortion(3)),
         ]
         .spacing(space::L)
         .align_y(Alignment::Center);
