@@ -831,3 +831,84 @@ Checks at the last commit: `cargo fmt --check`, `cargo clippy --locked
 | Provider | Turns that reached a model | Reported by the CLI |
 | --- | --- | --- |
 | Claude Code, `haiku` | 4: the 45 minute wait (stopped by hand after its second request), allow, deny, and the 25 minute wait | Allow $0.0065, deny $0.0066. The 25 minute wait $0.0052. The stopped turn printed no total |
+## 2026-12-15: the usage pane
+
+The owner asked for a usage tab with charts, spend across tokens, what
+each subscription has left and unused, and ways to cut cost. The owner's
+rule: no usage or cost figure is invented when a provider does not expose
+it. So every figure on the pane has one of three sources, and says which.
+
+### Which figure comes from where
+
+| Figure | Claude Code | Codex | Antigravity | Gemini | Qwen Code, Local |
+| --- | --- | --- | --- | --- | --- |
+| Turns, days, hours, projects, last use | Counted by the app | Counted | Counted | Counted | Counted |
+| Tokens in and out | Printed, each turn | Printed, each turn | Printed, each turn | Printed, each turn | Printed, each turn |
+| Cost of a turn | Printed, as an API-equivalent figure | Not printed | Not printed | Not checked today | Shown as the adapter reports it |
+| Allowance left | Printed in a turn's stream, as `utilization` with no unit | Not printed | Printed by `agy usage --json`, as a share left and a reset time | Not printed, by the code's own note | None: the model runs on this Mac |
+| Plan name, price, currency, renewal day | Typed by the owner | Typed | Typed | Typed | Typed |
+| Plan price per turn | Arithmetic: typed price over counted turns | Same | Same | Same | Same |
+
+### What cannot be known
+
+- Money spent on a subscription. The app shows only the price the owner
+  typed.
+- What a subscription has left in tokens or money. Antigravity prints a
+  share, Claude Code a number with no unit, Codex nothing.
+- Turns run outside this app. "No turns in 23 days" means none here.
+- The model behind an agent's default. The ledger holds the model the chat
+  asked for, so those turns read "its default model".
+- A saving. No observation states one.
+
+### Decisions
+
+- Charts are plain containers, not the `canvas` widget. The `canvas`
+  feature is off in `Cargo.toml` and stayed off, so no dependency was
+  added. Bars, stacked columns, split bars and meters need only filled
+  boxes. The release binary went from 25,356,352 to 25,773,856 bytes.
+- Windows are whole local days ending today, so the window switch and the
+  daily chart count the same turns.
+- Series colours are fixed per agent, in a fixed order. A palette checker
+  scored the order for colour-blind separation between neighbours on both
+  papers: worst pair 11.8 in light and 10.1 in dark, against a target of 8.
+  Four light colours are under 3:1 on the paper, so every chart has its
+  numbers as text.
+- Claude Code's `utilization` gets no meter. Drawing one would claim a
+  unit the stream does not state.
+- Readings are kept in `quota-history.jsonl` with the time each was read.
+  "The same held for 4 resets running" counts kept readings, not a guess.
+- An unused Antigravity limit prints no reset time, so its period cannot
+  be counted. It gets its own sentence, once readings span 7 days.
+
+### Checked
+
+| Check | Result |
+| --- | --- |
+| Unit tests | 281 pass, 12 more in the helper tests |
+| Refresh allowance, real run with the fake CLI | The self-test pressed the button. A reading with the fake's 0.75 was added to `quota-history.jsonl`, and the pane drew it |
+| Pictures | Six new: the pane's top, its subscriptions and its end, dark and light. Looked at by eye |
+| Visual check, two runs in a row | The six usage pictures: 0.000% of pixels differ, both runs. 17 of 18 scenes pass. `work-start-dark` fails both runs at 9.8%. This work did not touch that scene, and the cause was not looked into |
+
+### Got wrong
+
+- The first split into commits had one of 430 lines, over the limit of
+  400. It was split again.
+- The made-up ledger first put turns between 03:00 and 12:00. They now
+  fall in the morning.
+- Table headings sat left over right-aligned numbers until the first
+  picture showed it.
+- The first self-test hook for scrolling used the wrong form of the
+  scroll offset and did not compile.
+
+### Not verified
+
+- `agy usage --json` through the Refresh button against the real CLI. The
+  parser was tested on captured output earlier today. The button was run
+  only against the fake.
+- A pane narrower than about 900 points. The tables use shares of the
+  width and were looked at only at 1280.
+- Hovering a day's column for its tooltip. The app's own picture cannot
+  show a pointer.
+- Nothing writes Claude Code's limits or the limit hits during a chat
+  yet. The pictures show both because the made-up state folder holds
+  them.

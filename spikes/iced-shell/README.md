@@ -525,6 +525,8 @@ screen recording permission.
   palette, the work pane, an open issue, a chat started from an issue, the
   chat and the open issue again in a window 820 points wide, and three
   projects in the rail.
+  palette, the work pane, an open issue, a chat started from an issue, and
+  the usage pane at its top, at its subscriptions and at its end.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
 - Keep the pointer off the window while it runs: a row under the pointer
@@ -552,15 +554,78 @@ plain click.
 
 ## The usage pane
 
-Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
-saved workspace: the agent, the folder, the tokens in and out, and the cost
-when the agent reports one. The usage pane (Cmd+K, "Add a usage pane") sums
-the ledger by agent for the last 24 hours, the last 7 days and all time, and
-says what share of the tokens went to agents that cost nothing. It reads the
-ledger again whenever a chat reply ends.
+The usage pane (Cmd+K, "Add a usage pane") shows what the agents used and
+what each subscription has left. It shows a figure only when it has a
+source, and names the source beside it:
 
-Codex reports tokens but no price, so its cost shows as unknown and its
-tokens never count as free.
+- **Counted by this app**: turns, days, hours, projects, last use. Each
+  reply a chat pane finishes is one line in `ledger.jsonl`, beside the
+  saved workspace: the agent, the model asked for, the folder, the time.
+- **Printed by a CLI**: tokens in and out, a cost, an allowance. A CLI that
+  prints none gets "none", never a guess.
+- **Typed by you**: plans and prices, in `settings.toml` in the state
+  folder. Every key is optional:
+
+```toml
+[subscriptions.claude]
+plan = "Max"
+monthly = 100.0
+currency = "USD"
+renews_day = 12
+```
+
+What is on the pane, top to bottom:
+
+| Part | What it shows |
+| --- | --- |
+| Window switch | Today, 7 days or 30 days. Each is whole local days ending today |
+| Tiles | Turns, tokens in, tokens out, the cost the CLIs printed, the share that ran on this Mac, the busiest hours |
+| What the numbers show | Observations with the figures they rest on |
+| Tokens per day | 30 days of stacked columns, one colour per agent, with a legend and a table of the chosen days |
+| Subscriptions and allowance | A card per hosted agent: the typed plan, the period's turns, the last turn, the plan price per turn, the printed cost, and each limit the CLI printed |
+| By agent, model, project | A bar and a table row each: tokens, turns, in, out, printed cost |
+| Local and hosted | Two split bars, turns and tokens, with the counts in words |
+
+Three figures need care:
+
+- **Plan price per turn** is your typed monthly price divided by the turns
+  this app counted in the period. Turns run outside this app are not in
+  it.
+- **API-equivalent value** is the sum of the cost Claude Code prints for
+  each turn. It is the CLI's figure for the same work through the API. It
+  is not money paid on a subscription.
+- **Allowance** is shown as printed. Antigravity prints the share left and
+  a reset time. Claude Code prints a `utilization` number with no unit, so
+  the pane shows the number and draws no meter for it. Codex, Gemini and
+  the local agents print none.
+
+"Refresh allowance" runs `agy usage --json` away from the window's thread
+and keeps the reading in `quota-history.jsonl` with the time it was read.
+It spends no model turn. Nothing else on the pane starts a program.
+
+The observations, and when each appears:
+
+| Observation | Appears when |
+| --- | --- |
+| A subscription is idle | A typed plan, and no turn for 14 days |
+| An allowance was left unused | A weekly limit printed half or more left in its last 24 hours, counted over resets in a row. Or every reading for 7 days printed it untouched |
+| Two agents share a project | Two hosted agents each ran 5 turns in one project in 7 days, and one printed 0.7 or more of a weekly limit left |
+| Small turns go to a costly agent | 10 or more turns under 500 tokens, a quarter of that agent's turns in 7 days, and a local model answered turns that small here in 30 days |
+| A limit is hit often | 3 turns ended at a usage limit in 7 days |
+
+No observation names a saving. The only money in one is a plan price you
+typed or a cost a CLI printed, each called what it is.
+
+To see the pane with made-up data:
+
+```sh
+scripts/fake-ledger /tmp/krang-demo
+KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
+  KRANG_ANTIGRAVITY_BIN=scripts/fake-agent target/release/krang-shell
+```
+
+Not wired yet: nothing writes Claude Code's limits or the limit hits while
+a chat runs. `spend::history::record` and `record_hit` are there for it.
 
 ## kd: drive the app from a terminal pane
 
