@@ -9,6 +9,7 @@ use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
+use crate::chat::state::{self, State};
 use crate::chat::transcript::{Item, Status, Transcript};
 use crate::chat::{Agent, KdLink, Mode, RunRequest};
 use crate::shell::layout::expand_home;
@@ -77,6 +78,11 @@ pub struct ChatPane {
     pub(super) standing: Vec<(Agent, crate::shell::spend::standing::Standing)>,
     /// When the turn now running, or the one that just ended, began.
     pub(super) turn_began: Option<std::time::Instant>,
+    /// When the last turn ended in this run of the app. Not saved.
+    pub(super) ended: Option<std::time::Instant>,
+    /// A turn ended, or a note came, while the person looked elsewhere.
+    /// Not saved: after a restart no chat is unread.
+    pub(super) unread: bool,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
     local_default: String,
@@ -135,6 +141,8 @@ impl ChatPane {
             choosing: false,
             standing: Vec::new(),
             turn_began: None,
+            ended: None,
+            unread: false,
             model: None,
             local_default,
             local_choices,
@@ -453,6 +461,7 @@ impl ChatPane {
         if let Some(run) = self.run.take() {
             runner::stop_group(run.group);
             self.transcript.stop();
+            self.ended = Some(std::time::Instant::now());
             self.refresh();
         }
     }
@@ -484,6 +493,7 @@ impl ChatPane {
                 self.refuse_waiting(permit::ENDED);
                 self.transcript.exit(code, &stderr);
                 self.run = None;
+                self.ended = Some(std::time::Instant::now());
                 true
             }
         };
@@ -506,28 +516,29 @@ impl ChatPane {
         }
     }
 
-    /// The note at the right of the pane's status line: what the agent is
-    /// doing, and what the chat has cost.
-    /// What the agent is doing, for the rail: running, or failed last
-    /// turn. None when it is waiting for the person.
-    pub fn activity(&self) -> Option<Step> {
-        if self.needs_person() {
-            return Some(Step::Waiting);
-        }
-        match (self.transcript.status, self.run.is_some()) {
-            (_, true) => Some(Step::Running),
-            (Status::Error, _) => Some(Step::Failed),
-            _ => None,
-        }
+    /// The chat's one state, from `chat::state::of`. A question counts
+    /// only when its turn ended in this run of the app, so a chat that
+    /// was restored does not ask for the person again.
+    pub fn state(&self) -> State {
+        state::of(state::Facts {
+            permit_waiting: self.needs_person(),
+            running: self.run.is_some(),
+            failed: self.transcript.status == Status::Error,
+            asked: self.ended.is_some() && state::asked(&self.transcript),
+            unread: self.unread,
+        })
     }
 
+    /// The marker for the chat's state, for the rail. None when there is
+    /// nothing to report.
+    pub fn activity(&self) -> Option<Step> {
+        marker(self.state())
+    }
+
+    /// The note at the right of the pane's status line: what the agent is
+    /// doing, and what the chat has cost.
     pub fn status_note(&self) -> String {
-        let state = match (self.transcript.status, self.run.is_some()) {
-            _ if self.needs_person() => "Needs you",
-            (_, true) => "Running",
-            (Status::Error, _) => "Failed",
-            _ => "Ready",
-        };
+        let state = self.state().label();
         match self.transcript.total.cost_usd {
             Some(cost) => format!("{state}, ${cost:.2}"),
             None => String::from(state),
@@ -924,6 +935,18 @@ impl ChatPane {
     }
 }
 
+/// The marker a state is drawn with. Each differs from the others by its
+/// shape as well as its colour: a ring, a square, a bar and a dot.
+pub fn marker(state: State) -> Option<Step> {
+    match state {
+        State::NeedsInput => Some(Step::Waiting),
+        State::Blocked => Some(Step::Failed),
+        State::Ready => Some(Step::Ready),
+        State::Running => Some(Step::Running),
+        State::Idle => None,
+    }
+}
+
 /// One thing an agent did: a marker, then what it was.
 fn step<'a>(kind: Step, what: impl Into<Element<'a, ChatMessage>>) -> Element<'a, ChatMessage> {
     row![
@@ -975,6 +998,52 @@ impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_has_one_state_and_each_state_its_own_marker() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        assert_eq!((pane.state(), pane.activity()), (State::Idle, None));
+        assert_eq!(pane.status_note(), "Idle");
+        pane.transcript.send(String::from("tidy the import"));
+        pane.run = Some(Run { id: 1, group: 0 });
+        assert_eq!(pane.activity(), Some(Step::Running));
+        // The turn ends on a question.
+        pane.transcript
+            .apply(AgentEvent::Text(String::from("Which file do you mean?")));
+        let exit = RunOutput::Exit {
+            code: Some(0),
+            stderr: String::new(),
+        };
+        assert!(pane.receive(RunEvent {
+            pane: 1,
+            run: 1,
+            output: exit,
+        }));
+        assert!(pane.ended.is_some());
+        assert_eq!(pane.state(), State::NeedsInput);
+        assert_eq!(pane.activity(), Some(Step::Waiting));
+        // The same words in a chat restored from disk ask for nobody.
+        pane.ended = None;
+        assert_eq!(pane.state(), State::Idle);
+        pane.unread = true;
+        assert_eq!(pane.activity(), Some(Step::Ready));
+        assert_eq!(pane.status_note(), "Ready");
+        pane.transcript
+            .start_failed(String::from("usage limit reached"));
+        assert_eq!(pane.activity(), Some(Step::Failed));
+        assert_eq!(pane.status_note(), "Blocked");
+        let markers: std::collections::HashSet<_> = State::ALL
+            .into_iter()
+            .map(|state| marker(state).map(|step| format!("{step:?}")))
+            .collect();
+        assert_eq!(markers.len(), State::ALL.len());
+    }
 
     #[test]
     fn only_an_empty_chat_switches_agent() {

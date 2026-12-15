@@ -35,6 +35,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::chat::handoff;
 use crate::chat::runner::RunEvent;
+use crate::chat::state::{self, State};
 use crate::files::kind::{Kind, Opens};
 use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
@@ -1657,6 +1658,7 @@ impl App {
     /// what was said.
     fn note_turn_end(&mut self, id: u64) {
         let visible = self.tab_of(id) == Some(self.active);
+        let looking = self.looking_at(id);
         let Some(Pane {
             body: Body::Chat(chat),
             ..
@@ -1664,6 +1666,7 @@ impl App {
         else {
             return;
         };
+        chat.unread = !looking;
         let seconds = chat
             .turn_began
             .take()
@@ -1688,6 +1691,22 @@ impl App {
             let title = history::title_of(&chat.transcript, None);
             let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
             let _ = notify::send(&note);
+        }
+    }
+
+    /// Whether the person is looking at a pane: the window is in front
+    /// and the pane has the keyboard in the tab on show.
+    fn looking_at(&self, id: u64) -> bool {
+        self.window_focused && self.focused_id() == Some(id)
+    }
+
+    /// The chat the person is looking at is no longer unread.
+    fn mark_seen(&mut self) {
+        let Some(id) = self.focused_id().filter(|_| self.window_focused) else {
+            return;
+        };
+        if let Some(Body::Chat(chat)) = self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+            chat.unread = false;
         }
     }
 
@@ -1742,11 +1761,11 @@ impl App {
                 let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
                     continue;
                 };
-                let state = match chat.activity() {
-                    Some(style::Step::Running) => dashboard::LiveState::Running,
-                    Some(style::Step::Failed) => dashboard::LiveState::Failed,
-                    Some(style::Step::Waiting) => dashboard::LiveState::Waiting,
-                    _ => continue,
+                let state = match chat.state() {
+                    State::Running => dashboard::LiveState::Running,
+                    State::Blocked => dashboard::LiveState::Failed,
+                    State::NeedsInput => dashboard::LiveState::Waiting,
+                    State::Ready | State::Idle => continue,
                 };
                 let title = if chat.local_only {
                     String::from("Title hidden")
@@ -2232,6 +2251,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.sync_web();
+        self.mark_seen();
         self.live = self.live_chats();
         task
     }
@@ -3087,20 +3107,16 @@ impl App {
             .unwrap_or_else(|| tab.title.clone())
     }
 
-    /// What the agents in a tab are doing: running wins over failed.
+    /// The most urgent state among the chats in a tab, as its marker.
     fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
         let states = tab
             .grid
             .iter()
             .filter_map(|(_, id)| match &self.panes.get(id)?.body {
-                Body::Chat(chat) => chat.activity(),
+                Body::Chat(chat) => Some(chat.state()),
                 _ => None,
             });
-        states.max_by_key(|state| match state {
-            style::Step::Waiting => 2,
-            style::Step::Running => 1,
-            _ => 0,
-        })
+        chat::marker(state::most_urgent(states))
     }
 
     fn tab_label(&self, tab: &Tab) -> String {

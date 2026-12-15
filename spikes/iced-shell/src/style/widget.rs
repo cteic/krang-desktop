@@ -934,11 +934,29 @@ pub enum Step {
     Quiet,
     /// The agent has stopped to ask the person something.
     Waiting,
+    /// A turn ended and the person has not looked at it yet.
+    Ready,
 }
 
 /// The marker in front of a step: a dot, or a square for a failure, so the
 /// two differ by more than colour.
 pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
+    if step == Step::Ready {
+        // A bar, so it differs from a running dot and a waiting ring by
+        // more than colour. It keeps a dot's place in a row.
+        let bar = container(Space::new())
+            .width(measure::DOT)
+            .height(measure::DOT * 0.4)
+            .style(|theme: &Theme| {
+                container::Style::default()
+                    .background(tokens(theme).ok)
+                    .border(border::rounded(radius::XS / 2.0))
+            });
+        return container(bar)
+            .height(measure::DOT)
+            .align_y(iced::alignment::Vertical::Center)
+            .into();
+    }
     container(Space::new())
         .width(measure::DOT)
         .height(measure::DOT)
@@ -950,6 +968,7 @@ pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
                 Step::Running => (tokens.accent, radius::FULL),
                 Step::Quiet => (tokens.muted, radius::FULL),
                 Step::Waiting => (tokens.wait, radius::FULL),
+                Step::Ready => (tokens.ok, radius::XS / 2.0),
             };
             if step == Step::Waiting {
                 // A ring, so it differs from a running dot by more than

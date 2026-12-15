@@ -15,6 +15,7 @@ pub mod permit;
 pub mod quota;
 pub mod qwen;
 pub mod runner;
+pub mod state;
 pub mod transcript;
 
 use serde::{Deserialize, Serialize};
