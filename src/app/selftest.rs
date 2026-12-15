@@ -43,6 +43,8 @@
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=plan`
 //! shows a work pane's plan and `plan-end` the end of it.
+//! `KRANG_SELFTEST_SHOW=document-changed` edits the first editor's file in
+//! the pane and on disk, so the pane asks which to keep.
 //! `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
 //! a failed check, `reviews-branch` its first local branch, and
@@ -798,6 +800,23 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 // Nothing has loaded yet.
                 Some((_, None)) => again,
             }
+        }
+        // Types into the first editor, then changes its file on disk before
+        // the pause that saves, so the pane has to ask. The file is the
+        // self-test's own: this never runs outside one.
+        Ok("document-changed") => {
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Editor(editor) => Some((*id, editor.absolute(editor.path.as_deref()?))),
+                _ => None,
+            });
+            let Some((id, file)) = found else {
+                return Task::none();
+            };
+            let edit = EditorMessage::Action(Action::Edit(Edit::Insert(' ')));
+            let typed = app.update(Message::Editor(id, edit));
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let _ = std::fs::write(&file, format!("{text}\nA line from elsewhere.\n"));
+            typed
         }
         Ok("switcher") => {
             let editor = find_pane(app, |pane| matches!(pane.body, Body::Editor(_)));

@@ -287,6 +287,62 @@ JSON
   done > "$state/ledger.jsonl"
 done
 
+# A project with documents of every group, for the documents scenes. It is
+# outside the project roots, as harbour-log is. The second scene changes
+# the plan on disk, so each picture has its own copy of the project.
+for scene in documents documents-changed; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  pier="$work/home/work/$scene-$theme/pier-lights"
+  mkdir -p "$state" "$pier/docs/adr" "$pier/docs/evidence" "$pier/docs/private" "$pier/node_modules/lamp"
+  git -C "$pier" init -q -b trunk
+  cat > "$pier/PLAN.md" <<'MD'
+# Pier lights
+
+Switch the harbour lights by tide and daylight, not by the clock. The
+[tide table decision](docs/adr/0001-tide-table.md) says where the heights
+come from.
+
+## Next
+
+1. Read the height every ten minutes.
+2. Light the steps when the water covers the third one.
+3. Keep the last reading when the gauge is silent.
+
+| Lamp | Comes on | Goes off |
+| --- | --- | --- |
+| Steps | 3.2 m, rising | 2.9 m, falling |
+| Pier head | Sunset | Sunrise |
+
+```sh
+pier-lights check --lamp steps
+```
+
+> The pier head is never dark while a boat is due.
+MD
+  printf '# Roadmap\n' > "$pier/docs/ROADMAP.md"
+  printf '# Use the printed tide table\n' > "$pier/docs/adr/0001-tide-table.md"
+  printf '# One lamp, one relay\n' > "$pier/docs/adr/0002-one-relay.md"
+  printf '# Handoff\n' > "$pier/HANDOFF.md"
+  printf '# First week of readings\n' > "$pier/docs/evidence/first-week.md"
+  printf '<h1>Readings</h1>\n' > "$pier/docs/evidence/readings.html"
+  printf '# Pier lights\n' > "$pier/README.md"
+  printf '# Wiring\n' > "$pier/docs/wiring.md"
+  printf 'made up\n' > "$pier/docs/private/gate.md"
+  printf '# Lamp\n' > "$pier/node_modules/lamp/README.md"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"pier-lights","named":false,"focus":1,"project":"$pier",
+"tree":{"split":{"axis":"vertical","ratio":0.36,
+"a":{"pane":{"type":"chat","agent":"claude","directory":"$pier"}},
+"b":{"pane":{"type":"editor","vault":"$pier","path":"$pier/PLAN.md","mode":"preview"}}}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$pier","favourite":true,"opened":2},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":1}]}
+JSON
+done
+done
+
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
@@ -365,4 +421,8 @@ scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NO
 scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NOW=$worklog_now TZ=UTC
 # Hours beside agent run time, with commits counted from a made-up repository.
 scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
+# A project's documents by group, with its plan rendered beside a chat. Then
+# the same plan edited in the pane and changed on disk.
+scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
+scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 exit $failed
