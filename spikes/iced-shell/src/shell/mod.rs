@@ -9,4 +9,5 @@ pub mod projects;
 pub mod spend;
 pub mod store;
 pub mod tabs;
+pub mod worklog;
 pub mod worktree;
