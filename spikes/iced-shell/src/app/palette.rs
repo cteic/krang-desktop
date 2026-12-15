@@ -142,18 +142,37 @@ pub const COMMANDS: [(Command, &str); 37] = [
     (Command::SaveLayout, "Save the tab as a layout"),
 ];
 
+/// The commands to offer when only `available` agents are installed. A
+/// chat pane command for an agent with no program is left out.
+pub fn offered(available: &[Agent]) -> Vec<Command> {
+    COMMANDS
+        .iter()
+        .map(|(command, _)| *command)
+        .filter(|command| match command {
+            Command::Add(NewPane::Chat(agent), _) | Command::NewTab(NewPane::Chat(agent)) => {
+                available.contains(agent)
+            }
+            _ => true,
+        })
+        .collect()
+}
+
 pub struct Palette {
     pub query: String,
     pub matches: Vec<Command>,
     pub selected: usize,
+    /// What this palette may list, see [`offered`].
+    offered: Vec<Command>,
 }
 
 impl Palette {
-    pub fn new() -> Self {
+    /// A palette for a machine with these agents installed.
+    pub fn new(available: &[Agent]) -> Self {
         let mut palette = Self {
             query: String::new(),
             matches: Vec::new(),
             selected: 0,
+            offered: offered(available),
         };
         palette.filter();
         palette
@@ -162,8 +181,8 @@ impl Palette {
     pub fn filter(&mut self) {
         let ranked = fuzzy::rank(
             &self.query,
-            COMMANDS.iter().map(|(_, label)| *label),
-            COMMANDS.len(),
+            self.offered.iter().map(|command| label(*command)),
+            self.offered.len(),
         );
         self.matches = ranked
             .into_iter()
@@ -218,7 +237,7 @@ mod tests {
 
     #[test]
     fn filters_by_fuzzy_name() {
-        let mut palette = Palette::new();
+        let mut palette = Palette::new(&Agent::ALL);
         assert_eq!(palette.matches.len(), COMMANDS.len());
         palette.query = "web below".into();
         palette.filter();
@@ -234,7 +253,7 @@ mod tests {
                 assert!(!label(Command::Add(NewPane::Chat(agent), down)).is_empty());
             }
         }
-        let mut palette = Palette::new();
+        let mut palette = Palette::new(&Agent::ALL);
         palette.query = "gemini chat right".into();
         palette.filter();
         assert_eq!(
@@ -247,6 +266,33 @@ mod tests {
             palette.chosen(),
             Some(Command::Add(NewPane::Chat(Agent::Local), true))
         );
+    }
+
+    #[test]
+    fn an_agent_that_is_not_installed_has_no_chat_pane_command() {
+        let installed = [Agent::Claude, Agent::Local];
+        let mut palette = Palette::new(&installed);
+        // Two commands, right and below, for each agent left out.
+        let hidden = (Agent::ALL.len() - installed.len()) * 2;
+        assert_eq!(palette.matches.len(), COMMANDS.len() - hidden);
+        palette.query = "gemini chat".into();
+        palette.filter();
+        assert!(
+            !palette
+                .matches
+                .iter()
+                .any(|command| matches!(command, Command::Add(NewPane::Chat(Agent::Gemini), _)))
+        );
+        palette.query = "claude chat below".into();
+        palette.filter();
+        assert_eq!(
+            palette.chosen(),
+            Some(Command::Add(NewPane::Chat(Agent::Claude), true))
+        );
+        // Panes that need no agent stay, even with none installed.
+        let bare = offered(&[]);
+        assert!(bare.contains(&Command::Add(NewPane::Terminal, false)));
+        assert!(bare.contains(&Command::Add(NewPane::Work, false)));
     }
 
     #[test]

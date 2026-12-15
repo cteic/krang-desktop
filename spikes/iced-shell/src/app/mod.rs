@@ -1757,7 +1757,7 @@ impl App {
                     self.sync_web();
                     return self.focus_task();
                 }
-                self.palette = Some(Palette::new());
+                self.palette = Some(Palette::new(&self.available));
                 self.sync_web();
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
