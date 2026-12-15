@@ -470,12 +470,19 @@ impl WorklogPane {
             return Task::none();
         }
         let problem = self.problem.take();
+        let before = self.today();
         self.refresh();
         let mut task = Task::none();
         match message {
             // The last problem stays until the person does something.
             WorklogMessage::Tick => {
                 self.problem = problem;
+                // Midnight passed with today on show: it shows the new day,
+                // so an entry is not added to yesterday by mistake.
+                if self.day == before && self.today() != before {
+                    self.day = self.today();
+                    self.agenda();
+                }
                 task = self.fetch_if_old(id);
             }
             WorklogMessage::WholeDay(whole) => self.whole = whole,
@@ -1005,6 +1012,26 @@ pub(super) mod tests {
         click(&mut pane, "Next day");
         assert!(shows(&pane, "Tue 3 Mar 2026"));
         assert!(shows(&pane, "No entries on this day."));
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_pane_left_open_over_midnight_moves_to_the_new_day() {
+        let mut pane = pane("overnight");
+        pane.fixed = Some(MONDAY + 86_400);
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+        assert!(shows(&pane, "Tue 3 Mar 2026"));
+        click(&mut pane, "Add an entry");
+        for (field, words) in [(Field::Start, "8:00"), (Field::End, "1h")] {
+            let _ = pane.update(PANE, WorklogMessage::Field(field, words.into()));
+        }
+        click(&mut pane, "Save");
+        assert_eq!(pane.totals.today, 3600);
+        // A day the person chose stays.
+        click(&mut pane, "Previous day");
+        pane.fixed = Some(MONDAY + 2 * 86_400);
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+        assert!(shows(&pane, "Mon 2 Mar 2026"));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
     }
 

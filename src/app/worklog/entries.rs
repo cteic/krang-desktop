@@ -44,6 +44,13 @@ pub struct Form {
     start: String,
     end: String,
     note: String,
+    /// The kept entry's start and end, and the day and times they were
+    /// written as. While those words stand, the moments are kept to the
+    /// second: a minute, or an hour that comes twice in autumn, cannot be
+    /// read back from them.
+    was: Option<([String; 3], (u64, u64))>,
+    /// The entry's pause, which its times hold and its length does not.
+    paused: u64,
 }
 
 impl Form {
@@ -57,24 +64,32 @@ impl Form {
     }
 
     /// A form that holds a kept entry, to correct it. Times are shown to
-    /// the minute, so saving drops the seconds of a timed entry.
+    /// the minute, so a changed time drops the seconds of a timed entry.
     pub fn of(record: &Record, zone: &Zone) -> Self {
         let start = zone.wall(record.start as i64);
         let end = record.end.unwrap_or(record.start) as i64;
         let same_day = zone.day(end) == zone.day(record.start as i64);
-        let minutes = record.seconds(0) / 60;
+        // From the start to the end, with any pause in it: the entry keeps
+        // its pause, which is taken off again when it is counted.
+        let minutes = (end as u64).saturating_sub(record.start) / 60;
+        let day = day_text(zone.day(record.start as i64));
+        let start = clock_text(start);
+        // An entry that runs past midnight is written as a length.
+        let until = if same_day {
+            clock_text(zone.wall(end))
+        } else {
+            format!("{}h{:02}", minutes / 60, minutes % 60)
+        };
+        let words = [day.clone(), start.clone(), until.clone()];
         Self {
             editing: Some(record.id),
             project: record.project.clone(),
-            day: day_text(zone.day(record.start as i64)),
-            start: clock_text(start),
-            // An entry that runs past midnight is written as a length.
-            end: if same_day {
-                clock_text(zone.wall(end))
-            } else {
-                format!("{}h{:02}", minutes / 60, minutes % 60)
-            },
+            day,
+            start,
+            end: until,
             note: record.note.clone(),
+            was: Some((words, (record.start, end as u64))),
+            paused: record.paused,
         }
     }
 
@@ -89,7 +104,12 @@ impl Form {
 
     /// What the form says, or which field does not read.
     pub fn draft(&self, zone: &Zone) -> Result<Draft, String> {
-        let (start, end) = totals::span(zone, &self.day, &self.start, &self.end)?;
+        let same =
+            |words: &[String; 3]| *words == [&self.day, &self.start, &self.end].map(String::clone);
+        let (start, end) = match &self.was {
+            Some((words, times)) if same(words) => *times,
+            _ => totals::span(zone, &self.day, &self.start, &self.end)?,
+        };
         Ok(Draft {
             project: self.project.clone(),
             start,
@@ -148,7 +168,12 @@ impl Form {
             Some(_) => "Correct an entry",
             None => "Add an entry",
         };
-        let hint = "Day, start, then an end time or a length such as 1h30 or 45m.";
+        let mut hint =
+            String::from("Day, start, then an end time or a length such as 1h30 or 45m.");
+        if self.paused >= 60 {
+            let paused = spell(self.paused);
+            hint.push_str(&format!(" {paused} of it was paused and is taken off."));
+        }
         container(
             column![
                 heading(title, "kept as a new line: the old one stays in the file"),
@@ -220,4 +245,69 @@ pub fn list<'a>(
         list = list.push(meta("No entries on this day."));
     }
     list.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::worklog::Log;
+
+    /// 23:00 UTC on Monday 2 March 2026.
+    const LATE: u64 = 1_772_442_000 + 14 * 3600;
+
+    fn noted(entry: &Record, zone: &Zone) -> Record {
+        let log = Log::from_text(&serde_json::to_string(entry).unwrap());
+        let mut form = Form::of(entry, zone);
+        form.set(Field::Note, String::from("only a note"));
+        log.change(entry.id, form.draft(zone).unwrap(), 1).unwrap()
+    }
+
+    #[test]
+    fn a_note_on_a_paused_entry_over_midnight_changes_no_time() {
+        let zone = Zone::fixed("UTC", 0);
+        let entry = Record {
+            id: 1,
+            start: LATE + 7,
+            end: Some(LATE + 7207),
+            paused: 1800,
+            ..Record::default()
+        };
+        assert_eq!(noted(&entry, &zone).seconds(0), 5400);
+        // A new start keeps the length that is shown, with its pause.
+        let mut form = Form::of(&entry, &zone);
+        assert_eq!(form.end, "2h00");
+        form.set(Field::Start, String::from("22:30"));
+        let draft = form.draft(&zone).unwrap();
+        assert_eq!((draft.start, draft.end), (LATE - 1800, LATE + 5400));
+        // So does an entry shorter than a minute or longer than a day.
+        for seconds in [20, 50 * 3600] {
+            let entry = Record {
+                end: Some(entry.start + seconds),
+                paused: 0,
+                ..entry.clone()
+            };
+            assert_eq!(noted(&entry, &zone).seconds(0), seconds);
+        }
+    }
+
+    #[test]
+    fn a_note_on_an_entry_in_the_hour_that_comes_twice_changes_no_time() {
+        // The hour that comes twice, in whatever zone this Mac is set to:
+        // a wall time that names another moment than the one it came from.
+        let zone = Zone::system();
+        let start = 1_772_442_000u64;
+        let twice = (0..366 * 24).map(|hour| start + hour * 3600);
+        let twice = twice.filter(|at| zone.moment(zone.wall(*at as i64)) != *at as i64);
+        for at in twice {
+            let entry = Record {
+                id: 1,
+                start: at - 3600,
+                end: Some(at + 3600),
+                ..Record::default()
+            };
+            assert_eq!(noted(&entry, &zone).seconds(0), 7200);
+            let entry = Record { start: at, ..entry };
+            assert_eq!(noted(&entry, &zone).start, at);
+        }
+    }
 }
