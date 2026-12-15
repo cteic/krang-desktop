@@ -442,7 +442,7 @@ impl App {
                 model,
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
-                chat.model = model;
+                chat.restore_model(model);
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -1889,6 +1889,21 @@ impl App {
                 chat.next_model();
                 self.save();
             }
+            ChatMessage::RefreshModels => {
+                if chat.begin_refresh() {
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(crate::chat::local::installed_models)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    Err(format!("The model check stopped: {error}"))
+                                })
+                        },
+                        move |found| Message::Chat(id, ChatMessage::ModelsFound(found)),
+                    );
+                }
+            }
+            ChatMessage::ModelsFound(found) => chat.models_found(found),
             ChatMessage::Link(url) => {
                 let _ = open::that_detached(url);
             }

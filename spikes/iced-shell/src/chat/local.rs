@@ -498,10 +498,168 @@ fn response_error(host: &Host, model: &str, code: u16, error: Option<&str>) -> S
     }
 }
 
+/// How long a model list may take once connected. Listing reads Ollama's
+/// own index and loads no model, so a slow answer means something is wrong.
+pub const TAGS_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most of a model list this reads. A real list is a few kilobytes.
+const TAGS_LIMIT: u64 = 1 << 20;
+
+/// The tags installed on the Ollama at `OLLAMA_HOST`, from its `/api/tags`.
+/// An empty list means Ollama answered and has no models. An error says why
+/// there is no list. This blocks, so the window runs it off its own thread.
+pub fn installed_models() -> Result<Vec<String>, String> {
+    let host = Host::parse(std::env::var(ENV_HOST).ok().as_deref())?;
+    installed_models_within(&host, TAGS_TIMEOUT)
+}
+
+pub fn installed_models_within(host: &Host, timeout: Duration) -> Result<Vec<String>, String> {
+    let Some(mut stream) = connect(host) else {
+        return Err(format!(
+            "Cannot reach Ollama at {}. Start Ollama at that address, then refresh.",
+            host.url()
+        ));
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let request = format!(
+        "GET /api/tags HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        host.authority()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("ask Ollama at {} for its models: {error}", host.url()))?;
+    let mut reader = BufReader::new(stream.take(TAGS_LIMIT));
+    let (code, chunked) = read_head(&mut reader)?;
+    if code != 200 {
+        return Err(format!(
+            "Ollama at {} answered the model list with HTTP {code}. Point OLLAMA_HOST at Ollama.",
+            host.url()
+        ));
+    }
+    let mut body = String::new();
+    read_body_lines(&mut reader, chunked, |line| {
+        body.push_str(line);
+        true
+    })?;
+    read_tags(&body).map_err(|error| format!("Ollama at {} sent {error}", host.url()))
+}
+
+/// The tag names in an `/api/tags` reply, sorted, each once.
+pub fn read_tags(body: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(body.trim())
+        .map_err(|_| String::from("a model list this cannot read"))?;
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("a reply with no model list"))?;
+    let mut tags: Vec<String> = models
+        .iter()
+        .filter_map(|model| str_at(model, "name").or_else(|| str_at(model, "model")))
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(String::from)
+        .collect();
+    tags.sort();
+    tags.dedup();
+    Ok(tags)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::chat::Mode;
+
+    /// Serves one reply on a loopback port and returns its host.
+    fn serve_once(reply: &'static str) -> (Host, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header.trim().is_empty() {
+                    break;
+                }
+            }
+            socket.write_all(reply.as_bytes()).unwrap();
+            first
+        });
+        let host = Host {
+            host: "127.0.0.1".into(),
+            port,
+        };
+        (host, server)
+    }
+
+    #[test]
+    fn reads_the_installed_tags() {
+        let body = r#"{"models":[
+            {"name":"qwen3.5:9b-q8_0","model":"qwen3.5:9b-q8_0","size":1},
+            {"model":"deepseek-r1:8b"},
+            {"name":"qwen3.5:9b-q8_0"},
+            {"name":"  "}
+        ]}"#;
+        assert_eq!(
+            read_tags(body),
+            Ok(vec!["deepseek-r1:8b".into(), "qwen3.5:9b-q8_0".into()])
+        );
+        assert_eq!(read_tags(r#"{"models":[]}"#), Ok(Vec::new()));
+        assert!(read_tags(r#"{"object":"list","data":[]}"#).is_err());
+        assert!(read_tags("<html>").is_err());
+    }
+
+    #[test]
+    fn lists_models_from_a_loopback_ollama() {
+        let (host, server) = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n11\r\n{\"models\":[{\"name\r\nf\r\n\":\"small:1b\"}]}\r\n0\r\n\r\n",
+        );
+        assert_eq!(
+            installed_models_within(&host, Duration::from_secs(2)),
+            Ok(vec!["small:1b".into()])
+        );
+        assert_eq!(server.join().unwrap().trim(), "GET /api/tags HTTP/1.1");
+    }
+
+    #[test]
+    fn an_empty_list_is_not_an_error() {
+        let (host, server) = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"models\":[]}",
+        );
+        assert_eq!(
+            installed_models_within(&host, Duration::from_secs(2)),
+            Ok(Vec::new())
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_server_without_the_ollama_api_is_an_error() {
+        let (host, server) =
+            serve_once("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let error = installed_models_within(&host, Duration::from_secs(2)).unwrap_err();
+        assert!(error.contains("HTTP 404"), "{error}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_offline_server_and_a_silent_one_both_end_with_a_reason() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = Host {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+        };
+        // Accepts the connection but never answers.
+        let started = std::time::Instant::now();
+        let error = installed_models_within(&host, Duration::from_millis(200)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2), "{error}");
+        assert!(error.contains("read Ollama's reply"), "{error}");
+        drop(listener);
+        let error = installed_models_within(&host, Duration::from_millis(200)).unwrap_err();
+        assert!(error.contains("Cannot reach Ollama"), "{error}");
+    }
 
     #[test]
     fn arguments_resume_a_session() {
