@@ -316,3 +316,239 @@ fn load(id: u64) -> Task<Message> {
         move |result| Message::Work(id, WorkMessage::Loaded(Arc::new(result))),
     )
 }
+
+/// These tests lay the pane out without a window, with iced's own test
+/// simulator. It finds a text by its exact words and clicks its middle, so
+/// a test fails when a control is missing, hidden or sends the wrong thing.
+#[cfg(test)]
+mod tests {
+    use iced_test::simulator;
+
+    use super::*;
+
+    const PANE: u64 = 7;
+    const FOLDER: &str = "/Users/demo/src/demo-api";
+    const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Qwen];
+
+    const LISTING: &str = r#"[
+      {"id":"DEMO-12","title":"Keep rows with a blank date","status":"todo","project":"demo-api",
+       "priority":"high","sensitivity":"normal","approved":true,
+       "description":"The import drops every row whose date is blank.",
+       "acceptance_criteria":["A row with a blank date is imported"]},
+      {"id":"DEMO-9","title":"Stream the export","status":"in_progress","project":"demo-api",
+       "priority":"medium","sensitivity":"normal","approved":true,"claimed_by":"codex"},
+      {"id":"DEMO-7","title":"Document the import format","status":"in_review","project":"demo-api",
+       "priority":"low","sensitivity":"normal","approved":true,"claimed_by":"claude-code"},
+      {"id":"DEMO-14","title":"Reconcile the payroll export","status":"todo","project":"demo-api",
+       "priority":"urgent","sensitivity":"sensitive","approved":true},
+      {"id":"DEMO-16","title":"Try a column diff view","status":"backlog","project":"demo-api",
+       "priority":"low","sensitivity":"normal","approved":false},
+      {"id":"TIDE-3","title":"Show the next low tide","status":"todo","project":"tide-times",
+       "priority":"medium","sensitivity":"normal","approved":true}
+    ]"#;
+
+    /// A pane that holds made-up issues and asked no tracker for them.
+    fn pane() -> WorkPane {
+        WorkPane {
+            directory: Some(String::from(FOLDER)),
+            everything: false,
+            issues: work::parse(LISTING).unwrap_or_default(),
+            error: None,
+            loading: false,
+            selected: None,
+            starting: None,
+        }
+    }
+
+    fn shows(pane: &WorkPane, available: &[Agent], words: &str) -> bool {
+        simulator(pane.view(PANE, available)).find(words).is_ok()
+    }
+
+    /// Clicks the text that reads `words`, gives the pane every message the
+    /// click sent, and returns them.
+    fn click(pane: &mut WorkPane, available: &[Agent], words: &str) -> Vec<WorkMessage> {
+        let mut ui = simulator(pane.view(PANE, available));
+        let clicked = ui.click(words);
+        assert!(clicked.is_ok(), "nothing to click reads {words:?}");
+        let sent: Vec<WorkMessage> = ui
+            .into_messages()
+            .filter_map(|message| match message {
+                Message::Work(PANE, sent) => Some(sent),
+                _ => None,
+            })
+            .collect();
+        for message in &sent {
+            let _ = pane.update(PANE, message.clone());
+        }
+        sent
+    }
+
+    #[test]
+    fn the_list_shows_each_heading_and_the_projects_issues() {
+        let pane = pane();
+        for heading in work::SECTIONS {
+            assert!(shows(&pane, &AGENTS, heading), "no heading {heading}");
+        }
+        for id in ["DEMO-12", "DEMO-9", "DEMO-7", "DEMO-14", "DEMO-16"] {
+            assert!(shows(&pane, &AGENTS, id), "no row for {id}");
+        }
+        assert!(shows(&pane, &AGENTS, "Stream the export"));
+        assert!(shows(&pane, &AGENTS, "urgent · sensitive"));
+        assert!(shows(&pane, &AGENTS, "medium · codex"));
+        // Another project's issue, and details nobody opened.
+        assert!(!shows(&pane, &AGENTS, "TIDE-3"));
+        assert!(!shows(&pane, &AGENTS, "Done when"));
+        assert_eq!(pane.status_note(), "5 open");
+    }
+
+    #[test]
+    fn a_click_on_an_issue_opens_its_details_and_a_second_closes_them() {
+        let mut pane = pane();
+        let sent = click(&mut pane, &AGENTS, "Keep rows with a blank date");
+        assert!(matches!(sent.as_slice(), [WorkMessage::Select(id)] if id == "DEMO-12"));
+        assert!(shows(
+            &pane,
+            &AGENTS,
+            "The import drops every row whose date is blank."
+        ));
+        assert!(shows(&pane, &AGENTS, "Done when"));
+        assert!(shows(
+            &pane,
+            &AGENTS,
+            "•  A row with a blank date is imported"
+        ));
+        // The id is part of the same row, so it opens and closes it too.
+        let _ = click(&mut pane, &AGENTS, "DEMO-12");
+        assert!(!shows(&pane, &AGENTS, "Done when"));
+    }
+
+    #[test]
+    fn a_ready_issue_offers_each_agent_and_a_click_starts_that_one() {
+        let mut pane = pane();
+        let _ = click(&mut pane, &AGENTS, "DEMO-12");
+        for agent in AGENTS {
+            let words = format!("Start with {}", agent.label());
+            assert!(shows(&pane, &AGENTS, &words), "no button {words}");
+        }
+        assert!(!shows(&pane, &AGENTS, "Start with Gemini"));
+        let sent = click(&mut pane, &AGENTS, "Start with Codex");
+        assert!(matches!(
+            sent.as_slice(),
+            [WorkMessage::Start(id, Agent::Codex)] if id == "DEMO-12"
+        ));
+    }
+
+    #[test]
+    fn a_sensitive_issue_offers_only_agents_on_this_machine() {
+        let mut pane = pane();
+        let _ = click(&mut pane, &AGENTS, "DEMO-14");
+        assert!(shows(&pane, &AGENTS, "Start with Qwen Code (local)"));
+        assert!(!shows(&pane, &AGENTS, "Start with Claude Code"));
+        assert!(!shows(&pane, &AGENTS, "Start with Codex"));
+        assert!(shows(
+            &pane,
+            &AGENTS,
+            "Sensitive: offered only to models that run on this Mac."
+        ));
+        let sent = click(&mut pane, &AGENTS, "Start with Qwen Code (local)");
+        assert!(matches!(
+            sent.as_slice(),
+            [WorkMessage::Start(id, Agent::Qwen)] if id == "DEMO-14"
+        ));
+        // With only hosted agents installed there is nothing to start.
+        pane.starting = None;
+        let hosted = [Agent::Claude, Agent::Codex];
+        assert!(!shows(&pane, &hosted, "Start with Claude Code"));
+        assert!(shows(
+            &pane,
+            &hosted,
+            "Sensitive: it may go only to a model on this Mac, and none is installed."
+        ));
+    }
+
+    #[test]
+    fn an_issue_that_is_not_ready_says_why_and_offers_no_start() {
+        let mut pane = pane();
+        let reasons = [
+            (
+                "DEMO-16",
+                "Not approved. Only you approve: krang issue approve DEMO-16",
+            ),
+            ("DEMO-9", "codex is working on it."),
+            (
+                "DEMO-7",
+                "Submitted. Only you accept: krang issue review DEMO-7 --accept",
+            ),
+        ];
+        for (id, why) in reasons {
+            let _ = click(&mut pane, &AGENTS, id);
+            assert!(shows(&pane, &AGENTS, why), "{id} does not say: {why}");
+            for agent in AGENTS {
+                let words = format!("Start with {}", agent.label());
+                assert!(!shows(&pane, &AGENTS, &words), "{id} offers {words}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_project_shows_the_other_projects_and_the_name_goes_back() {
+        let mut pane = pane();
+        let sent = click(&mut pane, &AGENTS, "Every project");
+        assert!(matches!(sent.as_slice(), [WorkMessage::Everything(true)]));
+        assert!(shows(&pane, &AGENTS, "TIDE-3"));
+        assert_eq!(pane.context(), "every project");
+        let sent = click(&mut pane, &AGENTS, "demo-api");
+        assert!(matches!(sent.as_slice(), [WorkMessage::Everything(false)]));
+        assert!(!shows(&pane, &AGENTS, "TIDE-3"));
+        assert_eq!(pane.context(), "demo-api");
+    }
+
+    #[test]
+    fn an_empty_list_and_a_failed_read_each_say_so() {
+        let mut pane = pane();
+        pane.issues.clear();
+        assert!(shows(&pane, &AGENTS, "No open issues here."));
+        let failed = WorkMessage::Loaded(Arc::new(Err(String::from("no such command"))));
+        let _ = pane.update(PANE, failed);
+        assert!(shows(
+            &pane,
+            &AGENTS,
+            "Krang Work did not answer: no such command"
+        ));
+        assert!(!shows(&pane, &AGENTS, "No open issues here."));
+        let sent = click(&mut pane, &AGENTS, "Refresh");
+        assert!(matches!(sent.as_slice(), [WorkMessage::Refresh]));
+        assert_eq!(pane.status_note(), "Loading");
+    }
+
+    /// Draws the pane with an issue open, 820 points wide, and compares
+    /// every pixel with the picture kept in `tests/snapshots`. The file
+    /// name ends in the renderer that drew it. A missing picture is written
+    /// and the test fails, so a person looks at it before it is kept.
+    #[test]
+    #[ignore = "exact pixels: only checked on the Mac that drew the kept pictures"]
+    fn an_open_issue_looks_like_its_kept_picture() {
+        let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+        let count = || std::fs::read_dir(&kept).map_or(0, Iterator::count);
+        let mut pane = pane();
+        let _ = pane.update(PANE, WorkMessage::Select(String::from("DEMO-12")));
+        for (mode, name) in [(style::Mode::Dark, "dark"), (style::Mode::Light, "light")] {
+            let settings = iced_test::core::Settings {
+                default_font: style::ui(),
+                default_text_size: style::default_text_size(),
+                ..Default::default()
+            };
+            let view = pane.view(PANE, &AGENTS);
+            let mut ui = iced_test::Simulator::with_size(settings, (820.0, 600.0), view);
+            let before = count();
+            let same = ui
+                .snapshot(&mode.theme())
+                .and_then(|shot| shot.matches_image(kept.join(format!("work-open-{name}"))));
+            assert!(
+                matches!(same, Ok(true)),
+                "work-open-{name} changed: {same:?}"
+            );
+            assert_eq!(count(), before, "work-open-{name} was new: look at it");
+        }
+    }
+}

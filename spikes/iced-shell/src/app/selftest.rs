@@ -1169,4 +1169,50 @@ mod tests {
         assert_eq!(file[54..66], [3, 2, 1, 6, 5, 4, 9, 8, 7, 0, 0, 0]);
         assert_eq!(file[66..78], [0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0]);
     }
+
+    /// Builds the real window state from a layout, lays the whole window
+    /// out with iced's test simulator, clicks a button in the rail and
+    /// gives the click to the real `update`. Starting the app opens the
+    /// `kd` socket in the state folder, so this runs only when asked, with
+    /// a throwaway folder:
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored whole_window
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn the_whole_window_lays_out_and_a_click_opens_the_palette() {
+        assert!(
+            std::env::var_os("KRANG_STATE_DIR").is_some(),
+            "set KRANG_STATE_DIR to a throwaway folder"
+        );
+        let layout = std::env::temp_dir().join(format!("krang-window-{}.toml", std::process::id()));
+        let source = "title = \"demo-api\"\n[[panes]]\nid = \"work\"\ntype = \"work\"\n\
+                      directory = \"/Users/demo/src/demo-api\"\n";
+        assert!(std::fs::write(&layout, source).is_ok());
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: vec![layout.clone()],
+            fresh: true,
+            selftest: None,
+        });
+        let _ = std::fs::remove_file(&layout);
+
+        let mut ui = iced_test::simulator(app.view());
+        for words in ["demo-api", "Work", "New chat", "Every project", "Refresh"] {
+            assert!(ui.find(words).is_ok(), "the window does not show {words}");
+        }
+        assert!(ui.find("Close the tab").is_err());
+        assert!(ui.click("Add pane").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [Message::Shortcut(Shortcut::Palette)]
+        ));
+        for message in sent {
+            let _ = app.update(message);
+        }
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("Close the tab").is_ok(), "the palette did not open");
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+    }
 }

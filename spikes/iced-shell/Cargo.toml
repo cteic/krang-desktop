@@ -48,3 +48,6 @@ debug = "line-tables-only"
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
 iced_graphics = { path = "vendor/iced_graphics" }
+
+[dev-dependencies]
+iced_test = "0.14.0"

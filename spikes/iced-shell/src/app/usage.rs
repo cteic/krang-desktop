@@ -157,6 +157,12 @@ fn thousands(value: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use iced_test::simulator;
+
+    use crate::chat::Agent;
+    use crate::chat::event::Usage;
+    use crate::shell::ledger::Entry;
+
     use super::*;
 
     #[test]
@@ -173,5 +179,83 @@ mod tests {
         assert_eq!(money(None), "unknown");
         assert_eq!(money(Some(0.0)), "$0");
         assert_eq!(money(Some(1.234)), "$1.23");
+    }
+
+    const NOW: u64 = 1_000_000;
+    const DAY: u64 = 24 * 60 * 60;
+
+    fn entry(age: u64, agent: Agent, cost: Option<f64>, input: u64, output: u64) -> Entry {
+        Entry {
+            at: NOW - age,
+            agent,
+            model: None,
+            directory: None,
+            usage: Usage {
+                cost_usd: cost,
+                input_tokens: Some(input),
+                output_tokens: Some(output),
+            },
+        }
+    }
+
+    /// A pane over made-up turns, with no ledger file read.
+    fn pane(entries: &[Entry]) -> UsagePane {
+        UsagePane {
+            turns: entries.len(),
+            summaries: Window::ALL
+                .iter()
+                .map(|window| (*window, Summary::of(entries, *window, NOW)))
+                .collect(),
+        }
+    }
+
+    /// Whether the pane, laid out by iced's test simulator, holds a text
+    /// that reads exactly `words`.
+    fn shows(pane: &UsagePane, words: &str) -> bool {
+        simulator(pane.view()).find(words).is_ok()
+    }
+
+    #[test]
+    fn a_pane_with_no_turns_says_so_and_draws_no_table() {
+        let pane = pane(&[]);
+        assert!(shows(
+            &pane,
+            "No chat turns yet. Each finished reply in a chat pane is counted here."
+        ));
+        assert!(!shows(&pane, "All time"));
+        assert!(!shows(&pane, "Agent"));
+        assert_eq!(pane.status_note(), "0 turns");
+    }
+
+    #[test]
+    fn a_turn_is_listed_under_each_window_it_falls_in() {
+        let pane = pane(&[entry(3 * DAY, Agent::Codex, None, 1500, 200)]);
+        assert!(!shows(&pane, "Last 24 hours"));
+        assert!(shows(&pane, "Last 7 days"));
+        assert!(shows(&pane, "All time"));
+        for words in ["Agent", "Turns", "In", "Out", "Cost"] {
+            assert!(shows(&pane, words), "no column {words}");
+        }
+        // Codex gives tokens and no price.
+        for words in ["Codex", "1", "1,500", "200", "unknown"] {
+            assert!(shows(&pane, words), "no cell {words}");
+        }
+        assert!(!shows(&pane, "No chat turns yet."));
+        assert_eq!(pane.status_note(), "1 turn");
+    }
+
+    #[test]
+    fn a_window_heading_sums_its_agents() {
+        let pane = pane(&[
+            entry(60, Agent::Claude, Some(0.42), 12_000, 580),
+            entry(120, Agent::Local, Some(0.0), 3_000, 420),
+        ]);
+        for words in ["Claude Code", "12,000", "580", "$0.42"] {
+            assert!(shows(&pane, words), "no cell {words}");
+        }
+        for words in ["Local (text only)", "3,000", "420", "$0"] {
+            assert!(shows(&pane, words), "no cell {words}");
+        }
+        assert!(shows(&pane, "16,000 tokens, $0.42  21% free"));
     }
 }
