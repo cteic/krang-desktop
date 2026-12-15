@@ -230,6 +230,7 @@ pub fn run(options: Options) -> iced::Result {
             }
         })
         .default_font(style::ui())
+        .scale_factor(|_| style::scale(std::env::var("KRANG_SCALE").ok().as_deref()))
         .settings(iced::Settings {
             default_text_size: style::default_text_size(),
             ..iced::Settings::default()

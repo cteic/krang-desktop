@@ -322,6 +322,16 @@ fn mac_shortcut(label: &str) -> String {
     written
 }
 
+/// The scale the window is drawn at, from `KRANG_SCALE`: `2` draws every
+/// point as two pixels, so a picture taken on a plain screen shows what a
+/// Retina screen shows, and `1.15` is a larger interface.
+pub fn scale(setting: Option<&str>) -> f32 {
+    setting
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|scale| (0.5..=4.0).contains(scale))
+        .unwrap_or(1.0)
+}
+
 /// Shortens a title to a number of characters, marking the cut.
 pub fn clip_end(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
@@ -451,6 +461,16 @@ mod tests {
         assert_eq!(mac_shortcut("a+b"), "a+b");
         assert_eq!(mac_shortcut("Enter"), "Enter");
         assert_eq!(mac_shortcut("Cmd+"), "Cmd+");
+    }
+
+    #[test]
+    fn a_scale_is_a_number_within_reason() {
+        assert_eq!(scale(Some("2")), 2.0);
+        assert_eq!(scale(Some(" 1.15 ")), 1.15);
+        assert_eq!(scale(Some("0")), 1.0);
+        assert_eq!(scale(Some("40")), 1.0);
+        assert_eq!(scale(Some("big")), 1.0);
+        assert_eq!(scale(None), 1.0);
     }
 
     #[test]

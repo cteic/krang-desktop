@@ -30,8 +30,15 @@ per widget role, so a different look is a change to that folder alone. The
 terminal's 16 colours come from the same tokens. Tests check that every text
 colour has at least 4.5:1 contrast on each background it is drawn on.
 
-Text is set in Helvetica Neue and Menlo, which macOS ships. The family names
-are two lists in `src/style/mod.rs`.
+Text is set in Inter and JetBrains Mono, which the app carries in
+`assets/fonts` (both under the SIL Open Font License, Version 1.1). The
+family names are two lists in `src/style/mod.rs`, and the type scale, the
+spacing and the rules for colour are in `docs/design-system.md`.
+
+`KRANG_SCALE=2` draws every point as two pixels, so a picture taken on a
+plain screen shows what a Retina screen shows. `KRANG_SCALE=1.15` is a
+larger interface. The window size is counted in scaled points, so a picture
+at scale 2 has twice the pixels of `KRANG_WINDOW_SIZE` each way.
 
 To take these screenshots again, run the `showcase` self-test (see
 `src/app/selftest.rs`) with `KRANG_WINDOW_SIZE=1280x800`, and capture the
