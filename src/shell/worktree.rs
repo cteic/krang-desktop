@@ -5,8 +5,10 @@
 //! branch. `docs/worktree-layout.md` says why they go where they go.
 //! Nothing here can force a removal, on purpose.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -182,6 +184,9 @@ pub struct Plan {
     pub path: PathBuf,
     pub branch: String,
     pub base: String,
+    /// The fetch before it took too long and was stopped, so the base is
+    /// what was on disk.
+    pub fetch_stopped: bool,
 }
 
 /// The folder that holds a project's worktrees, and whether it is the
@@ -282,6 +287,7 @@ fn plan_from(
                 path,
                 branch,
                 base,
+                fetch_stopped: false,
             });
         }
     }
@@ -347,8 +353,10 @@ impl Place {
 
 /// Makes the worktree a session on an issue works in. It fetches first, so
 /// the branch starts from the newest integration branch it can reach. A
-/// failed fetch is not an error: the Mac may be offline. Any other failure
-/// is one, and no session should start in the project's own checkout then.
+/// failed fetch is not an error: the Mac may be offline. Nor is one that
+/// takes over [`FETCH_LIMIT`]: it is stopped, and the plan says so. Any
+/// other failure is one, and no session should start in the project's own
+/// checkout then.
 pub fn start(
     project_dir: &Path,
     issue: &str,
@@ -358,15 +366,44 @@ pub fn start(
     if main_checkout(project_dir).is_err() {
         return Ok(Place::Folder(project_dir.to_path_buf()));
     }
-    let _ = Command::new("git")
+    let fetched = fetch_within(project_dir, FETCH_LIMIT);
+    let mut plan = plan(project_dir, &slug(Some(issue), title), settings)?;
+    plan.fetch_stopped = !fetched;
+    create(&plan)?;
+    Ok(Place::Worktree(plan))
+}
+
+/// How long a fetch may take before a session starts from what is on disk.
+const FETCH_LIMIT: Duration = Duration::from_secs(60);
+
+/// Fetches from `origin`. False when it was still going after `limit` and
+/// was stopped, with whatever it had started, such as `ssh`.
+fn fetch_within(project_dir: &Path, limit: Duration) -> bool {
+    let started = Command::new("git")
         .arg("-C")
         .arg(project_dir)
         .args(["fetch", "--quiet", "--prune", "origin"])
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output();
-    let plan = plan(project_dir, &slug(Some(issue), title), settings)?;
-    create(&plan)?;
-    Ok(Place::Worktree(plan))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    let Ok(mut fetch) = started else {
+        return true;
+    };
+    let end = Instant::now() + limit;
+    while Instant::now() < end {
+        if !matches!(fetch.try_wait(), Ok(None)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Ok(group) = i32::try_from(fetch.id()) {
+        crate::chat::runner::stop_group(group);
+    }
+    let _ = fetch.wait();
+    false
 }
 
 /// One working folder of a repository, as git lists it.
@@ -631,6 +668,26 @@ mod tests {
         assert_eq!(long, "cte-9-a-very-long-title-that-keeps-going");
         assert!(format!("feat/{long}-99").len() <= BRANCH_LIMIT);
         assert_eq!(slug(None, &"x".repeat(80)).len(), 42);
+    }
+
+    #[test]
+    fn a_fetch_that_hangs_is_stopped_and_one_that_fails_is_not_waited_for() {
+        let dir = scratch("hang");
+        let plan = session(&dir);
+        let remote = [
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://demo@example.invalid/demo",
+        ];
+        run(&plan.repo, &remote);
+        // Run in place of `ssh`, so nothing reaches for a network.
+        run(&plan.repo, &["config", "core.sshCommand", "sleep 30; true"]);
+        let started = Instant::now();
+        assert!(!fetch_within(&plan.repo, Duration::from_millis(400)));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        run(&plan.repo, &["config", "core.sshCommand", "false"]);
+        assert!(fetch_within(&plan.repo, Duration::from_secs(20)));
     }
 
     #[test]

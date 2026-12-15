@@ -305,3 +305,45 @@ fn a_damaged_file_that_cannot_be_moved_is_not_saved_over() {
     let told = app.notice.as_ref().map(|(_, told)| told.clone());
     assert!(told.is_some_and(|told| told.contains("Nothing is saved")));
 }
+
+#[test]
+fn a_work_pane_is_free_again_when_a_start_comes_to_nothing() {
+    // A notice goes after a time, so it needs a clock to run on.
+    let timers = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let _timers = timers.enter();
+    let folder = Folder::new("start");
+    let mut app = folder.boot();
+    let (id, _unrun) = app.create_pane(PaneSpec {
+        title: None,
+        kind: PaneKind::Work {
+            directory: None,
+            everything: true,
+        },
+    });
+    let listing = r#"[{"id":"DEMO-1","title":"Keep blank dates","status":"todo",
+        "sensitivity":"sensitive","approved":true}]"#;
+    let busy = |app: &App| match app.panes.get(&id).map(|pane| &pane.body) {
+        Some(Body::Work(work)) => work.is_starting(),
+        _ => panic!("no work pane"),
+    };
+    let list = |text: &str| WorkMessage::Loaded(Arc::new(crate::work::parse(text)));
+    // A hosted agent may not have it.
+    let _ = app.work(id, list(listing));
+    let _ = app.work(id, WorkMessage::Start("DEMO-1".into(), Agent::Claude));
+    assert!(!busy(&app));
+    // The issue leaves the list while its worktree is made.
+    if let Some(Body::Work(work)) = app.panes.get_mut(&id).map(|pane| &mut pane.body) {
+        let _ = work.update(id, WorkMessage::Start("DEMO-1".into(), Agent::Local));
+    }
+    assert!(busy(&app));
+    let _ = app.work(id, list("[]"));
+    let place = worktree::Place::Folder(PathBuf::from("/tmp/demo-1"));
+    let placed = WorkMessage::Placed("DEMO-1".into(), Agent::Local, Arc::new(Ok(place)));
+    let _ = app.work(id, placed);
+    assert!(!busy(&app));
+    let told = app.notice.as_ref().map(|(_, told)| told.as_str());
+    assert!(told.is_some_and(|told| told.contains("/tmp/demo-1")));
+}

@@ -1100,11 +1100,22 @@ impl App {
             }
         };
         let (Some(issue), project) = (pane.issue(&issue).cloned(), pane.directory.clone()) else {
-            return Task::none();
+            // The list was read again while the worktree was made.
+            pane.not_starting();
+            let made =
+                place.and_then(|place| Some(place.as_ref().as_ref().ok()?.path().to_owned()));
+            return self.say(match made {
+                Some(path) => format!(
+                    "{issue} is no longer on the list, so no chat opened. Its folder is {}",
+                    path.display()
+                ),
+                None => format!("{issue} is no longer on the list"),
+            });
         };
         let _ = pane.update(id, message);
         // Checked on both steps: the list a button came from may be stale.
         if !crate::work::agents_for(&issue, &self.available).contains(&agent) {
+            pane.not_starting();
             return self.say(format!("{} may not be given {}", agent.label(), issue.id));
         }
         let Some(place) = place else {
@@ -1167,6 +1178,10 @@ impl App {
                 iced::widget::text_editor::Content::with_text(&crate::work::brief(&issue, agent));
         }
         let told = match &place {
+            worktree::Place::Worktree(plan) if plan.fetch_stopped => self.say(format!(
+                "{} works on branch {}, from what was on disk: the fetch took over a minute and was stopped",
+                issue.id, plan.branch
+            )),
             worktree::Place::Worktree(plan) => {
                 self.say(format!("{} works on branch {}", issue.id, plan.branch))
             }

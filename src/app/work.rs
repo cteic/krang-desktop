@@ -123,7 +123,7 @@ impl WorkPane {
             // `App::work`.
             WorkMessage::Start(issue, _) => self.starting = Some(issue),
             WorkMessage::Placed(issue, agent, place) => {
-                self.starting = None;
+                self.not_starting();
                 if let Ok(place) = &*place {
                     self.plan.started(&issue, agent, place);
                 }
@@ -131,6 +131,16 @@ impl WorkPane {
             WorkMessage::Plan(message) => self.plan.update(message, &self.issues),
         }
         Task::none()
+    }
+
+    #[cfg(test)]
+    pub fn is_starting(&self) -> bool {
+        self.starting.is_some()
+    }
+
+    /// No worktree is being made any more, whether or not one was.
+    pub fn not_starting(&mut self) {
+        self.starting = None;
     }
 
     pub fn status_note(&self) -> String {
