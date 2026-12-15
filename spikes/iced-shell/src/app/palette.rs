@@ -29,7 +29,7 @@ pub enum Command {
     OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 32] = [
+pub const COMMANDS: [(Command, &str); 34] = [
     (Command::OpenProject, "Open a project"),
     (
         Command::Add(NewPane::Terminal, false),
@@ -54,6 +54,10 @@ pub const COMMANDS: [(Command, &str); 32] = [
     (
         Command::Add(NewPane::Chat(Agent::Gemini), false),
         "Add a Gemini chat pane on the right",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::Antigravity), false),
+        "Add an Antigravity chat pane on the right",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Qwen), false),
@@ -87,6 +91,10 @@ pub const COMMANDS: [(Command, &str); 32] = [
     (
         Command::Add(NewPane::Chat(Agent::Gemini), true),
         "Add a Gemini chat pane below",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::Antigravity), true),
+        "Add an Antigravity chat pane below",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Qwen), true),

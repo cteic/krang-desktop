@@ -215,14 +215,24 @@ impl ChatPane {
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
+        let mut args = self.agent.args(&request);
+        // An agent that takes the prompt as an argument gets nothing typed
+        // on standard input.
+        let typed = match self.agent.prompt_arg(&prompt) {
+            Some(arg) => {
+                args.push(arg);
+                String::new()
+            }
+            None => prompt,
+        };
         match runner::start(
             self.agent,
             runner::Launch {
-                args: self.agent.args(&request),
+                args,
                 env: kd.map(|(_, env)| env).unwrap_or_default(),
             },
             directory.as_deref(),
-            prompt,
+            typed,
             pane,
             run,
             sender.clone(),
@@ -558,10 +568,10 @@ mod tests {
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Gemini);
         pane.next_agent();
-        assert_eq!(pane.agent, Agent::Qwen);
+        assert_eq!(pane.agent, Agent::Antigravity);
         pane.transcript.send(String::from("hi"));
         pane.next_agent();
-        assert_eq!(pane.agent, Agent::Qwen);
+        assert_eq!(pane.agent, Agent::Antigravity);
     }
 
     #[test]
