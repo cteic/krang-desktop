@@ -1,5 +1,6 @@
 //! The Markdown editor pane over a vault.
 
+pub mod disk;
 pub mod history;
 pub mod tree;
 
@@ -62,6 +63,10 @@ pub enum EditorMessage {
     PropertyDraft(String, String),
     PropertySubmit(String),
     Autosave(u64),
+    /// The file changed on disk under unsaved edits: write the edits.
+    KeepMine,
+    /// The same, but read the file and drop the edits.
+    TakeDisk,
 }
 
 struct Find {
@@ -89,6 +94,9 @@ pub struct EditorPane {
     pub content: text_editor::Content,
     pub error: Option<String>,
     pub dirty: bool,
+    /// The open file's text as this pane last read or wrote it.
+    disk: Option<String>,
+    conflict: Option<disk::Conflict>,
     preview: markdown::Content,
     preview_stale: bool,
     front: Frontmatter,
@@ -126,6 +134,8 @@ impl EditorPane {
             content: text_editor::Content::new(),
             error: None,
             dirty: false,
+            disk: None,
+            conflict: None,
             preview: markdown::Content::new(),
             preview_stale: false,
             front: Frontmatter::default(),
@@ -198,10 +208,11 @@ impl EditorPane {
         self.rows = tree::rows(index, &self.expanded);
     }
 
-    /// Opens a note by its path in the vault.
+    /// Opens a note by its path in the vault. Edits that could not be saved
+    /// keep their file open, because opening another would lose them.
     pub fn open(&mut self, path: &str) -> Task<Message> {
-        if self.dirty {
-            self.save_now();
+        if self.dirty && self.save_now().is_none() {
+            return Task::none();
         }
         match std::fs::read_to_string(self.absolute(path)) {
             Ok(text) => {
@@ -213,12 +224,14 @@ impl EditorPane {
                 self.path = Some(path.to_string());
                 self.error = None;
                 self.dirty = false;
+                self.conflict = None;
                 self.history = History::default();
                 self.group_before = None;
                 self.find = None;
                 self.completion = None;
                 self.preview_stale = true;
                 self.refresh_preview(&text);
+                self.disk = Some(text);
             }
             Err(error) => self.error = Some(format!("Could not open {path}: {error}")),
         }
@@ -229,26 +242,6 @@ impl EditorPane {
         if self.mode != EditorMode::Edit && self.preview_stale {
             self.preview = markdown::Content::parse(&preview_source(text));
             self.preview_stale = false;
-        }
-    }
-
-    /// Writes the note. Returns the saved text so the vault index can take it.
-    pub fn save_now(&mut self) -> Option<(String, String)> {
-        self.close_group();
-        let path = self.path.clone()?;
-        let text = note_text(&self.content);
-        match std::fs::write(self.absolute(&path), &text) {
-            Ok(()) => {
-                self.dirty = false;
-                self.size = text.len();
-                self.front = frontmatter::parse(&text);
-                self.refresh_preview(&text);
-                Some((path, text))
-            }
-            Err(error) => {
-                self.error = Some(format!("Could not save {path}: {error}"));
-                None
-            }
         }
     }
 
@@ -280,7 +273,8 @@ impl EditorPane {
         }
         self.generation += 1;
         let generation = self.generation;
-        Task::perform(tokio::time::sleep(AUTOSAVE_AFTER), move |()| {
+        let pause = async { tokio::time::sleep(AUTOSAVE_AFTER).await };
+        Task::perform(pause, move |()| {
             Message::Editor(id, EditorMessage::Autosave(generation))
         })
     }
@@ -367,7 +361,7 @@ impl EditorPane {
         });
     }
 
-    fn set_mode(&mut self, mode: EditorMode) {
+    pub fn set_mode(&mut self, mode: EditorMode) {
         self.mode = mode;
         self.preview_stale = true;
         let text = note_text(&self.content);
@@ -619,6 +613,14 @@ impl EditorPane {
                 if generation == self.generation && self.dirty {
                     saved = self.save_now();
                 }
+                Task::none()
+            }
+            EditorMessage::KeepMine => {
+                saved = self.keep_mine();
+                Task::none()
+            }
+            EditorMessage::TakeDisk => {
+                saved = self.take_disk();
                 Task::none()
             }
         };
@@ -1083,7 +1085,7 @@ impl EditorPane {
         };
         // A note's properties sit above both halves of a split, so they
         // keep the pane's full width.
-        let mut content = column![modes];
+        let mut content = column![modes].push(self.conflict_view(id));
         if self.mode != EditorMode::Preview
             && let Some(properties) = self.properties_view(id, focused)
         {
@@ -1259,4 +1261,25 @@ fn find_attachment(root: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+impl EditorPane {
+    /// The words of the rendered paragraphs. The test simulator finds no
+    /// text inside one, so a test reads what the pane would draw.
+    fn rendered(&self) -> String {
+        let style = style::prose(Mode::Dark, true, size::BODY).style;
+        let paragraphs = self.preview.items().iter().filter_map(|item| match item {
+            markdown::Item::Paragraph(text) => Some(text.spans(style)),
+            _ => None,
+        });
+        paragraphs
+            .flat_map(|spans| {
+                spans
+                    .iter()
+                    .map(|span| span.text.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
 }
