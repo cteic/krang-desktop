@@ -347,6 +347,11 @@ impl ChatPane {
             None => String::from("~"),
         };
         let may = match (self.agent.has_tools(), self.mode) {
+            // Antigravity has no read-only mode. Its plan mode is the
+            // nearest, and it writes its plan to a file of its own.
+            (true, Mode::ReadOnly) if self.agent == Agent::Antigravity => {
+                "It plans before it acts and asks before changing this folder. It may write a plan file of its own."
+            }
             (false, _) => "It answers in text and cannot touch your files.",
             (true, Mode::ReadOnly) => "It can read this folder. It cannot change anything yet.",
             (true, Mode::Edit) => "It can read and edit files in this folder.",
