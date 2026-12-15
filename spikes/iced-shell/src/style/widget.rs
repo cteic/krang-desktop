@@ -12,7 +12,7 @@ use iced::widget::{
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Theme, Vector};
 
 use super::tokens::{Mode, Tokens, mix, readable, tokens};
-use super::{measure, mono, radius, size, space, ui};
+use super::{leading, measure, mono, radius, size, space, ui, ui_strong};
 
 fn outline(color: Color, radius: f32) -> Border {
     Border {
@@ -636,6 +636,45 @@ pub fn prose(mode: Mode, focused: bool, text_size: f32) -> markdown::Settings {
         spacing: space::XL.into(),
         style,
     }
+}
+
+/// A paragraph of rendered Markdown, with room between its lines. iced
+/// sets a paragraph at 1.3, which is a label's line height.
+pub fn paragraph<'a, Message: 'a>(
+    settings: markdown::Settings,
+    words: &markdown::Text,
+    on_link: fn(markdown::Uri) -> Message,
+) -> Element<'a, Message> {
+    iced::widget::rich_text(words.spans(settings.style))
+        .size(settings.text_size)
+        .line_height(leading::PROSE)
+        .on_link_click(on_link)
+        .into()
+}
+
+/// A heading of rendered Markdown, in the strong weight. iced draws a
+/// heading in the plain weight and tells it from prose by size alone.
+pub fn heading<'a, Message: 'a>(
+    settings: markdown::Settings,
+    level: &markdown::HeadingLevel,
+    words: &markdown::Text,
+    index: usize,
+    on_link: fn(markdown::Uri) -> Message,
+) -> Element<'a, Message> {
+    let size = match level {
+        markdown::HeadingLevel::H1 => settings.h1_size,
+        markdown::HeadingLevel::H2 => settings.h2_size,
+        _ => settings.h3_size,
+    };
+    container(
+        iced::widget::rich_text(words.spans(settings.style))
+            .size(size)
+            .font(ui_strong())
+            .line_height(leading::DISPLAY)
+            .on_link_click(on_link),
+    )
+    .padding(Padding::default().top(if index > 0 { space::M } else { space::NONE }))
+    .into()
 }
 
 /// The syntax colours the editor draws Markdown source with.

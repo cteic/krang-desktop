@@ -18,38 +18,44 @@ use iced::advanced::graphics::text::cosmic_text::fontdb;
 use iced::font::{Family, Weight};
 use iced::{Font, Pixels};
 
-/// Text sizes in pixels.
+/// Text sizes in pixels. Six steps and no others: 11, 12, 13, 15, 17, 22.
+/// Whole numbers only, so a glyph is never scaled to a half pixel on a
+/// screen with one pixel a point. See `docs/design-system.md`.
 pub mod size {
-    /// Body text and controls.
-    pub const BODY: f32 = 15.0;
-    /// Secondary rows: the panes listed under a tab, results, properties.
-    pub const LABEL: f32 = 14.0;
+    /// Controls and the names in the rail.
+    pub const BODY: f32 = 13.0;
+    /// Rows: the panes listed under a tab, results, properties.
+    pub const LABEL: f32 = 13.0;
     /// Metadata: status lines, counts, shortcut hints.
-    pub const META: f32 = 13.0;
-    /// What an agent wrote, set a little larger to be read.
-    pub const PROSE: f32 = 16.5;
+    pub const META: f32 = 12.0;
+    /// What an agent wrote and what the person asked: text to be read.
+    pub const PROSE: f32 = 15.0;
     /// What the person asked.
-    pub const ASK: f32 = 19.0;
+    pub const ASK: f32 = PROSE;
     /// The query typed into an overlay panel.
-    pub const QUERY: f32 = 18.0;
-    /// Headings in rendered Markdown, largest first.
-    pub const TITLE: f32 = 24.0;
-    pub const SUBTITLE: f32 = 20.0;
-    pub const HEADING: f32 = 17.0;
+    pub const QUERY: f32 = 17.0;
+    /// Headings in rendered Markdown, largest first. The third is the size
+    /// of the prose and differs from it by weight.
+    pub const TITLE: f32 = 22.0;
+    pub const SUBTITLE: f32 = 17.0;
+    pub const HEADING: f32 = 15.0;
     /// Terminal cells and code.
     pub const MONO: f32 = 13.0;
     /// A glyph that stands in for an icon.
-    pub const GLYPH: f32 = 14.0;
+    pub const GLYPH: f32 = 15.0;
     /// The tag for a file's kind, small beside the name it marks.
     pub const TAG: f32 = 11.0;
 }
 
-/// Line heights, as a multiple of the text size.
+/// Line heights, as a multiple of the text size. Text that names none gets
+/// 1.3 from iced, which suits a single line of a label.
 pub mod leading {
     /// A glyph centred in a square control.
     pub const GLYPH: f32 = 1.0;
-    /// A line that is set large, such as what the person asked.
+    /// A line that is set large, such as a heading.
     pub const DISPLAY: f32 = 1.35;
+    /// Paragraphs: 24 pixels a line at the prose size.
+    pub const PROSE: f32 = 1.6;
     /// Terminal rows, set open so long output is easy to follow by eye.
     pub const TERMINAL: f32 = 1.5;
 }

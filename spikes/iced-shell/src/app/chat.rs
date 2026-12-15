@@ -420,7 +420,7 @@ impl ChatPane {
                 container(
                     text(said.as_str())
                         .size(size::PROSE)
-                        .line_height(style::leading::DISPLAY)
+                        .line_height(style::leading::PROSE)
                 )
                 .padding(Padding::from([space::L, space::XXL]))
                 .width(Length::FillPortion(5))
@@ -759,6 +759,24 @@ struct ProseViewer;
 impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
     fn on_link_click(url: markdown::Uri) -> ChatMessage {
         ChatMessage::Link(url)
+    }
+
+    fn paragraph(
+        &self,
+        settings: markdown::Settings,
+        text: &markdown::Text,
+    ) -> Element<'a, ChatMessage> {
+        style::paragraph(settings, text, ChatMessage::Link)
+    }
+
+    fn heading(
+        &self,
+        settings: markdown::Settings,
+        level: &'a markdown::HeadingLevel,
+        text: &'a markdown::Text,
+        index: usize,
+    ) -> Element<'a, ChatMessage> {
+        style::heading(settings, level, text, index, ChatMessage::Link)
     }
 
     fn code_block(
