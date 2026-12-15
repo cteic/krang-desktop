@@ -138,6 +138,8 @@ const LARGEST: &str = "20000000";
 /// used because they can hold the host or the link.
 fn reason(code: Option<i32>) -> String {
     String::from(match code {
+        // A redirect to an address that is not https is not followed.
+        Some(1) => "the link led to an address that is not https",
         Some(6) => "the host was not found",
         Some(7) => "could not connect",
         Some(22) => "the server refused the link",
