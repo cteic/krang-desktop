@@ -620,6 +620,9 @@ screen recording permission.
   the usage pane at its top, at its subscriptions and at its end.
   palette, the work pane, an open issue, a chat started from an issue, and
   the dashboard.
+- The worklog scene fetches a made-up calendar from a local file, as it
+  would a private link, so it runs longer than the others.
+- `KRANG_VISUAL_ONLY=worklog scripts/visual-check.sh` draws one scene.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
 - Keep the pointer off the window while it runs: a row under the pointer
@@ -719,6 +722,34 @@ KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
 
 Not wired yet: nothing writes Claude Code's limits or the limit hits while
 a chat runs. `spend::history::record` and `record_hit` are there for it.
+
+## The worklog
+
+The third always-on tab, under Dashboard and Usage in the rail. It tracks
+your hours by project, shows the day's calendar and lets you plan around
+it. `type = "worklog"` in a layout adds one as a pane.
+[docs/worklog.md](docs/worklog.md) has the detail.
+
+| Part | What it does | Where it is kept |
+| --- | --- | --- |
+| Timer | Start and Stop on a project, one at a time, right after a restart | `worklog.jsonl` |
+| Entries | Add, correct or delete an entry on any day | `worklog.jsonl`, one line per change |
+| Hours | Today, this week from Monday, and each project | Summed from the entries |
+| Calendar | The day's events from a private `.ics` link, read only | `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
+| Plan | A click on a free time plans an hour. Done makes it an entry | `worklog.jsonl` |
+
+- Hours come only from what you start, stop or type. Agent chat turns are
+  listed apart as a count and are never added.
+- Nothing is rewritten: a correction or a deletion is a new line, and the
+  earlier one stays in the file.
+- A calendar's link is a secret. The app shows the calendar's name only,
+  and gives the link to `curl` on standard input.
+- Nothing is written to any calendar. Planned blocks are local.
+- The viewer reads daily and weekly repeats. Any other repeat shows its
+  first time only, and a time in a zone other than the Mac's own is not
+  converted. The tab counts both under the day.
+- `KRANG_NOW`, in seconds since 1970, sets the tab's clock for tests and
+  pictures. `KRANG_SELFTEST_SHOW=worklog` goes to the tab.
 
 ## kd: drive the app from a terminal pane
 

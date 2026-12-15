@@ -1182,3 +1182,78 @@ Unverified, and it matters:
 - The dashboard has only been drawn with a made-up briefing.
 - Attachments by drag and by paste, and completion after `@`, are not
   built. A stale provider session after reopening a chat is not handled.
+
+## 2026-12-15: the worklog tab
+
+A third always-on tab: a timer and hours by project, the day's calendar
+from a private `.ics` link, and planned blocks on the same timeline. It
+was built with made-up entries and a made-up calendar only. No real
+calendar was fetched and no real worklog was read.
+
+### Measured
+
+| What | Result | How |
+| --- | --- | --- |
+| A day of a 5,000 event feed, 1,000 repeating, 806 kB | read in 45 ms, day worked out in 3.5 ms | a throwaway test in a debug build, load average over 40 |
+| The same before events were indexed by id | 255 ms for the day | the same test |
+| A local file fetched through `/usr/bin/curl` 8.7.1 | exit 0, the file's text | `--config -` with the link on standard input |
+| A missing local file | exit 37, shown as "the file could not be read" | the same |
+| An `http://` link | exit 1, refused before any connection | `--proto =https,file` |
+| Pictures of the window | the two scenes with no rail unchanged to 0.000%, every scene with a rail changed by 0.12% to 0.83% | `scripts/visual-check.sh` with the new rail row |
+| The pictures kept after that | 28 of 28 matched on a second run | `scripts/visual-check.sh` with a debug build |
+| Tests | 481 pass with the one below left out, 40 of them new | `cargo test --lib -- --skip an_offline_server` |
+
+The rail has one more row, so every kept picture that shows the rail was
+drawn again. Each was looked at only as far as the rail.
+
+### Judgement, not measurement
+
+- One file of whole records, where the newest line for an id wins, over a
+  file that is rewritten. It keeps every correction and needs no lock for
+  one writer.
+- Two tracks on the timeline, calendar and own hours, so a plan never
+  hides an event. Events that overlap share their track's width.
+- The timeline starts at 07:00 unless something is earlier. **From
+  midnight** shows the rest.
+- The week starts on Monday.
+- A calendar is fetched when its copy is 15 minutes old.
+- Agent work is shown as a count of turns. The ledger has when a turn
+  ended and no length, so "agents ran for 1 h 20 min" cannot be said.
+
+### Got wrong, first try
+
+- The first commit was 553 lines. The limit is 400, so the local history
+  was made again in smaller slices before anything else was built on it.
+- A slice that added the timeline's layout rules before its view left a
+  kind of block that nothing made yet, and the linter refused it. The
+  rules now come first as a module only the tests use, and the view
+  follows.
+- An event's time zone was written at the end of its second line, where a
+  narrow block cut it off. It now comes straight after the times, and
+  pointing at any block shows its words whole.
+- The TOML parser quotes the line it stops at. With a link in
+  `settings.toml`, four readers that were already there would have shown
+  that line in the window. They now hide every link.
+- Working out a day compared every event with every other. It was found
+  only because the large feed was timed.
+
+### Not verified
+
+- No `https://` fetch has ever succeeded here. Only a local file was
+  fetched, and `http://` was seen refused. The owner's first Refresh on a
+  real link is the first real fetch.
+- The steps in `docs/worklog.md` for finding the link in Google, Proton
+  and Reclaim are from memory of their help pages. None was clicked.
+- A real feed from any of the three. The reader follows RFC 5545 and was
+  fed only text written for the tests.
+- Summer time. The Mac's own zone is asked through `mktime`, and the tests
+  use fixed offsets, so no test crosses a clock change.
+- No person has clicked a free slot, typed in the form or pointed at a
+  block. The simulator did each.
+- `chat::local::tests::an_offline_server_and_a_silent_one_both_end_with_a_reason`
+  failed in every full test run on this loaded Mac: six of six. It passed
+  each time it ran alone, and it still failed with the 40 new tests left
+  out. Its file was not touched. It was not run on the commit before this
+  work.
+- Two copies of the app writing the worklog at once can give two records
+  one id.
