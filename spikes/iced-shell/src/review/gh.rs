@@ -217,4 +217,30 @@ mod tests {
         .await;
         assert!(missing.is_err_and(|error| error.starts_with("start /nowhere/gh: ")));
     }
+
+    /// A read of a real repository, for a person to run by hand:
+    /// `KRANG_REVIEW_LIVE=owner/name cargo test live_ -- --ignored --nocapture`.
+    /// It prints counts and times only, never a title or a comment.
+    #[tokio::test]
+    #[ignore = "asks GitHub: run it by hand with KRANG_REVIEW_LIVE=owner/name"]
+    async fn live_repository_reads_every_page() {
+        let named = std::env::var("KRANG_REVIEW_LIVE").unwrap_or_default();
+        let (owner, name) = named.split_once('/').unwrap_or(("", ""));
+        let path = crate::chat::runner::agent_path(dirs::home_dir().as_deref(), Some(&path()));
+        let program = program(None, &path).unwrap_or_else(|| panic!("gh is not installed"));
+        let started = std::time::Instant::now();
+        let listing = fetch(&program, &path, &repo(owner, name)).await;
+        let listing = listing.unwrap_or_else(|error| panic!("{error}"));
+        let threads: usize = listing.pulls.iter().map(|pull| pull.threads.len()).sum();
+        let stacked = crate::review::rules::stacked(&listing.pulls);
+        let deepest = stacked.iter().map(|row| row.depth).max().unwrap_or(0);
+        println!(
+            "{} open, {} read, {threads} threads, deepest stack {}, {:.1} s",
+            listing.total,
+            listing.pulls.len(),
+            deepest + 1,
+            started.elapsed().as_secs_f32()
+        );
+        assert_eq!(stacked.len(), listing.pulls.len());
+    }
 }

@@ -377,4 +377,24 @@ pub(crate) mod tests {
         );
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// A read of a real checkout, for a person to run by hand:
+    /// `KRANG_REVIEW_LIVE_FOLDER=/path cargo test live_ -- --ignored --nocapture`.
+    /// It prints counts and a time only, never a branch name.
+    #[test]
+    #[ignore = "reads a real checkout: run it by hand with KRANG_REVIEW_LIVE_FOLDER"]
+    fn live_checkout_lists_its_branches() {
+        let folder = std::env::var("KRANG_REVIEW_LIVE_FOLDER").unwrap_or_default();
+        let started = std::time::Instant::now();
+        let found = branches(Path::new(&folder)).unwrap_or_else(|error| panic!("{error}"));
+        let trees = found
+            .iter()
+            .filter(|branch| branch.worktree.is_some())
+            .count();
+        println!(
+            "{} branches ahead or unsaved, {trees} checked out, {:.1} s",
+            found.len(),
+            started.elapsed().as_secs_f32()
+        );
+    }
 }
