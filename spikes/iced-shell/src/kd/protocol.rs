@@ -65,6 +65,10 @@ pub enum Command {
     Panes,
     /// List the window's other open chats and the state of each.
     Sessions,
+    /// Leave a short note for another chat in this window, named by its
+    /// id from `sessions`. The note waits there as a card. Only the
+    /// person's Send on the card passes it to that chat's agent.
+    Note { to: String, text: String },
     /// Ask the person whether an agent may make one tool call. Only the
     /// asking pane's own Allow once button answers yes. `id` is the agent's
     /// id for the tool call.
@@ -258,6 +262,11 @@ pub fn decode_request(line: &[u8]) -> Result<Request, String> {
             .as_deref()
             .is_none_or(|text| text_is_plain(text) && text.chars().count() <= MAX_TITLE_CHARS),
         Command::Panes | Command::Sessions => true,
+        // A note may hold new lines. Its length is checked where the
+        // reason can be told, see `chat::note::check`.
+        Command::Note { to, text } => {
+            text_is_plain(to) && text.chars().all(|c| c == '\n' || !c.is_control())
+        }
         // A command to approve may hold new lines. The pane draws every
         // control character as text, see `chat::permit::visible`.
         Command::Permit { tool, id, .. } => text_is_plain(tool) && text_is_plain(id),
@@ -324,6 +333,10 @@ mod tests {
             Command::Title { text: None },
             Command::Panes,
             Command::Sessions,
+            Command::Note {
+                to: String::from("p4"),
+                text: String::from("The reader is ported.\nNext is the writer."),
+            },
             Command::Permit {
                 tool: String::from("Bash"),
                 input: serde_json::json!({ "command": "cat <<EOF\nhi\nEOF" }),

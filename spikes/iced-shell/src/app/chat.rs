@@ -22,6 +22,7 @@ use super::{Message, scroll};
 
 mod asking;
 mod choosing;
+mod noting;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -57,6 +58,10 @@ pub enum ChatMessage {
         number: u64,
         allow: bool,
     },
+    /// Send on a note's card: pass the note numbered so to this agent.
+    NoteSend(u64),
+    /// Dismiss on a note's card: drop it, and the agent never sees it.
+    NoteDismiss(u64),
 }
 
 struct Run {
@@ -103,6 +108,12 @@ pub struct ChatPane {
     /// What the agent has asked to do and the person has not answered.
     /// Never saved: a request does not outlive its turn.
     permits: Queue<ToolCall>,
+    /// Notes from other chats that wait for the person. Never saved, and
+    /// never sent to the agent until the person presses Send on one.
+    notes: Vec<crate::chat::note::Note>,
+    note_numbers: u64,
+    /// The person set this chat to take no notes. Not saved.
+    pub(super) refuses_notes: bool,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -157,6 +168,9 @@ impl ChatPane {
             run: None,
             rendered: Vec::new(),
             permits: Queue::default(),
+            notes: Vec::new(),
+            note_numbers: 0,
+            refuses_notes: false,
         };
         pane.refresh();
         pane
@@ -388,6 +402,18 @@ impl ChatPane {
             return;
         }
         self.draft = text_editor::Content::new();
+        self.send_prompt(prompt, pane, run, kd, sender);
+    }
+
+    /// Starts a turn on `prompt`. The message box is left as it is.
+    fn send_prompt(
+        &mut self,
+        prompt: String,
+        pane: u64,
+        run: u64,
+        kd: Option<(crate::chat::KdLink, Vec<(String, String)>)>,
+        sender: &tokio::sync::mpsc::UnboundedSender<RunEvent>,
+    ) {
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
@@ -909,6 +935,7 @@ impl ChatPane {
             }
             items = items.push(next);
         }
+        items = items.extend(self.notes_view());
 
         let notice = |words: String| {
             container(text(words).size(size::LABEL))

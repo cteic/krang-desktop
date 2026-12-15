@@ -35,6 +35,7 @@ use iced::{Element, Length, Padding, Size, Subscription, Task, Theme, keyboard, 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::chat::handoff;
+use crate::chat::note;
 use crate::chat::runner::RunEvent;
 use crate::chat::state;
 use crate::files::kind::{Kind, Opens};
@@ -1496,6 +1497,17 @@ impl App {
                     .map_or_else(|error| Response::err(error.to_string()), Response::data);
                 return (response, Task::none());
             }
+            kd::Command::Note { to, text } => {
+                let to = kd::parse_pane_name(&to);
+                let response = match self.leave_note(Some(pane), to, &text) {
+                    Ok(()) => Response::data(serde_json::json!({
+                        "note": "waiting",
+                        "message": "The note waits in that chat as a card. Its agent sees it only if the person sends it on.",
+                    })),
+                    Err(refusal) => Response::err(refusal.reason()),
+                };
+                return (response, Task::none());
+            }
             // `Message::Tool` hands a request to its chat pane before it
             // gets here. Nothing in this function may answer one.
             kd::Command::Permit { .. } => {
@@ -1799,6 +1811,53 @@ impl App {
             }
         }
         sessions::Board::new(rows)
+    }
+
+    /// Leaves a note in the chat in pane `to`, where it waits as a card
+    /// for the person. `from` is the pane whose agent or shell wrote it,
+    /// or None when the person did. Nothing is started and no agent is
+    /// told. `chat::note::check` has the rules.
+    fn leave_note(
+        &mut self,
+        from: Option<u64>,
+        to: Option<u64>,
+        text: &str,
+    ) -> Result<(), note::Refusal> {
+        let here = crate::chat::harness::runs_on_this_machine;
+        let title = |id: u64| self.pane_title(id).unwrap_or_default();
+        let sender = from.map(|id| match self.panes.get(&id).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) => {
+                let (title, agent) = (title(id), chat.agent);
+                (chat.party(here), note::Sender::Chat { title, agent })
+            }
+            // A terminal may run any program, so it counts as hosted.
+            _ => {
+                let party = note::Party {
+                    local_only: false,
+                    hosted: true,
+                };
+                (party, note::Sender::Terminal { title: title(id) })
+            }
+        });
+        if from.is_some() && from == to {
+            return Err(note::Refusal::Itself);
+        }
+        let looking = to.is_some_and(|id| self.looking_at(id));
+        let chat = to.and_then(
+            |id| match self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+                Some(Body::Chat(chat)) => Some(chat),
+                _ => None,
+            },
+        );
+        let receiver = chat.as_ref().map(|chat| chat.receiver(here));
+        let party = sender.as_ref().map(|(party, _)| *party);
+        let text = note::check(text, party, receiver)?;
+        let Some(chat) = chat else {
+            return Err(note::Refusal::NoSuchChat);
+        };
+        chat.hold_note(sender.map_or(note::Sender::Person, |(_, from)| from), text);
+        chat.unread |= !looking;
+        Ok(())
     }
 
     /// Brings a pane's tab to the front and gives the pane the keyboard.
@@ -2772,14 +2831,20 @@ impl App {
                     return Task::done(Message::Chat(id, ChatMessage::Send));
                 }
             }
-            ChatMessage::Send => {
+            ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
+            ChatMessage::Send | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
                     .tool
                     .as_ref()
                     .filter(|_| chat.agent.takes_kd())
                     .and_then(|tool| tool.agent_link(id, chat.mode == crate::chat::Mode::ReadOnly));
-                chat.send(id, run, link, &self.run_sender);
+                match message {
+                    ChatMessage::NoteSend(number) => {
+                        chat.send_note(number, id, run, link, &self.run_sender);
+                    }
+                    _ => chat.send(id, run, link, &self.run_sender),
+                }
                 self.save();
                 return iced::advanced::widget::operate(scroll::to_newest(
                     ChatPane::transcript_id(id),
