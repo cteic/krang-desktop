@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::event::{AgentEvent, Usage};
+use super::event::{AgentEvent, Outcome, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +43,15 @@ pub enum Item {
     },
     Error {
         text: String,
+    },
+    /// A tool call the agent's permission check refused or let through.
+    Permission {
+        #[serde(default)]
+        tool_id: Option<String>,
+        tool: String,
+        #[serde(default)]
+        target: String,
+        outcome: Outcome,
     },
     /// What a finished turn cost.
     Usage {
@@ -168,6 +177,12 @@ impl Transcript {
                 }
             }
             AgentEvent::Note(text) => self.push(Item::Note { text }),
+            AgentEvent::Permission {
+                id,
+                tool,
+                target,
+                outcome,
+            } => self.permission(id, tool, target, outcome),
             AgentEvent::Done(usage) => {
                 // The turn is written. The run is over when the process exits.
                 self.settle();
@@ -177,6 +192,49 @@ impl Transcript {
                 }
             }
             AgentEvent::Error(message) => self.fail(message),
+        }
+    }
+
+    /// Records a permission decision once. An agent may report one twice:
+    /// when it happens and again in the turn's result. The tool step with
+    /// the same id fills in a name or target the event left out.
+    fn permission(&mut self, id: Option<String>, tool: String, target: String, outcome: Outcome) {
+        let start = self.turn_start();
+        let (mut tool, mut target) = (tool, target);
+        let step = self.items.iter().skip(start).find(
+            |item| matches!(item, Item::Tool { tool_id: Some(known), .. } if Some(known) == id.as_ref()),
+        );
+        if let Some(Item::Tool { name, summary, .. }) = step {
+            if tool.is_empty() {
+                tool.clone_from(name);
+            }
+            if target.is_empty() {
+                target.clone_from(summary);
+            }
+        }
+        let known = self.items.iter_mut().skip(start).find(|item| match item {
+            Item::Permission {
+                tool_id: Some(known),
+                ..
+            } if id.is_some() => Some(known) == id.as_ref(),
+            Item::Permission { tool: known, .. } => id.is_none() && *known == tool,
+            _ => false,
+        });
+        if let Some(Item::Permission {
+            target: known_target,
+            ..
+        }) = known
+        {
+            if known_target.is_empty() {
+                *known_target = target;
+            }
+        } else {
+            self.push(Item::Permission {
+                tool_id: id,
+                tool,
+                target,
+                outcome,
+            });
         }
     }
 
@@ -381,5 +439,69 @@ mod tests {
                 .iter()
                 .any(|item| matches!(item, Item::Assistant { stopped: true, .. }))
         );
+    }
+
+    fn denied(id: Option<&str>, tool: &str, target: &str) -> AgentEvent {
+        AgentEvent::Permission {
+            id: id.map(String::from),
+            tool: tool.into(),
+            target: target.into(),
+            outcome: Outcome::Denied,
+        }
+    }
+
+    #[test]
+    fn a_denial_reported_twice_is_one_line_filled_from_its_tool_step() {
+        let mut transcript = Transcript::default();
+        transcript.send("a".into());
+        transcript.apply(AgentEvent::Tool {
+            id: Some("t".into()),
+            name: "Bash".into(),
+            summary: "make build".into(),
+        });
+        transcript.apply(denied(Some("t"), "", ""));
+        transcript.apply(denied(Some("t"), "Bash", "make build"));
+        // No id: the same action named again in the turn's result.
+        transcript.apply(denied(None, "write_file", "/w/a.py"));
+        transcript.apply(denied(None, "write_file", ""));
+        let seen: Vec<_> = transcript
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Permission { tool, target, .. } => Some((tool.as_str(), target.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, [("Bash", "make build"), ("write_file", "/w/a.py")]);
+        assert_eq!(transcript.status, Status::Running);
+        // A new turn starts its own count.
+        transcript.send("b".into());
+        transcript.apply(denied(None, "write_file", ""));
+        assert_eq!(transcript.items.len(), 6);
+    }
+
+    #[test]
+    fn a_transcript_saved_before_permission_lines_still_loads() {
+        let older = r#"{"items":[{"kind":"user","text":"hi"},
+            {"kind":"tool","tool_id":"t","name":"Read","summary":"/w/a"},
+            {"kind":"assistant","text":"Hello"},
+            {"kind":"error","text":"boom"}],
+            "session_id":"s1","status":"error"}"#;
+        let loaded: Transcript = serde_json::from_str(older).unwrap_or_default();
+        assert_eq!(loaded.items.len(), 4);
+        assert_eq!(loaded.session_id.as_deref(), Some("s1"));
+
+        let mut transcript = loaded;
+        transcript.send("again".into());
+        transcript.apply(denied(Some("t2"), "Bash", "rm x"));
+        let json = serde_json::to_string(&transcript).unwrap_or_default();
+        assert!(json.contains(r#"{"kind":"permission","tool_id":"t2","tool":"Bash","target":"rm x","outcome":"denied"}"#));
+        assert_eq!(
+            serde_json::from_str::<Transcript>(&json).ok(),
+            Some(transcript)
+        );
+        // A line with only what a later build must keep writing.
+        let bare = r#"{"kind":"permission","tool":"Bash","outcome":"allowed"}"#;
+        assert!(serde_json::from_str::<Item>(bare).is_ok());
     }
 }

@@ -454,6 +454,28 @@ impl ChatPane {
                 ]
                 .spacing(space::M),
             ),
+            Item::Permission {
+                tool,
+                target,
+                outcome,
+                ..
+            } => step(
+                Step::Failed,
+                row![
+                    text(match outcome {
+                        crate::chat::event::Outcome::Denied => "Not allowed",
+                        crate::chat::event::Outcome::Allowed => "Allowed",
+                    })
+                    .size(size::LABEL)
+                    .font(style::ui_strong()),
+                    text(format!("{tool} {target}"))
+                        .size(size::MONO)
+                        .font(style::mono())
+                        .style(style::muted),
+                ]
+                .spacing(space::L)
+                .align_y(iced::Alignment::Center),
+            ),
             Item::Usage { usage } => text(usage_line(usage))
                 .size(size::META)
                 .style(style::muted)
