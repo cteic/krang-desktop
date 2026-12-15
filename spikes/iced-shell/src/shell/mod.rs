@@ -3,6 +3,7 @@
 pub mod history;
 pub mod layout;
 pub mod ledger;
+pub mod notify;
 pub mod projects;
 pub mod store;
 pub mod tabs;
