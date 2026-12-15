@@ -54,6 +54,14 @@ fn outcomes(pane: &ChatPane) -> Vec<(String, Outcome)> {
     pane.transcript.items.iter().filter_map(kept).collect()
 }
 
+/// Stands for the person having had the request in front of them a while.
+fn read(pane: &mut ChatPane) {
+    let before = Instant::now().checked_sub(permit::READ_FIRST);
+    pane.permits.on_show(false, Instant::now());
+    pane.permits
+        .on_show(true, before.unwrap_or_else(Instant::now));
+}
+
 fn shown_number(pane: &ChatPane) -> u64 {
     pane.permits.current().map_or(0, |(number, _)| number)
 }
@@ -72,6 +80,11 @@ fn a_request_waits_for_the_persons_click_and_only_allow_says_yes() {
     pane.next_agent();
     assert_eq!(pane.retryable(), None);
     assert_eq!(verdict(&first), None);
+    // Too soon to have been read, then long enough.
+    pane.permits_on_show(true);
+    pane.answer(number, true);
+    assert_eq!(verdict(&first), None);
+    read(&mut pane);
     pane.answer(number, true);
     assert_eq!(verdict(&first), Some(Verdict::Allow));
     // The same click again does not answer the next request.

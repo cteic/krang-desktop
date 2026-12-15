@@ -1807,6 +1807,20 @@ impl App {
         }
     }
 
+    /// Tells each chat whether its request is in front of the person now:
+    /// in the shown tab, with no break cover over the window.
+    fn mark_permits(&mut self) {
+        let waiting = |pane: &Pane| matches!(&pane.body, Body::Chat(chat) if chat.needs_person());
+        let asked = self.panes.iter().filter(|(_, pane)| waiting(pane));
+        let ids: Vec<u64> = asked.map(|(id, _)| *id).collect();
+        for id in ids {
+            let visible = self.is_visible(id) && !self.breaks.blocking();
+            if let Some(Body::Chat(chat)) = self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+                chat.permits_on_show(visible);
+            }
+        }
+    }
+
     /// Which always-on tab a tab is: one that holds that pane and nothing
     /// else. It needs no mark in the saved workspace.
     fn pinned_of(&self, tab: &Tab) -> Option<Pinned> {
@@ -2501,6 +2515,7 @@ impl App {
         let task = self.handle(message);
         self.sync_web();
         self.mark_seen();
+        self.mark_permits();
         self.live = self.sessions();
         task
     }

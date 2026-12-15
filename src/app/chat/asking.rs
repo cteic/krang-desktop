@@ -1,6 +1,8 @@
 //! Permission requests in a chat pane: what the agent asks, how the pane
 //! shows it, and the person's answer. `crate::chat::permit` has the rules.
 
+use std::time::Instant;
+
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length, Padding};
 
@@ -43,11 +45,16 @@ impl ChatPane {
         }
     }
 
+    /// Notes whether the person can see this pane now.
+    pub(in crate::app) fn permits_on_show(&mut self, visible: bool) {
+        self.permits.on_show(visible, Instant::now());
+    }
+
     /// The person clicked Allow once or Deny on the request numbered
     /// `number`. Only that request is answered.
     pub fn answer(&mut self, number: u64, allow: bool) {
         let answered = if allow {
-            self.permits.allow_once(number)
+            self.permits.allow_once(number, Instant::now())
         } else {
             self.permits.deny(number)
         };

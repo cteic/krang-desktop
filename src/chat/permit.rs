@@ -6,6 +6,7 @@
 //! request on show, and every other way out of the queue is a no.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -14,6 +15,11 @@ use crate::kd::protocol::Verdict;
 /// The most requests one pane holds. A pane asks one at a time, so more
 /// than this is a fault, and the extra ones are refused unseen.
 pub const MAX_WAITING: usize = 8;
+
+/// How long a request must have been in front of the person before Allow
+/// counts. A second click, or one meant for what was there before, lands
+/// sooner than anyone can read. Deny always counts.
+pub const READ_FIRST: Duration = Duration::from_millis(500);
 
 /// The reasons the agent is given for a no.
 pub const SAID_NO: &str = "The person said no.";
@@ -109,6 +115,8 @@ struct Waiting<R> {
 pub struct Queue<R: Reply> {
     waiting: VecDeque<Waiting<R>>,
     next: u64,
+    /// The request the person can see now, and since when.
+    seen: Option<(u64, Instant)>,
 }
 
 impl<R: Reply> Default for Queue<R> {
@@ -116,6 +124,7 @@ impl<R: Reply> Default for Queue<R> {
         Self {
             waiting: VecDeque::new(),
             next: 1,
+            seen: None,
         }
     }
 }
@@ -167,10 +176,25 @@ impl<R: Reply> Queue<R> {
         self.waiting.pop_front()
     }
 
+    /// Notes whether the person can see the first request at `now`: its
+    /// pane is in the tab on show with nothing over it.
+    pub fn on_show(&mut self, visible: bool, now: Instant) {
+        let first = self.waiting.front().filter(|_| visible);
+        let number = first.map(|first| first.number);
+        if self.seen.map(|(seen, _)| seen) != number {
+            self.seen = number.map(|number| (number, now));
+        }
+    }
+
     /// The person's yes to the request on show. `number` is the one the
     /// button was drawn with: a click meant for a request that has since
-    /// gone answers nothing. If the yes does not arrive, it was a no.
-    pub fn allow_once(&mut self, number: u64) -> Option<Answered> {
+    /// gone answers nothing, and so does one that comes before the request
+    /// has been on show for [`READ_FIRST`]. If the yes does not arrive, it
+    /// was a no.
+    pub fn allow_once(&mut self, number: u64, now: Instant) -> Option<Answered> {
+        self.seen.filter(|(seen, since)| {
+            *seen == number && now.saturating_duration_since(*since) >= READ_FIRST
+        })?;
         let Waiting { ask, reply, .. } = self.take(number)?;
         let allowed = reply.send(&Verdict::Allow);
         Some(Answered { ask, allowed })
@@ -274,7 +298,9 @@ pub(crate) mod tests {
         assert_eq!(shown, ask("a"));
         assert_eq!(queue.shown(), Some("a"));
         // Allow answers the one on show and no other.
-        let answered = queue.allow_once(first);
+        let start = Instant::now();
+        queue.on_show(true, start);
+        let answered = queue.allow_once(first, start + READ_FIRST);
         assert_eq!(
             answered,
             Some(Answered {
@@ -304,11 +330,40 @@ pub(crate) mod tests {
         assert!(queue.deny(first).is_some());
         // The button was drawn for the first request, and the click lands
         // after the second took its place.
-        assert_eq!(queue.allow_once(first), None);
-        assert_eq!(queue.allow_once(0), None);
-        assert_eq!(queue.allow_once(first + 2), None);
+        let start = Instant::now();
+        queue.on_show(true, start);
+        for number in [first, 0, first + 2] {
+            assert_eq!(queue.allow_once(number, start + READ_FIRST), None);
+        }
         assert!(sent(&replies[1]).is_empty());
         assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
+    fn allow_counts_only_once_the_request_has_been_on_show_long_enough_to_read() {
+        let (mut queue, replies) = filled(&["a", "b"]);
+        let start = Instant::now();
+        let number = |queue: &Queue<Kept>| queue.current().map_or(0, |(number, _)| number);
+        // Behind another tab it is not on show at all.
+        queue.on_show(false, start);
+        assert_eq!(queue.allow_once(number(&queue), start + READ_FIRST), None);
+        // A double click on Allow answers the first and not the second,
+        // which took its place under the pointer.
+        queue.on_show(true, start);
+        let pressed = start + READ_FIRST;
+        assert!(queue.allow_once(number(&queue), pressed).is_some());
+        queue.on_show(true, pressed);
+        assert_eq!(
+            queue.allow_once(number(&queue), pressed + Duration::from_millis(200)),
+            None
+        );
+        assert!(sent(&replies[1]).is_empty());
+        // Hidden and shown again, it is new to the person again.
+        queue.on_show(false, pressed);
+        queue.on_show(true, pressed + READ_FIRST);
+        assert_eq!(queue.allow_once(number(&queue), pressed + READ_FIRST), None);
+        // Deny counts at once.
+        assert!(queue.deny(number(&queue)).is_some());
     }
 
     #[test]
@@ -350,10 +405,10 @@ pub(crate) mod tests {
             .current()
             .map(|(number, _)| number)
             .unwrap_or_default();
-        assert_eq!(
-            queue.allow_once(number).map(|answered| answered.allowed),
-            Some(false)
-        );
+        let start = Instant::now();
+        queue.on_show(true, start);
+        let answered = queue.allow_once(number, start + READ_FIRST);
+        assert_eq!(answered.map(|answered| answered.allowed), Some(false));
     }
 
     #[test]

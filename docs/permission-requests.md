@@ -96,7 +96,9 @@ The path of one request:
 One click. The Allow once button sends the pane a message that carries
 the number of the request it was drawn for. `Queue::allow_once` answers
 that request only if it is still the one on show, so a click that lands
-after the request changed answers nothing. The yes travels back on the
+after the request changed answers nothing. Allow also counts only once the
+request has been on show for half a second, so a double click cannot
+answer the next request in the queue. Deny always counts. The yes travels back on the
 connection that asked, and to nothing else.
 
 - The socket protocol has no command that answers a request. A second
