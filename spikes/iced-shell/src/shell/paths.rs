@@ -392,4 +392,208 @@ mod tests {
             Vec::<String>::new()
         );
     }
+
+    #[test]
+    fn reads_file_urls_and_markdown_link_targets() {
+        assert_eq!(
+            found("file:///Users/demo/My%20Notes/plan.md"),
+            ["/Users/demo/My Notes/plan.md"]
+        );
+        assert_eq!(
+            found("file://localhost/Users/demo/a.md:4"),
+            ["/Users/demo/a.md:4"]
+        );
+        assert_eq!(
+            found("[the plan](docs/plan.md) and [x](./a/b.md#intro)."),
+            ["docs/plan.md", "./a/b.md"]
+        );
+        assert_eq!(found("[main](src/main.rs#L12)"), ["src/main.rs:12"]);
+        assert_eq!(
+            found("--manifest-path=spikes/shell/Cargo.toml"),
+            ["spikes/shell/Cargo.toml"]
+        );
+    }
+
+    #[test]
+    fn leaves_web_addresses_alone() {
+        for line in [
+            "https://example.org/docs/readme.md",
+            "(http://localhost:3000/a/b.md)",
+            "[docs](https://example.org/a.md)",
+            "ssh://git@example.org/owner/repo.git",
+            "git@github.com:owner/repo.git",
+            "example.com/docs/a.md www.example.org/a/b",
+            "localhost:3000 127.0.0.1:8080 mailto:demo@example.org",
+        ] {
+            assert_eq!(found(line), Vec::<String>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn leaves_versions_and_ordinary_words_alone() {
+        for line in [
+            "iced 0.14.0, v1.2.3 and rustc 1.99.1 (5f94df478 2026-08-27)",
+            "e.g. this, i.e. that, etc. U.S. end.",
+            "self.session foo.bar() std::fs::read crate::term::links",
+            "and/or I/O n/a client/server w/ 50/50 1/2 2026/12/15",
+            "10.7/17.4 ms, 11.7 / 17.5 / 24.4, 10.0.0.0/8",
+            "// a comment, README, Makefile, 12:30:45, a - b",
+            "@types/node origin/dev feat/open-paths",
+        ] {
+            assert_eq!(found(line), Vec::<String>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn finds_the_path_under_a_column() {
+        let line = "é see src/main.rs:12 and docs/plan.md";
+        assert_eq!(at(line, 5), None);
+        assert_eq!(
+            at(line, 6).map(|found| found.text).as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(at(line, 19).and_then(|found| found.line_no), Some(12));
+        assert_eq!(at(line, 20), None);
+        assert_eq!(
+            at(line, 25).map(|found| found.text).as_deref(),
+            Some("docs/plan.md")
+        );
+        assert_eq!(at(line, 400), None);
+    }
+
+    #[test]
+    fn reads_rust_compiler_and_test_output() {
+        assert_eq!(
+            found("  --> src/shell/paths.rs:42:17"),
+            ["src/shell/paths.rs:42:17"]
+        );
+        assert_eq!(
+            found("thread 'main' panicked at src/main.rs:12:5:"),
+            ["src/main.rs:12:5"]
+        );
+        assert_eq!(
+            found("   Compiling krang-shell v0.1.0 (/Users/demo/src/shell)"),
+            ["/Users/demo/src/shell"]
+        );
+        assert_eq!(
+            found("  at /rustc/5f94df478/library/core/src/ops/function.rs:250:5"),
+            ["/rustc/5f94df478/library/core/src/ops/function.rs:250:5"]
+        );
+        for line in [
+            "error[E0502]: cannot borrow `term` as mutable because it is also borrowed",
+            "error: could not compile `krang-shell` (bin \"krang-shell\") due to 1 error",
+            "test shell::paths::tests::finds_the_path_under_a_column ... ok",
+            "test result: ok. 12 passed; 0 failed; finished in 0.01s",
+        ] {
+            assert_eq!(found(line), Vec::<String>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn reads_typescript_and_node_output() {
+        assert_eq!(
+            found(
+                "src/app.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'."
+            ),
+            ["src/app.ts:12:5"]
+        );
+        assert_eq!(
+            found("src/app.ts:12:5 - error TS2322: Type"),
+            ["src/app.ts:12:5"]
+        );
+        assert_eq!(
+            found("    at Object.<anonymous> (/Users/demo/app/src/index.test.js:10:15)"),
+            ["/Users/demo/app/src/index.test.js:10:15"]
+        );
+        assert_eq!(found(" FAIL  src/app.test.ts (5.1 s)"), ["src/app.test.ts"]);
+        assert_eq!(found(" ❯ src/app.test.ts:12:5"), ["src/app.test.ts:12:5"]);
+        assert_eq!(
+            found("  12:5  error  'x' is never used  @typescript-eslint/no-unused-vars"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reads_python_tracebacks_and_pytest() {
+        assert_eq!(
+            found("  File \"/Users/demo/app/main.py\", line 12, in <module>"),
+            ["/Users/demo/app/main.py:12"]
+        );
+        assert_eq!(
+            found("  File \"/Users/demo/my app/main.py\", line 7, in run"),
+            ["/Users/demo/my app/main.py:7"]
+        );
+        assert_eq!(
+            found("tests/test_app.py:12: AssertionError"),
+            ["tests/test_app.py:12"]
+        );
+        assert_eq!(
+            found("tests/test_app.py::test_adds FAILED"),
+            ["tests/test_app.py"]
+        );
+        assert_eq!(
+            found("ModuleNotFoundError: No module named 'app.utils'"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn reads_git_output() {
+        assert_eq!(
+            found("\tmodified:   spikes/shell/src/mod.rs"),
+            ["spikes/shell/src/mod.rs"]
+        );
+        assert_eq!(
+            found("\trenamed:    docs/a.md -> docs/b.md"),
+            ["docs/a.md", "docs/b.md"]
+        );
+        assert_eq!(
+            found("?? docs/terminal-engine.md"),
+            ["docs/terminal-engine.md"]
+        );
+        assert_eq!(found(" M .gitignore"), [".gitignore"]);
+        assert_eq!(
+            found("diff --git a/src/main.rs b/src/main.rs"),
+            ["a/src/main.rs", "b/src/main.rs"]
+        );
+        for line in [
+            "On branch docs/terminal-engine",
+            "Your branch is up to date with 'origin/dev'.",
+            " 3 files changed, 120 insertions(+), 4 deletions(-)",
+        ] {
+            assert_eq!(found(line), Vec::<String>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn reads_ls_and_grep_output() {
+        assert_eq!(
+            found("-rw-r--r--@ 1 demo  staff  1234 Dec 15 11:24 notes.md"),
+            ["notes.md"]
+        );
+        assert_eq!(
+            found("drwxr-xr-x  5 demo  staff  160 Dec 15 11:24 src"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found("Cargo.toml  README.md  src/  target/"),
+            ["Cargo.toml", "README.md", "src/", "target/"]
+        );
+        assert_eq!(
+            found(
+                "src/term/links.rs:12:pub fn url_at(text: &str, column: usize) -> Option<String> {"
+            ),
+            ["src/term/links.rs:12"]
+        );
+        assert_eq!(found("./docs/plan.md:3:# The plan"), ["./docs/plan.md:3"]);
+        assert_eq!(found("src/main.rs:fn main() {"), ["src/main.rs"]);
+        assert_eq!(found("./main.go:12:5: undefined: x"), ["./main.go:12:5"]);
+        assert_eq!(found("main.c:12:5: error: expected ';'"), ["main.c:12:5"]);
+    }
+
+    #[test]
+    fn a_name_that_only_looks_like_a_file_is_left_to_the_caller() {
+        // `find` reads text only. `resolve` drops these when no such file exists.
+        assert_eq!(found("built with Node.js and /help"), ["Node.js", "/help"]);
+    }
 }
