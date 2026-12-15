@@ -119,6 +119,11 @@ struct Gaps {
     starts: usize,
 }
 
+/// The zone the worklog counts days in: the Mac's own.
+pub fn zone() -> Zone {
+    Zone::system()
+}
+
 /// How old a calendar's copy may be before it is fetched again, in seconds.
 const FRESH: u64 = 15 * 60;
 

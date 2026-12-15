@@ -1,6 +1,7 @@
 //! The window: tabs of tiling panes, the command palette, and the routing
 //! of every message to the pane it is for.
 
+mod breaks;
 mod chat;
 mod dashboard;
 mod editor;
@@ -102,6 +103,8 @@ pub enum Message {
     Worklog(u64, worklog::WorklogMessage),
     /// Time passed, for a worklog's running timer.
     WorklogTick,
+    /// The work timer's clock, and the cover over the window in a break.
+    Break(breaks::BreakMessage),
     Dashboard(u64, DashboardMessage),
     /// From the sessions list, or a shortcut that acts on it.
     Sessions(sessions::SessionsMessage),
@@ -216,6 +219,8 @@ pub struct App {
     /// A line that says what a command just did, and which one it is.
     notice: Option<(u64, String)>,
     notices: u64,
+    /// The work timer, and the break it may be on.
+    breaks: breaks::Breaks,
 }
 
 const PALETTE_INPUT: &str = "palette-input";
@@ -350,6 +355,7 @@ impl App {
             tab_hover: None,
             notice: None,
             notices: 0,
+            breaks: breaks::Breaks::open(store::state_dir(), worklog::zone(), None),
         };
 
         let mut tasks = vec![window::oldest().and_then(|id| {
@@ -856,7 +862,8 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let shown: Vec<u64> = if self.palette.is_some() || self.switcher.is_some() {
+        let covered = self.palette.is_some() || self.switcher.is_some() || self.breaks.blocking();
+        let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
             self.panes
@@ -2395,6 +2402,9 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.breaks.holds(&message) {
+            return Task::none();
+        }
         let task = self.handle(message);
         self.sync_web();
         self.mark_seen();
@@ -2535,9 +2545,13 @@ impl App {
                 if let Some(Body::Worklog(worklog)) =
                     self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
-                    return worklog.update(id, message);
+                    let task = worklog.update(id, message);
+                    // The pane may have started or stopped the timer.
+                    self.breaks.reload();
+                    return task;
                 }
             }
+            Message::Break(message) => return self.rest(message),
             Message::WorklogTick => {
                 let mut tasks = Vec::new();
                 for (id, pane) in &mut self.panes {
@@ -3164,6 +3178,10 @@ impl App {
             // A running timer's length is drawn in minutes.
             let half_a_minute = std::time::Duration::from_secs(30);
             subscriptions.push(iced::time::every(half_a_minute).map(|_| Message::WorklogTick));
+        }
+        if let Some(every) = self.breaks.every() {
+            let tick = |_| Message::Break(breaks::BreakMessage::Tick);
+            subscriptions.push(iced::time::every(every).map(tick));
         }
         if self
             .selftest
@@ -3876,6 +3894,9 @@ impl App {
         }
         if let Some(switcher) = &self.switcher {
             layers = layers.push(self.switcher_view(switcher));
+        }
+        if let Some(cover) = self.breaks.overlay(&self.live) {
+            layers = layers.push(cover);
         }
         layers.into()
     }
