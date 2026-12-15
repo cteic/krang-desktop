@@ -5,3 +5,4 @@ pub mod ledger;
 pub mod projects;
 pub mod store;
 pub mod tabs;
+pub mod worktree;
