@@ -13,6 +13,34 @@ pub fn state_dir() -> Option<PathBuf> {
         .or_else(|| dirs::data_dir().map(|dir| dir.join("ie.cteic.krang-shell")))
 }
 
+/// Why `settings.toml` did not parse, safe to show. The parser quotes the
+/// line it stopped at, and that line may hold a calendar's private link,
+/// so every link and everything after `url =` is hidden.
+pub fn settings_refusal(error: &toml::de::Error) -> String {
+    let hidden = "[link hidden]";
+    let mut shown = Vec::new();
+    for line in error.to_string().lines() {
+        let key = line.find("url").filter(|at| {
+            let rest = line[at + 3..].trim_start();
+            rest.starts_with('=')
+        });
+        let mut line = match key.and_then(|at| line[at..].find('=').map(|equals| at + equals)) {
+            Some(equals) => format!("{} {hidden}", &line[..=equals]),
+            None => line.to_string(),
+        };
+        while let Some(at) = line.find("://") {
+            let scheme = |c: char| c.is_ascii_alphanumeric() || "+.-".contains(c);
+            let start = line[..at].trim_end_matches(scheme).len();
+            let rest = &line[at..];
+            let end = rest.find(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+            let end = at + end.unwrap_or(rest.len());
+            line.replace_range(start..end, hidden);
+        }
+        shown.push(line);
+    }
+    shown.join("\n")
+}
+
 fn workspace_file(dir: &Path) -> PathBuf {
     dir.join("workspace.json")
 }
@@ -83,6 +111,32 @@ pub fn resolve_layout(dir: Option<&Path>, given: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_refusal_never_quotes_a_link() {
+        let link = "https://calendar.example.com/private-abc123/basic.ics";
+        for text in [
+            // The closing quote is missing: the parser quotes this line.
+            format!("[[calendars]]\nname = \"Work\"\nurl = \"{link}\n"),
+            String::from("[[calendars]]\nurl   =   calendar.example.com/private-abc123\n"),
+            format!("feed = \"{link}\nother = 1\n"),
+        ] {
+            let error = toml::from_str::<toml::Table>(&text).unwrap_err();
+            assert!(error.to_string().contains("abc123"), "the parser quotes it");
+            let shown = settings_refusal(&error);
+            assert!(
+                !shown.contains("abc123") && !shown.contains("example"),
+                "{shown}"
+            );
+            assert!(
+                shown.contains("[link hidden]") && shown.contains("line"),
+                "{shown}"
+            );
+        }
+        // A refusal with no link in it is passed on whole.
+        let error = toml::from_str::<toml::Table>("[agents\n").unwrap_err();
+        assert_eq!(settings_refusal(&error), error.to_string().trim_end());
+    }
     use crate::shell::layout::{PaneKind, PaneSpec, TabSpec, Tree};
 
     #[test]

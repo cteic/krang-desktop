@@ -44,7 +44,8 @@ pub struct Settings {
 /// The `root` that `settings.toml` names under `[worktrees]`. Any other
 /// key there is an error, so a typo is not silently ignored.
 pub fn configured(text: &str) -> Result<Settings, String> {
-    let file: SettingsFile = toml::from_str(text).map_err(|error| error.to_string())?;
+    let file: SettingsFile =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
     let root = file.worktrees.root.as_deref().map(str::trim);
     Ok(Settings {
         root: root
