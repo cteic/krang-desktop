@@ -5,6 +5,8 @@
 //! the CLIs printed for their own turns, and stays empty when none printed
 //! one. Nothing is estimated.
 
+pub mod plans;
+
 use crate::chat::Agent;
 
 use super::ledger::Entry;
@@ -194,6 +196,37 @@ pub fn by_model(entries: &[&Entry]) -> Vec<Line> {
     })
 }
 
+/// The project a turn's folder belongs to: the known project whose folder
+/// is the longest that holds it, or else the folder's own name. A session
+/// worktree kept under `.krang-worktrees/<project>/<task>` counts for its
+/// project.
+pub fn project_of(directory: Option<&str>, projects: &[String]) -> String {
+    let Some(directory) = directory.filter(|directory| !directory.is_empty()) else {
+        return String::from("No folder");
+    };
+    let path = std::path::Path::new(directory);
+    let holding = projects
+        .iter()
+        .filter(|project| path.starts_with(project))
+        .max_by_key(|project| project.len());
+    if let Some(project) = holding {
+        return super::projects::name_of(project);
+    }
+    let mut parts = path.components().map(|part| part.as_os_str());
+    if parts.any(|part| part == ".krang-worktrees")
+        && let Some(project) = parts.next()
+    {
+        return project.to_string_lossy().into_owned();
+    }
+    super::projects::name_of(directory)
+}
+
+pub fn by_project(entries: &[&Entry], projects: &[String]) -> Vec<Line> {
+    grouped(entries, |entry| {
+        (project_of(entry.directory.as_deref(), projects), None)
+    })
+}
+
 /// One local day of the daily chart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Day {
@@ -345,6 +378,29 @@ pub(crate) mod tests {
         assert_eq!(names, ["its default model", "opus", "its default model"]);
         assert_eq!(models[1].agent, Some(Agent::Claude));
         assert_eq!(Tally::of(&entries).tokens(), 15_780);
+    }
+
+    #[test]
+    fn a_folder_counts_for_the_project_that_holds_it() {
+        let projects = [String::from("/Users/demo/src/demo-api")];
+        let of = |directory| project_of(Some(directory), &projects);
+        assert_eq!(of("/Users/demo/src/demo-api"), "demo-api");
+        assert_eq!(
+            of("/Users/demo/src/demo-api/worktrees/fix-date"),
+            "demo-api"
+        );
+        assert_eq!(
+            of("/Users/demo/.krang-worktrees/tide-times/low"),
+            "tide-times"
+        );
+        assert_eq!(of("/Users/demo/src/notes"), "notes");
+        assert_eq!(project_of(None, &projects), "No folder");
+        let mut there = turn(1, Agent::Claude, 10, 1, None);
+        there.directory = Some(String::from("/Users/demo/src/demo-api/worktrees/a"));
+        let elsewhere = turn(2, Agent::Local, 50, 5, None);
+        let lines = by_project(&[&there, &elsewhere], &projects);
+        assert_eq!(lines[0].name, "No folder");
+        assert_eq!(lines[1].name, "demo-api");
     }
 
     #[test]
