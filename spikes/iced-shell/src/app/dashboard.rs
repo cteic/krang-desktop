@@ -3,14 +3,15 @@
 //! tracker through the `krang` command and never writes to it.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use iced::widget::{Space, button, column, container, markdown, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger::{self, Entry};
 use crate::style::{self, size, space};
-use crate::work::Issue;
 use crate::work::briefing::{self, Clock};
+use crate::work::{self, Issue};
 
 use super::Message;
 
@@ -20,6 +21,8 @@ pub const ENV_NOW: &str = "KRANG_NOW";
 
 /// The widest the page is set, so a line stays readable in a wide pane.
 const PAGE: f32 = 860.0;
+/// The dashboard reads again on a tick only when what it holds is this old.
+const STALE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone)]
 pub enum DashboardMessage {
@@ -48,11 +51,47 @@ pub enum DashboardMessage {
     /// For the window: show the Usage tab.
     OpenUsage,
 }
+
+/// One part of the dashboard that loads on its own.
+struct Part<T> {
+    value: Option<T>,
+    error: Option<String>,
+    loading: bool,
+}
+
+impl<T: Clone> Part<T> {
+    fn loading() -> Self {
+        Self {
+            value: None,
+            error: None,
+            loading: true,
+        }
+    }
+
+    /// A failure keeps what was read before, so a refresh that fails does
+    /// not empty the screen.
+    fn settle(&mut self, result: &Result<T, String>) {
+        self.loading = false;
+        match result {
+            Ok(value) => {
+                self.value = Some(value.clone());
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.clone()),
+        }
+    }
+}
+
 pub struct DashboardPane {
+    briefing: Part<String>,
+    /// The briefing as it is shown now, with sensitive titles cut or not.
+    rendered: Option<markdown::Content>,
+    issues: Part<Vec<Issue>>,
     /// Show sensitive titles. Off at start, and not saved.
     reveal: bool,
     now: u64,
     offset: i64,
+    loaded: Instant,
 }
 
 /// The time now, and how far local time is ahead of UTC.
@@ -71,33 +110,88 @@ fn wall_clock() -> (u64, i64) {
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(words).size(size::LABEL)
 }
+
 impl DashboardPane {
-    pub fn new() -> Self {
+    pub fn new(id: u64) -> (Self, Task<Message>) {
         let (now, offset) = wall_clock();
-        Self {
+        let pane = Self {
+            briefing: Part::loading(),
+            rendered: None,
+            issues: Part::loading(),
             reveal: false,
             now,
             offset,
-        }
+            loaded: Instant::now(),
+        };
+        (pane, load(id))
     }
 
-    pub fn update(&mut self, message: DashboardMessage) -> Task<Message> {
+    fn reload(&mut self, id: u64) -> Task<Message> {
+        (self.now, self.offset) = wall_clock();
+        self.loaded = Instant::now();
+        self.briefing.loading = true;
+        self.issues.loading = true;
+        load(id)
+    }
+
+    /// Whether the briefing may be shown: with sensitive titles hidden, it
+    /// needs the issue list to know which lines to cut.
+    fn briefing_safe(&self) -> bool {
+        self.reveal || self.issues.value.is_some()
+    }
+
+    fn render(&mut self) {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        self.rendered = self
+            .briefing
+            .value
+            .as_deref()
+            .filter(|_| self.briefing_safe())
+            .map(|said| match self.reveal {
+                true => briefing::prepare(said),
+                false => briefing::prepare(&briefing::redact(said, issues)),
+            })
+            .map(|prepared| markdown::Content::parse(&prepared));
+    }
+
+    pub fn update(&mut self, id: u64, message: DashboardMessage) -> Task<Message> {
         match message {
-            DashboardMessage::Refresh | DashboardMessage::TurnEnded | DashboardMessage::Tick => {
+            DashboardMessage::Refresh | DashboardMessage::TurnEnded => return self.reload(id),
+            DashboardMessage::Tick => {
+                if self.loaded.elapsed() >= STALE {
+                    return self.reload(id);
+                }
                 (self.now, self.offset) = wall_clock();
             }
-            DashboardMessage::Sensitive(reveal) => self.reveal = reveal,
-            // Nothing is read yet, and the window acts on the rest, see
-            // `App::dashboard`.
-            DashboardMessage::Briefing(_)
-            | DashboardMessage::Issues(_)
-            | DashboardMessage::Ledger(_)
+            DashboardMessage::Briefing(result) => {
+                self.briefing.settle(&result);
+                self.render();
+            }
+            DashboardMessage::Issues(result) => {
+                self.issues.settle(&result);
+                self.render();
+            }
+            DashboardMessage::Sensitive(reveal) => {
+                self.reveal = reveal;
+                self.render();
+            }
+            // The window acts on these, see `App::dashboard`.
+            DashboardMessage::Ledger(_)
             | DashboardMessage::Copy(_)
             | DashboardMessage::Link(_)
             | DashboardMessage::OpenWork { .. }
             | DashboardMessage::OpenUsage => {}
         }
         Task::none()
+    }
+
+    pub fn status_note(&self) -> String {
+        let waiting = self.issues.value.as_deref().map(briefing::needs_you);
+        match (waiting, self.issues.loading, &self.issues.error) {
+            (Some(needs), _, None) => format!("{} need you", needs.len()),
+            (_, true, _) => String::from("Loading"),
+            _ => String::from("Failed"),
+        }
     }
 
     pub fn context(&self) -> String {
@@ -130,11 +224,46 @@ impl DashboardPane {
         .align_y(Alignment::Center)
         .into()
     }
-    pub fn view(&self, id: u64) -> Element<'_, Message> {
+
+    fn briefing(&self, mode: style::Mode, focused: bool) -> Element<'_, Message> {
+        let mut body = column![].spacing(space::M);
+        if let Some(error) = &self.briefing.error {
+            body = body.push(label(format!(
+                "No briefing: krang briefing did not answer ({error}). The rest of the dashboard does not need it."
+            )).style(style::muted));
+        }
+        match (&self.rendered, self.briefing.value.is_some()) {
+            (Some(content), _) => {
+                // The briefing's own headings sit under the greeting, so
+                // they are set a step smaller than in a chat.
+                let settings = markdown::Settings {
+                    h1_size: size::SUBTITLE.into(),
+                    h2_size: size::HEADING.into(),
+                    h3_size: size::BODY.into(),
+                    ..style::prose(mode, focused, size::BODY)
+                };
+                body = body.push(markdown::view_with(content.items(), settings, &Prose));
+            }
+            (None, true) if !self.issues.loading => {
+                body = body.push(label(
+                    "The briefing is held back: the issue list did not load, so sensitive titles in it cannot be hidden. Show sensitive titles to read it."
+                ).style(style::muted));
+            }
+            (None, _) if self.briefing.loading || self.issues.loading => {
+                body = body.push(label("Reading the briefing...").style(style::muted));
+            }
+            (None, _) => {}
+        }
+        body.into()
+    }
+
+    pub fn view<'a>(&'a self, id: u64, mode: style::Mode, focused: bool) -> Element<'a, Message> {
         let clock = briefing::clock(self.now, self.offset);
-        let page = column![self.top(id, clock)]
-            .spacing(space::HUGE)
-            .max_width(PAGE);
+        let page = column![
+            column![self.top(id, clock), self.briefing(mode, focused)].spacing(space::XXL),
+        ]
+        .spacing(space::HUGE)
+        .max_width(PAGE);
         scrollable(
             container(page)
                 .center_x(Length::Fill)
@@ -144,4 +273,55 @@ impl DashboardPane {
         .height(Length::Fill)
         .into()
     }
+}
+
+/// Draws the briefing's Markdown as the chat draws a reply.
+struct Prose;
+
+impl<'a> markdown::Viewer<'a, Message> for Prose {
+    fn on_link_click(url: markdown::Uri) -> Message {
+        // The pane's id is not known here, and the window needs none.
+        Message::Dashboard(0, DashboardMessage::Link(url))
+    }
+
+    fn code_block(
+        &self,
+        settings: markdown::Settings,
+        language: Option<&'a str>,
+        code: &'a str,
+        lines: &'a [markdown::Text],
+    ) -> Element<'a, Message> {
+        let copy = Message::Dashboard(0, DashboardMessage::Copy(code.trim_end().to_string()));
+        let link = |url| Message::Dashboard(0, DashboardMessage::Link(url));
+        style::code_card(language, lines, settings, copy, link)
+    }
+}
+
+/// Asks `krang` for the briefing and the issues, each off the window's
+/// thread and each answering on its own.
+fn load(id: u64) -> Task<Message> {
+    fn krang() -> Result<std::path::PathBuf, String> {
+        let path = crate::chat::runner::agent_path(
+            dirs::home_dir().as_deref(),
+            std::env::var("PATH").ok().as_deref(),
+        );
+        let named = std::env::var_os(work::ENV_BIN).filter(|value| !value.is_empty());
+        work::program(named.map(Into::into), &path)
+            .ok_or_else(|| String::from("the krang command was not found"))
+    }
+    async fn off<T: Send + 'static>(
+        job: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let asked = tokio::task::spawn_blocking(job);
+        asked.await.unwrap_or_else(|error| Err(error.to_string()))
+    }
+    let said = move |message: DashboardMessage| Message::Dashboard(id, message);
+    Task::batch([
+        Task::perform(off(|| briefing::fetch(&krang()?)), move |result| {
+            said(DashboardMessage::Briefing(Arc::new(result)))
+        }),
+        Task::perform(off(|| work::fetch(&krang()?)), move |result| {
+            said(DashboardMessage::Issues(Arc::new(result)))
+        }),
+    ])
 }

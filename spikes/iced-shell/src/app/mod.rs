@@ -526,7 +526,11 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
-            PaneKind::Dashboard => Body::Dashboard(Box::new(DashboardPane::new())),
+            PaneKind::Dashboard => {
+                let (pane, load) = DashboardPane::new(id);
+                task = load;
+                Body::Dashboard(Box::new(pane))
+            }
             PaneKind::Work {
                 directory,
                 everything,
@@ -945,7 +949,7 @@ impl App {
                 Some(Pane {
                     body: Body::Dashboard(pane),
                     ..
-                }) => pane.update(message),
+                }) => pane.update(id, message),
                 _ => Task::none(),
             },
         }
@@ -2817,7 +2821,9 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
-            Body::Dashboard(dashboard) => ("Dashboard", dashboard.context(), String::new()),
+            Body::Dashboard(dashboard) => {
+                ("Dashboard", dashboard.context(), dashboard.status_note())
+            }
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens and cost by agent"),
@@ -3295,7 +3301,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
-                Some(Body::Dashboard(dashboard)) => dashboard.view(id),
+                Some(Body::Dashboard(dashboard)) => dashboard.view(id, self.mode, focused),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
