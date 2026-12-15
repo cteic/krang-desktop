@@ -125,15 +125,17 @@ pub fn pane(focused: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// A pane's status line: filled with the accent when the pane is focused.
+/// A pane's status line: tinted with the quiet accent when the pane is
+/// focused. The pane itself already differs, paper against recess, so the
+/// line only has to confirm it.
 pub fn status_line(focused: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let top = Radius::default().top(radius::L);
         if focused {
             container::Style {
-                text_color: Some(tokens.accent_ink),
-                background: Some(Background::Color(tokens.accent)),
+                text_color: Some(tokens.ink),
+                background: Some(Background::Color(tokens.accent_soft)),
                 border: Border {
                     radius: top,
                     ..Border::default()
@@ -159,7 +161,7 @@ pub fn status_end(focused: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let (background, ink) = if focused {
-            (tokens.accent, tokens.accent_ink)
+            (tokens.accent_soft, tokens.ink)
         } else {
             (tokens.recess, tokens.muted)
         };
@@ -323,7 +325,7 @@ pub fn status_control(focused: bool) -> impl Fn(&Theme, button::Status) -> butto
     move |theme, status| {
         let tokens = tokens(theme);
         let (ink, base) = if focused {
-            (tokens.accent_ink, tokens.accent)
+            (tokens.ink, tokens.accent_soft)
         } else {
             (tokens.muted, tokens.recess)
         };
@@ -934,11 +936,7 @@ pub enum Icon {
 pub fn icon<'a, Message: 'a>(icon: Icon, focused: bool) -> Element<'a, Message> {
     let ink = move |theme: &Theme| {
         let tokens = tokens(theme);
-        if focused {
-            tokens.accent_ink
-        } else {
-            tokens.muted
-        }
+        if focused { tokens.ink } else { tokens.muted }
     };
     let frame = move |theme: &Theme| {
         container::Style::default().border(Border {
