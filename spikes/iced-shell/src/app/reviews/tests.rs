@@ -17,7 +17,7 @@ const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
 fn branch() -> Branch {
     Branch {
-        name: "fix/blank-dates".into(),
+        name: "fix/date-range".into(),
         worktree: Some("/Users/demo/src/demo-api-worktrees/blank".into()),
         head: "abc1234def".into(),
         base: "origin/trunk".into(),
@@ -97,7 +97,7 @@ fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
 }
 
 fn open_branch(pane: &mut ReviewsPane) -> Selected {
-    let of = Selected::Branch(FOLDER.into(), "fix/blank-dates".into());
+    let of = Selected::Branch(FOLDER.into(), "fix/date-range".into());
     pane.selected = Some(of.clone());
     let commit = |hash: &str, subject: &str| Commit {
         hash: hash.into(),
@@ -139,7 +139,7 @@ fn local_work_comes_first_then_pull_requests_that_need_the_owner() {
     for words in [
         "Local",
         "GitHub",
-        "fix/blank-dates",
+        "fix/date-range",
         "2 ahead",
         "1 behind",
         "2 files",
@@ -173,6 +173,25 @@ fn a_project_outside_the_namespaces_is_named_and_nothing_else_is_shown() {
     // Neither is in the Local section: only its one project is.
     assert!(shows(&pane, "~/src/demo-api") || shows(&pane, FOLDER));
     assert_eq!(pane.projects[1].repo(), None);
+}
+
+#[test]
+fn a_branch_with_an_open_pull_request_is_not_local_work() {
+    let mut pane = pane();
+    let mut opened = branch();
+    opened.name = "feat/import-report".into();
+    if let Ok(branches) = &mut pane.projects[0].branches {
+        branches.push(opened);
+    }
+    assert!(shows(&pane, "fix/date-range"));
+    assert!(!shows(&pane, "feat/import-report"));
+    assert!(shows(
+        &pane,
+        "1 more branch has an open pull request and is listed below."
+    ));
+    // Until GitHub has answered, every branch is listed.
+    pane.projects[0].pulls = None;
+    assert!(shows(&pane, "feat/import-report"));
 }
 
 #[test]

@@ -15,6 +15,7 @@ use crate::review::rules::LARGE;
 use crate::shell::layout::expand_home;
 use crate::style::{self, Step, Tone, size, space};
 
+use super::github::MAX_ROWS;
 use super::{
     Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press,
     project_line, quiet, starts, well,
@@ -310,10 +311,25 @@ fn project<'a>(
     };
     let home = style::tilde(&expand_home(&project.folder));
     body = body.push(project_line(project, home));
-    if branches.is_empty() {
-        body = body.push(quiet("No branch is ahead of its base."));
+    // Once GitHub has answered, a branch that an open pull request comes
+    // from is that pull request's row below, not local work.
+    let listing = project.pulls.as_ref().and_then(|pulls| pulls.as_ref().ok());
+    let number_of = |branch: &Branch| {
+        let pulls = listing.map(|listing| listing.pulls.iter());
+        pulls?
+            .find(|pull| pull.head == branch.name)
+            .map(|pull| pull.number)
+    };
+    let local: Vec<&Branch> = branches
+        .iter()
+        .filter(|branch| number_of(branch).is_none())
+        .collect();
+    if local.is_empty() {
+        body = body.push(quiet(
+            "No branch without a pull request is ahead of its base.",
+        ));
     }
-    for branch in branches {
+    for branch in local.iter().take(MAX_ROWS) {
         let selected = pane.selected
             == Some(Selected::Branch(
                 project.folder.clone(),
@@ -323,6 +339,21 @@ fn project<'a>(
         if selected {
             body = body.push(details(pane, id, branch, available));
         }
+    }
+    let (opened, hidden) = (
+        branches.len() - local.len(),
+        local.len().saturating_sub(MAX_ROWS),
+    );
+    if hidden > 0 {
+        body = body.push(quiet(format!(
+            "{hidden} more are not listed: the list stops at {MAX_ROWS}."
+        )));
+    }
+    if opened > 0 {
+        body = body.push(quiet(match opened {
+            1 => String::from("1 more branch has an open pull request and is listed below."),
+            _ => format!("{opened} more branches have an open pull request and are listed below."),
+        }));
     }
     body
 }

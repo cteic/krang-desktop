@@ -216,6 +216,30 @@ pub fn stack_of(pulls: &[Pull], number: u32) -> Vec<u32> {
     stack
 }
 
+/// The longest stack that is written out in full.
+pub const STACK_SHOWN: usize = 12;
+
+/// A stack in one line. A long one says where this pull request is in it
+/// and names only its neighbours. None when there is no stack.
+pub fn stack_line(stack: &[u32], number: u32) -> Option<String> {
+    if stack.len() < 2 {
+        return None;
+    }
+    if stack.len() <= STACK_SHOWN {
+        let numbers: Vec<String> = stack.iter().map(|number| format!("#{number}")).collect();
+        return Some(format!("Stack, in landing order: {}", numbers.join(", ")));
+    }
+    let at = stack.iter().position(|other| *other == number)?;
+    let mut line = format!("Stack of {}: this is number {}", stack.len(), at + 1);
+    if let Some(before) = at.checked_sub(1).and_then(|before| stack.get(before)) {
+        line.push_str(&format!(", after #{before}"));
+    }
+    if let Some(next) = stack.get(at + 1) {
+        line.push_str(&format!(", before #{next}"));
+    }
+    Some(line)
+}
+
 /// The first message of a chat on a pull request's feedback. The app puts
 /// it in the chat's message box and the person sends it.
 pub fn brief(repo: &str, pull: &Pull, stack: &[u32]) -> String {
@@ -223,12 +247,8 @@ pub fn brief(repo: &str, pull: &Pull, stack: &[u32]) -> String {
         "Handle the review feedback on pull request #{} in {repo}: {}\nBranch: {} (merges into {})\n{}\n",
         pull.number, pull.title, pull.head, pull.base, pull.url
     );
-    if stack.len() > 1 {
-        let numbers: Vec<String> = stack.iter().map(|number| format!("#{number}")).collect();
-        text.push_str(&format!(
-            "Stack, in landing order: {}\n",
-            numbers.join(", ")
-        ));
+    if let Some(line) = stack_line(stack, pull.number) {
+        text.push_str(&format!("{line}\n"));
     }
     if let Ci::Failed(failed) = ci(pull) {
         text.push_str("\nFailing checks:\n");
@@ -395,6 +415,28 @@ mod tests {
         assert_eq!(stack_of(&pulls, 11), [11, 12, 13, 14, 15]);
         assert_eq!(stack_of(&pulls, 15), [11, 15]);
         assert_eq!(stack_of(&pulls, 9), [9]);
+    }
+
+    #[test]
+    fn a_long_stack_is_said_by_position_and_neighbours() {
+        assert_eq!(stack_line(&[9], 9), None);
+        assert_eq!(
+            stack_line(&[11, 12], 12).as_deref(),
+            Some("Stack, in landing order: #11, #12")
+        );
+        let long: Vec<u32> = (100..140).collect();
+        assert_eq!(
+            stack_line(&long, 100).as_deref(),
+            Some("Stack of 40: this is number 1, before #101")
+        );
+        assert_eq!(
+            stack_line(&long, 120).as_deref(),
+            Some("Stack of 40: this is number 21, after #119, before #121")
+        );
+        assert_eq!(
+            stack_line(&long, 139).as_deref(),
+            Some("Stack of 40: this is number 40, after #138")
+        );
     }
 
     #[test]

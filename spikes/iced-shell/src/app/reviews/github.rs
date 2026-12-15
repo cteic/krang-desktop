@@ -122,12 +122,8 @@ fn details<'a>(
         pull.updated.replace('T', " ").trim_end_matches('Z')
     )));
     let stack = rules::stack_of(&listing.pulls, pull.number);
-    if stack.len() > 1 {
-        let numbers: Vec<String> = stack.iter().map(|number| format!("#{number}")).collect();
-        body = body.push(label(format!(
-            "Stack, in landing order: {}",
-            numbers.join(", ")
-        )));
+    if let Some(line) = rules::stack_line(&stack, pull.number) {
+        body = body.push(label(line));
     }
     if let Ci::Failed(names) = rules::ci(pull) {
         body = body.push(quiet("Failing checks"));
