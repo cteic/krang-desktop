@@ -93,6 +93,8 @@ pub struct EditorPane {
     pub mode: EditorMode,
     pub content: text_editor::Content,
     pub error: Option<String>,
+    /// How the text was last edited, which Cmd+E goes back to.
+    edits_in: EditorMode,
     pub dirty: bool,
     /// The open file's text as this pane last read or wrote it.
     disk: Option<String>,
@@ -133,6 +135,10 @@ impl EditorPane {
             mode,
             content: text_editor::Content::new(),
             error: None,
+            edits_in: match mode {
+                EditorMode::Split => EditorMode::Split,
+                _ => EditorMode::Edit,
+            },
             dirty: false,
             disk: None,
             conflict: None,
@@ -236,6 +242,15 @@ impl EditorPane {
             Err(error) => self.error = Some(format!("Could not open {path}: {error}")),
         }
         Task::none()
+    }
+
+    /// How the open file is shown. Only a note has a rendered form.
+    fn shown(&self) -> EditorMode {
+        if self.syntax == "md" {
+            self.mode
+        } else {
+            EditorMode::Edit
+        }
     }
 
     fn refresh_preview(&mut self, text: &str) {
@@ -353,16 +368,19 @@ impl EditorPane {
             .map(|link| link.target)
     }
 
+    /// Goes from reading to editing and back. A split counts as editing.
     pub fn toggle_preview(&mut self) {
         self.set_mode(match self.mode {
-            EditorMode::Edit => EditorMode::Split,
-            EditorMode::Split => EditorMode::Preview,
-            EditorMode::Preview => EditorMode::Edit,
+            EditorMode::Edit | EditorMode::Split => EditorMode::Preview,
+            EditorMode::Preview => self.edits_in,
         });
     }
 
     pub fn set_mode(&mut self, mode: EditorMode) {
         self.mode = mode;
+        if mode != EditorMode::Preview {
+            self.edits_in = mode;
+        }
         self.preview_stale = true;
         let text = note_text(&self.content);
         self.refresh_preview(&text);
@@ -1060,20 +1078,25 @@ impl EditorPane {
             .width(Length::Fill)
             .height(Length::Fill);
 
-        let modes = row![
-            mode_button("Edit", EditorMode::Edit, self.mode, id),
-            mode_button("Split", EditorMode::Split, self.mode, id),
-            mode_button("Preview", EditorMode::Preview, self.mode, id),
-            Space::new().width(Length::Fill),
-            text(self.error.clone().unwrap_or_default())
-                .size(size::META)
-                .style(style::bad),
-        ]
-        .spacing(space::XXS)
-        .padding(Padding::from([space::XS, space::XL]).bottom(space::M))
-        .align_y(iced::Alignment::Center);
+        let mut modes = row![];
+        if self.syntax == "md" {
+            modes = modes
+                .push(mode_button("Edit", EditorMode::Edit, self.mode, id))
+                .push(mode_button("Split", EditorMode::Split, self.mode, id))
+                .push(mode_button("Preview", EditorMode::Preview, self.mode, id));
+        }
+        let modes = modes
+            .push(Space::new().width(Length::Fill))
+            .push(
+                text(self.error.clone().unwrap_or_default())
+                    .size(size::META)
+                    .style(style::bad),
+            )
+            .spacing(space::XXS)
+            .padding(Padding::from([space::XS, space::XL]).bottom(space::M))
+            .align_y(iced::Alignment::Center);
 
-        let main: Element<'_, Message> = match self.mode {
+        let main: Element<'_, Message> = match self.shown() {
             EditorMode::Edit => editor_column.into(),
             EditorMode::Preview => preview.into(),
             EditorMode::Split => row![
@@ -1086,7 +1109,7 @@ impl EditorPane {
         // A note's properties sit above both halves of a split, so they
         // keep the pane's full width.
         let mut content = column![modes].push(self.conflict_view(id));
-        if self.mode != EditorMode::Preview
+        if self.shown() != EditorMode::Preview
             && let Some(properties) = self.properties_view(id, focused)
         {
             content = content.push(properties);
