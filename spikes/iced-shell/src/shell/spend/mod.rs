@@ -8,6 +8,7 @@
 pub mod advice;
 pub mod history;
 pub mod plans;
+pub mod standing;
 
 use crate::chat::Agent;
 
