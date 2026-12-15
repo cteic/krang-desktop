@@ -8,6 +8,7 @@ pub mod failure;
 pub mod gemini;
 pub mod harness;
 pub mod local;
+pub mod quota;
 pub mod qwen;
 pub mod runner;
 pub mod transcript;
