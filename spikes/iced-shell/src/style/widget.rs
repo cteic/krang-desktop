@@ -398,7 +398,7 @@ pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
         } else {
             tokens.paper
         },
-        border: outline(background, radius::L),
+        border: outline(background, radius::M),
         ..button::Style::default()
     }
 }
@@ -444,7 +444,7 @@ pub fn danger(theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: background.map(Background::Color),
         text_color: tokens.bad,
-        border: outline(tokens.bad, radius::L),
+        border: outline(tokens.bad, radius::M),
         ..button::Style::default()
     }
 }

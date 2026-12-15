@@ -73,18 +73,18 @@ pub mod space {
     pub const HUGE: f32 = 22.0;
 }
 
-/// Corner radii in pixels.
+/// Corner radii in pixels. A thing inside another has the smaller radius.
 pub mod radius {
     /// Inline code.
     pub const XS: f32 = 4.0;
     /// A row in a list.
     pub const S: f32 = 6.0;
-    /// A tab, a well, a chosen row in an overlay panel.
+    /// A tab, a well, a button, an input, a chosen row in an overlay panel.
     pub const M: f32 = 8.0;
-    /// A pane, a button, an input.
+    /// A pane, a block of code.
     pub const L: f32 = 10.0;
-    /// An overlay panel.
-    pub const XL: f32 = 14.0;
+    /// An overlay panel, the card a message is written in, what was asked.
+    pub const XL: f32 = 12.0;
     /// A pill.
     pub const FULL: f32 = 999.0;
 }
@@ -93,8 +93,10 @@ pub mod radius {
 pub mod measure {
     /// A hairline between two parts of one surface.
     pub const LINE: f32 = 1.0;
-    /// The outline of a control or an overlay panel.
-    pub const OUTLINE: f32 = 1.5;
+    /// The outline of a control or an overlay panel. A whole pixel: a line
+    /// of 1.5 is drawn as one sharp pixel and one grey one at one pixel a
+    /// point.
+    pub const OUTLINE: f32 = 1.0;
     /// The rail of tabs on the left.
     pub const RAIL: f32 = 224.0;
     /// Below this window width the rail becomes a bar across the top.
@@ -111,7 +113,7 @@ pub mod measure {
     /// The marker in front of a step an agent took.
     pub const DOT: f32 = 10.0;
     /// A row in the file tree, which is drawn a window at a time.
-    pub const ROW: f32 = 30.0;
+    pub const ROW: f32 = 28.0;
     pub const SCROLLBAR: f32 = 8.0;
     pub const SCROLLER: f32 = 4.0;
     /// The line drawn on a divider while the pointer is on it.
