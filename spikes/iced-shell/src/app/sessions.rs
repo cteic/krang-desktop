@@ -5,13 +5,16 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::chat::Agent;
+use crate::chat::event::AgentEvent;
 use crate::chat::state::State;
+use crate::chat::transcript::Transcript;
+use crate::chat::{Agent, Mode};
+use crate::shell::layout::{PaneKind, PaneSpec, TabSpec, Tree};
 use crate::shell::projects::name_of;
 use crate::style::{self, measure, size, space};
 
-use super::Message;
 use super::chat::marker;
+use super::{App, Body, Message, Pinned};
 
 /// What a row shows in place of a title it must not show.
 pub const HIDDEN_TITLE: &str = "Title hidden";
@@ -24,6 +27,8 @@ pub enum SessionsMessage {
     Jump(u64),
     /// Go to the most urgent chat the person is not already in.
     Urgent,
+    /// Time passed, so the rows' times are drawn again.
+    Tick,
 }
 
 /// How long a chat's turn has run, or how long ago its last one ended, in
@@ -105,6 +110,15 @@ impl Board {
             })
             .filter(|(_, count)| *count > 0)
             .collect()
+    }
+
+    /// The most urgent state of any chat, and how many chats are in it.
+    /// None when every chat is idle.
+    pub fn headline(&self) -> Option<(State, usize)> {
+        self.counts()
+            .into_iter()
+            .next()
+            .filter(|(state, _)| *state != State::Idle)
     }
 
     /// The chat to jump to: the most urgent one with something to report
@@ -213,4 +227,219 @@ pub fn view<'a>(board: &'a Board) -> Element<'a, Message> {
         body = body.push(session_row(session));
     }
     body.into()
+}
+
+/// The made-up chats of [`scene`]: the state, the agent, the project,
+/// whether the chat is held to local models, what was asked, what the
+/// agent last said, and how many seconds ago the state began.
+const CAST: [(State, Agent, &str, bool, &str, &str, u64); 5] = [
+    (
+        State::NeedsInput,
+        Agent::Claude,
+        "demo-api",
+        false,
+        "Pick a date format for the export",
+        "Two formats would work.\n\nDo you want ISO dates, or the format the old export used?",
+        130,
+    ),
+    (
+        State::Blocked,
+        Agent::Codex,
+        "demo-api",
+        false,
+        "Port the importer to streams",
+        "The reader is ported. Next is the writer.",
+        860,
+    ),
+    (
+        State::Ready,
+        Agent::Qwen,
+        "tide-times",
+        false,
+        "Name the tide table columns",
+        "The columns are renamed and the tests pass.",
+        400,
+    ),
+    (
+        State::Running,
+        Agent::Claude,
+        "demo-api",
+        false,
+        "Stream the export in pages",
+        "Reading the export module first.",
+        200,
+    ),
+    (
+        State::Running,
+        Agent::Local,
+        "ledger-app",
+        true,
+        "Reconcile the payroll export",
+        "Comparing the two files.",
+        75,
+    ),
+];
+
+/// For a picture and for tests: opens a made-up chat in every state, each
+/// in a tab of its own, then shows the dashboard. No agent is started.
+pub(super) fn scene(app: &mut App) -> iced::Task<Message> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let mut tasks = Vec::new();
+    for (state, agent, project, local_only, asked, said, seconds) in CAST {
+        let folder = home.join("src").join(project);
+        let folder = folder.to_string_lossy().into_owned();
+        let mut transcript = Transcript::default();
+        transcript.send(String::from(asked));
+        transcript.apply(AgentEvent::Text(String::from(said)));
+        transcript.exit(Some(0), "");
+        let id = app.next_id;
+        let (tab, task) = app.build_tab(TabSpec {
+            title: String::from("chat"),
+            named: false,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: PaneKind::Chat {
+                    agent,
+                    directory: Some(folder.clone()),
+                    mode: Mode::ReadOnly,
+                    trusted: false,
+                    transcript,
+                    model: None,
+                },
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: Some(folder),
+        });
+        app.tabs.push(tab);
+        tasks.push(task);
+        if let Some(Body::Chat(chat)) = app.panes.get_mut(&id).map(|pane| &mut pane.body) {
+            if local_only {
+                chat.keep_local();
+            }
+            chat.pose(state, seconds);
+        }
+    }
+    tasks.push(app.show_pinned(Pinned::Dashboard));
+    iced::Task::batch(tasks)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use iced_test::simulator;
+
+    use super::*;
+
+    pub fn session(pane: u64, state: State, title: &str, timing: Timing) -> Session {
+        Session {
+            pane,
+            state,
+            title: title.to_string(),
+            agent: Agent::Claude,
+            project: Some(String::from("/Users/demo/src/demo-api")),
+            timing,
+            last_line: Some(format!("Last line of {title}.")),
+        }
+    }
+
+    /// Made-up chats, one in every state and two that are ready.
+    pub fn board() -> Board {
+        let mut hidden = session(6, State::Running, HIDDEN_TITLE, Timing::Running(30));
+        hidden.last_line = None;
+        hidden.agent = Agent::Local;
+        Board::new(vec![
+            session(1, State::Idle, "Sketch the tide table", Timing::Never),
+            session(2, State::Running, "Stream the export", Timing::Running(200)),
+            session(3, State::Ready, "Keep blank dates", Timing::Ended(3000)),
+            session(4, State::Ready, "Name the columns", Timing::Ended(90)),
+            session(5, State::Blocked, "Port the importer", Timing::Ended(8000)),
+            hidden,
+            session(
+                7,
+                State::NeedsInput,
+                "Pick a date format",
+                Timing::Ended(10),
+            ),
+        ])
+    }
+
+    #[test]
+    fn rows_sort_by_priority_then_by_what_happened_last() {
+        let order: Vec<u64> = board().rows.iter().map(|row| row.pane).collect();
+        assert_eq!(order, [7, 5, 4, 3, 6, 2, 1]);
+        assert_eq!(
+            board().counts(),
+            [
+                (State::NeedsInput, 1),
+                (State::Blocked, 1),
+                (State::Ready, 2),
+                (State::Running, 2),
+                (State::Idle, 1),
+            ]
+        );
+        assert_eq!(board().headline(), Some((State::NeedsInput, 1)));
+    }
+
+    #[test]
+    fn the_jump_goes_to_the_most_urgent_chat_the_person_is_not_in() {
+        let board = board();
+        assert_eq!(board.most_urgent(None), Some(7));
+        assert_eq!(board.most_urgent(Some(7)), Some(5));
+        let idle = Board::new(vec![session(1, State::Idle, "Sketch", Timing::Never)]);
+        assert_eq!(idle.most_urgent(None), None);
+        assert_eq!(idle.headline(), None);
+        let only = Board::new(vec![session(2, State::Ready, "Done", Timing::Ended(5))]);
+        assert_eq!(only.most_urgent(Some(2)), None);
+    }
+
+    #[test]
+    fn a_time_is_written_to_the_minute() {
+        assert_eq!(Timing::Running(59).words(), "running under a minute");
+        assert_eq!(Timing::Running(200).words(), "running 3 min");
+        assert_eq!(Timing::Ended(10).words(), "ended just now");
+        assert_eq!(Timing::Ended(3000).words(), "ended 50 min ago");
+        assert_eq!(Timing::Ended(8000).words(), "ended 2 h 13 min ago");
+        assert_eq!(Timing::Never.words(), "");
+    }
+
+    #[test]
+    fn the_list_shows_every_chat_its_state_and_a_count_of_each() {
+        let board = board();
+        let mut ui = simulator(view(&board));
+        for words in [
+            "Sessions",
+            "1 needs you",
+            "1 blocked",
+            "2 ready",
+            "2 running",
+            "1 idle",
+            "Pick a date format",
+            "Last line of Pick a date format.",
+            "Needs you",
+            "Blocked",
+            "demo-api",
+            "Claude Code",
+            "running 3 min",
+            "ended 50 min ago",
+            HIDDEN_TITLE,
+        ] {
+            assert!(ui.find(words).is_ok(), "the list does not show {words:?}");
+        }
+        // A hidden chat shows no line of what was said in it.
+        assert!(ui.find("Last line of Title hidden.").is_err());
+        let empty = Board::default();
+        assert!(simulator(view(&empty)).find("No chat is open.").is_ok());
+    }
+
+    #[test]
+    fn a_click_on_a_row_asks_the_window_to_go_to_that_chat() {
+        let board = board();
+        let mut ui = simulator(view(&board));
+        assert!(ui.click("Port the importer").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [Message::Sessions(SessionsMessage::Jump(5))]
+        ));
+    }
 }

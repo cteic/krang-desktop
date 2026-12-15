@@ -34,6 +34,8 @@
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
+//! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
+//! shows the sessions list on the dashboard.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
 //! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
@@ -668,6 +670,8 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
         Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        // Opens a made-up chat in every state and shows the sessions list.
+        Ok("sessions") => super::sessions::scene(app),
         // Opens the first chat's list of agents.
         Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
@@ -1450,6 +1454,75 @@ mod tests {
         }
         let mut ui = iced_test::simulator(app.view());
         assert!(ui.find("Close the tab").is_ok(), "the palette did not open");
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+    }
+
+    /// The sessions list in the real window, with a made-up chat in every
+    /// state. Run it as the test above is run:
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored sessions_list
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn the_sessions_list_goes_to_a_chat_and_reading_it_clears_ready() {
+        use crate::chat::state::State;
+        assert!(
+            std::env::var_os("KRANG_STATE_DIR").is_some(),
+            "set KRANG_STATE_DIR to a throwaway folder"
+        );
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: Vec::new(),
+            fresh: true,
+            selftest: None,
+        });
+        app.persist = false;
+        let _ = super::super::sessions::scene(&mut app);
+        let _ = app.update(Message::WindowFocus(true));
+        let states: Vec<State> = app.live.rows.iter().map(|row| row.state).collect();
+        let mut sorted = states.clone();
+        sorted.sort();
+        assert_eq!(states, sorted, "the rows are not in priority order");
+        assert_eq!(app.live.headline(), Some((State::NeedsInput, 1)));
+        let ready = app.live.rows.iter().find(|row| row.state == State::Ready);
+        let Some(ready) = ready.map(|row| row.pane) else {
+            panic!("no chat is ready");
+        };
+
+        // The list is on show, with the hidden chat's title held back.
+        let mut ui = iced_test::simulator(app.view());
+        for words in ["Sessions", "1 needs you", "2 running", "Title hidden"] {
+            assert!(ui.find(words).is_ok(), "the window does not show {words}");
+        }
+        assert!(ui.find("Reconcile the payroll export").is_err());
+        assert!(
+            ui.click("The columns are renamed and the tests pass.")
+                .is_ok()
+        );
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(message);
+        }
+        // The click went to the chat, and looking at it made it idle.
+        assert_eq!(app.focused_id(), Some(ready));
+        let row = app.live.rows.iter().find(|row| row.pane == ready);
+        assert_eq!(row.map(|row| row.state), Some(State::Idle));
+
+        // The shortcut goes to the chat that asked a question, then on.
+        let _ = app.update(Message::Shortcut(Shortcut::UrgentChat));
+        let asked = app.focused_id();
+        let row = app.live.rows.iter().find(|row| Some(row.pane) == asked);
+        assert_eq!(row.map(|row| row.state), Some(State::NeedsInput));
+        let _ = app.update(Message::Shortcut(Shortcut::UrgentChat));
+        assert_ne!(app.focused_id(), asked);
+        let _ = app.update(Message::Shortcut(Shortcut::Sessions));
+        assert_eq!(
+            app.pinned_of(app.tab()),
+            Some(super::super::Pinned::Dashboard)
+        );
+
+        for id in app.panes.keys().copied().collect::<Vec<_>>() {
+            app.drop_pane(id);
+        }
         if let Some(tool) = &app.tool {
             tool.close();
         }

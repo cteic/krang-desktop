@@ -539,6 +539,45 @@ impl ChatPane {
         }
     }
 
+    /// For a picture of the sessions list: puts the chat in a state that
+    /// began `seconds` ago, with no agent behind it. A running chat gets a
+    /// sleeping process of its own, so Stop and closing have a group to end.
+    pub(super) fn pose(&mut self, state: State, seconds: u64) {
+        use std::os::unix::process::CommandExt;
+        let ago = std::time::Duration::from_secs(seconds);
+        let then = std::time::Instant::now().checked_sub(ago);
+        match state {
+            State::Running => {
+                let sleeper = std::process::Command::new("/bin/sleep")
+                    .arg("90")
+                    .process_group(0)
+                    .spawn();
+                let group = sleeper
+                    .ok()
+                    .and_then(|child| i32::try_from(child.id()).ok());
+                if let Some(group) = group {
+                    self.transcript.status = Status::Running;
+                    self.run = Some(Run {
+                        id: u64::MAX,
+                        group,
+                    });
+                    self.turn_began = then;
+                }
+            }
+            State::Blocked => {
+                let limit = "You have reached your usage limit. It resets at 14:00.";
+                self.transcript.start_failed(String::from(limit));
+                self.ended = then;
+            }
+            State::NeedsInput | State::Ready => {
+                self.ended = then;
+                self.unread = state == State::Ready;
+            }
+            State::Idle => {}
+        }
+        self.refresh();
+    }
+
     /// The marker for the chat's state, for the rail. None when there is
     /// nothing to report.
     pub fn activity(&self) -> Option<Step> {

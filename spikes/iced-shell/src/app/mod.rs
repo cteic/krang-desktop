@@ -1810,6 +1810,8 @@ impl App {
                     None => self.say(String::from("No other chat needs you")),
                 }
             }
+            // `update` reads the rows again after every message.
+            sessions::SessionsMessage::Tick => Task::none(),
         }
     }
 
@@ -3032,6 +3034,15 @@ impl App {
                 iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::WebPump),
             );
         }
+        let dashboard = |pane: &Pane| matches!(pane.body, Body::Dashboard(_));
+        if self.panes.values().any(dashboard) && !self.live.rows.is_empty() {
+            // The sessions list writes each chat's time to the minute.
+            let half_a_minute = std::time::Duration::from_secs(30);
+            subscriptions.push(
+                iced::time::every(half_a_minute)
+                    .map(|_| Message::Sessions(sessions::SessionsMessage::Tick)),
+            );
+        }
         let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_));
         if self.panes.values().any(worklog) {
             // A running timer's length is drawn in minutes.
@@ -3380,6 +3391,26 @@ impl App {
                     style::ui()
                 })
                 .style(style::inherit);
+            // The dashboard's row says when a chat has something to
+            // report: the most urgent state, and how many chats are in it.
+            let urgent = self
+                .live
+                .headline()
+                .filter(|_| pinned == Pinned::Dashboard)
+                .and_then(|(state, count)| Some((chat::marker(state)?, count)));
+            let mut label = row![label]
+                .spacing(space::S)
+                .align_y(iced::Alignment::Center);
+            if let Some((marker, count)) = urgent {
+                label = label
+                    .push(Space::new().width(Length::Fill))
+                    .push(style::dot(marker))
+                    .push(
+                        text(count.to_string())
+                            .size(size::META)
+                            .style(style::inherit),
+                    );
+            }
             tabs = tabs.push(
                 button(label)
                     .width(Length::Fill)
