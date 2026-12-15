@@ -86,6 +86,8 @@ pub enum Message {
     Reopen(String),
     /// The window came to the front, or left it.
     WindowFocus(bool),
+    /// Show one of the tabs that are always on offer.
+    Pinned(Pinned),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -1550,6 +1552,44 @@ impl App {
         }
     }
 
+    /// Which always-on tab a tab is: one that holds that pane and nothing
+    /// else. It needs no mark in the saved workspace.
+    fn pinned_of(&self, tab: &Tab) -> Option<Pinned> {
+        let mut panes = tab.grid.iter().map(|(_, id)| *id);
+        let (only, None) = (panes.next()?, panes.next()) else {
+            return None;
+        };
+        match self.panes.get(&only).map(|pane| &pane.body) {
+            Some(Body::Usage(_)) => Some(Pinned::Usage),
+            _ => None,
+        }
+    }
+
+    /// Goes to an always-on tab, opening it when it is not open.
+    fn show_pinned(&mut self, pinned: Pinned) -> Task<Message> {
+        let open =
+            (0..self.tabs.len()).find(|index| self.pinned_of(&self.tabs[*index]) == Some(pinned));
+        if let Some(index) = open {
+            self.active = index;
+            return self.show_tab();
+        }
+        let (tab, task) = self.build_tab(TabSpec {
+            title: String::from(pinned.label()),
+            named: true,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: pinned.kind(),
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: None,
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
     /// The tab a pane is in.
     fn tab_of(&self, id: u64) -> Option<usize> {
         let holds = |tab: &Tab| tab.grid.iter().any(|(_, known)| *known == id);
@@ -2132,6 +2172,7 @@ impl App {
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
+            Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => self.window_focused = focused,
             Message::Tool(call) => {
                 let (response, task) =
@@ -2954,7 +2995,33 @@ impl App {
         let groups = projects::groups(&self.projects, &of);
         let grouped = groups.iter().any(|group| group.project.is_some());
         let mut tabs = column![].spacing(space::XXS);
-        for group in groups {
+        // The always-on tabs come first and are never in the list below.
+        let shown = self.pinned_of(self.tab());
+        for pinned in Pinned::ALL {
+            let selected = shown == Some(pinned);
+            let label = text(pinned.label())
+                .size(size::BODY)
+                .font(if selected {
+                    style::ui_strong()
+                } else {
+                    style::ui()
+                })
+                .style(style::inherit);
+            tabs = tabs.push(
+                button(label)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::tab(selected))
+                    .on_press(Message::Pinned(pinned)),
+            );
+        }
+        for mut group in groups {
+            group
+                .tabs
+                .retain(|index| self.pinned_of(&self.tabs[*index]).is_none());
+            if group.tabs.is_empty() && group.project.is_none() {
+                continue;
+            }
             match group.project {
                 Some(path) => tabs = tabs.push(self.project_heading(path)),
                 None if grouped => {
@@ -3329,6 +3396,28 @@ fn open_vault(root: PathBuf) -> Task<Message> {
         },
         move |slot| Message::VaultOpened(root.clone(), slot),
     )
+}
+
+/// A tab that is always on offer at the top of the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pinned {
+    Usage,
+}
+
+impl Pinned {
+    const ALL: [Pinned; 1] = [Pinned::Usage];
+
+    fn label(self) -> &'static str {
+        match self {
+            Pinned::Usage => "Usage",
+        }
+    }
+
+    fn kind(self) -> PaneKind {
+        match self {
+            Pinned::Usage => PaneKind::Usage,
+        }
+    }
 }
 
 /// The file a chat link names, when it names one and not a web address.

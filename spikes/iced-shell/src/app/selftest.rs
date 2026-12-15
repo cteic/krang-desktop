@@ -657,6 +657,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
+        Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         // Opens the newest conversation in the chat history.
         Ok("reopen") => match app.recent.first() {
             Some(entry) => Task::done(Message::Reopen(entry.id.clone())),
