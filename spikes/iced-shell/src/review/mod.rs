@@ -5,6 +5,8 @@
 
 use serde::Deserialize;
 
+pub mod repo;
+
 /// The variable that names another program to run as `gh`.
 pub const ENV_BIN: &str = "KRANG_GH_BIN";
 
