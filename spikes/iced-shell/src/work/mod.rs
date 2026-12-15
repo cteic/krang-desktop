@@ -12,6 +12,7 @@ use crate::chat::Agent;
 
 pub mod briefing;
 pub mod estimate;
+pub mod queue;
 
 /// The variable that names another program to run as `krang`.
 pub const ENV_BIN: &str = "KRANG_WORK_BIN";
