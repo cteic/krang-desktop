@@ -128,10 +128,15 @@ impl ChatPane {
         !self.is_running() && self.transcript.items.is_empty()
     }
 
-    /// Keeps the chat on agents whose model runs on this machine.
+    /// Keeps the chat on agents whose model runs on this machine, going
+    /// by where each agent's settings send its requests now.
     pub fn keep_local(&mut self) {
+        self.keep_where(crate::chat::harness::runs_on_this_machine);
+    }
+
+    fn keep_where(&mut self, here: impl Fn(Agent) -> bool) {
         self.local_only = true;
-        self.available.retain(|agent| agent.runs_locally());
+        self.available.retain(|agent| here(*agent));
     }
 
     pub fn next_agent(&mut self) {
@@ -778,11 +783,15 @@ mod tests {
         // A chat on a sensitive issue never moves to a hosted agent.
         pane.agent = Agent::Local;
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
-        pane.keep_local();
+        pane.keep_where(|agent| agent.runs_locally());
         for _ in 0..3 {
             pane.next_agent();
             assert!(pane.agent.runs_locally());
         }
+        // Qwen Code pointed at a hosted model is hosted, whatever its name.
+        pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
+        pane.keep_where(|agent| agent == Agent::Local);
+        assert_eq!(pane.available, vec![Agent::Local]);
     }
 
     #[test]
