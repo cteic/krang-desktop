@@ -713,6 +713,7 @@ fn files(app: &mut App, number: u32) -> Task<Message> {
             }),
             focus: Some(0),
             maximized: false,
+            project: None,
         };
         let (tab, load) = app.build_tab(spec);
         app.tabs.push(tab);

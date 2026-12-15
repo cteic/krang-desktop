@@ -122,6 +122,10 @@ pub struct TabSpec {
     pub focus: Option<usize>,
     #[serde(default)]
     pub maximized: bool,
+    /// The folder of the project the tab belongs to, when it has one. A
+    /// layout file names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -334,6 +338,7 @@ pub fn parse_layout(source: &str) -> Result<TabSpec, String> {
         tree,
         focus,
         maximized: false,
+        project: None,
     })
 }
 
@@ -547,6 +552,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
         tree: tree(&tab.tree),
         focus: tab.focus,
         maximized: false,
+        project: None,
     }
 }
 
@@ -761,6 +767,7 @@ mode = "edit"
             },
             focus: Some(1),
             maximized: true,
+            project: None,
         };
         let file = match write_layout(&tab) {
             Ok(file) => file,

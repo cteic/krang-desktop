@@ -128,6 +128,8 @@ struct Tab {
     named: bool,
     grid: pane_grid::State<u64>,
     focus: Option<pane_grid::Pane>,
+    /// The folder of the project the tab belongs to, when it has one.
+    project: Option<String>,
 }
 
 pub struct App {
@@ -343,6 +345,10 @@ impl App {
             tree: Tree::Pane(self.new_pane_spec(kind)),
             focus: Some(0),
             maximized: false,
+            project: self
+                .tabs
+                .get(self.active)
+                .and_then(|tab| tab.project.clone()),
         }
     }
 
@@ -508,6 +514,7 @@ impl App {
             named: spec.named,
             grid,
             focus,
+            project: spec.project,
         };
         if spec.maximized
             && let Some(focus) = focus
@@ -624,6 +631,7 @@ impl App {
                     tree,
                     focus,
                     maximized: tab.grid.maximized().is_some(),
+                    project: tab.project.clone(),
                 })
             })
             .collect();

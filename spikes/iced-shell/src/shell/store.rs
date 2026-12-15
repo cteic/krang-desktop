@@ -101,6 +101,7 @@ mod tests {
                 named: false,
                 focus: Some(0),
                 maximized: false,
+                project: None,
             }],
             active: 0,
         };
@@ -108,6 +109,22 @@ mod tests {
         assert_eq!(load(&dir), Some(workspace));
         let _ = std::fs::write(workspace_file(&dir), "{not json");
         assert_eq!(load(&dir), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_tab_keeps_its_project_and_an_older_workspace_still_loads() {
+        let dir = std::env::temp_dir().join(format!("krang-store-project-{}", std::process::id()));
+        let older = r#"{"version":1,"active":0,"tabs":[{"title":"t",
+            "tree":{"pane":{"type":"web","url":"https://example.org"}}}]}"#;
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(workspace_file(&dir), older);
+        let mut workspace = load(&dir).unwrap_or_else(|| panic!("the older file loads"));
+        assert_eq!(workspace.tabs[0].project, None);
+        workspace.tabs[0].project = Some("/src/tonnta".into());
+        assert!(save(&dir, &workspace).is_ok());
+        let back = load(&dir).map(|workspace| workspace.tabs[0].project.clone());
+        assert_eq!(back, Some(Some("/src/tonnta".into())));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -136,6 +153,7 @@ mod tests {
             }),
             focus: Some(0),
             maximized: false,
+            project: None,
         };
         let text = write_layout(&tab).unwrap_or_default();
         let file = save_layout(&dir, &tab.title, &text).ok();
