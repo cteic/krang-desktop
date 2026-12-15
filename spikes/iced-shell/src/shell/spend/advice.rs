@@ -5,9 +5,9 @@
 //! No rule names a saving. The only money a sentence may hold is a plan
 //! price the person typed, or a cost a CLI printed, each called what it is.
 
-use super::history::Hit;
+use super::history::{Hit, Meter, Reading, latest};
 use super::plans::{Report, money};
-use super::{Clock, DAY, Span, within};
+use super::{Clock, DAY, Span, project_of, within};
 use crate::chat::Agent;
 use crate::shell::ledger::Entry;
 
@@ -20,6 +20,16 @@ pub struct Advice {
 
 /// A subscription is called idle after this many days with no turn.
 pub const IDLE_DAYS: u64 = 14;
+/// A weekly limit is "near its reset" in its last day.
+pub const NEAR_RESET_SECONDS: i64 = 24 * 60 * 60;
+/// An allowance is "mostly unused" when at least this share is left.
+pub const MOSTLY_UNUSED: f64 = 0.5;
+/// An untouched limit is reported once its readings span this many days.
+pub const UNTOUCHED_DAYS: u64 = 7;
+/// Two agents share a project when each has this many turns in 7 days.
+pub const SHARED_TURNS: u64 = 5;
+/// An agent is "far below its allowance" with this share left.
+pub const FAR_BELOW: f64 = 0.7;
 /// A small turn is under this many tokens, in and out together.
 pub const SMALL_TOKENS: u64 = 500;
 /// Small turns are worth a line from this many, and this share of the
@@ -55,6 +65,141 @@ pub fn idle(report: &Report, ledger_days: Option<u64>) -> Option<Advice> {
         text: text.collect::<Vec<_>>().join(" "),
         basis: vec![String::from(IN_APP)],
     })
+}
+
+fn named(agent: Agent, meter: &Meter) -> String {
+    let parts = [agent.label(), meter.group.as_str(), meter.name.as_str()];
+    let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(", ")
+}
+
+/// The weekly limits of an agent whose printed allowance was mostly unused
+/// near its reset, with how many resets running that held. Also a weekly
+/// limit every reading showed untouched for [`UNTOUCHED_DAYS`] days: the
+/// CLI prints no reset time for an unused limit, so no period is counted.
+pub fn unused_allowance(agent: Agent, readings: &[Reading]) -> Vec<Advice> {
+    // Each weekly meter with its reading time, grouped by limit, oldest first.
+    let mut limits: Vec<(String, Vec<(u64, &Meter)>)> = Vec::new();
+    let mut own: Vec<&Reading> = readings.iter().filter(|r| r.agent == agent).collect();
+    own.sort_by_key(|reading| reading.at);
+    for reading in own {
+        for meter in reading.meters.iter().filter(|meter| meter.is_weekly()) {
+            let name = named(agent, meter);
+            match limits.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, seen)) => seen.push((reading.at, meter)),
+                None => limits.push((name, vec![(reading.at, meter)])),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (name, seen) in &limits {
+        found.extend(untouched(name, seen).or_else(|| unused_near_reset(name, seen)));
+    }
+    found
+}
+
+fn untouched(name: &str, seen: &[(u64, &Meter)]) -> Option<Advice> {
+    let unused = |(_, meter): &(u64, &Meter)| {
+        meter.remaining_fraction == Some(1.0) && meter.resets().is_none()
+    };
+    let days = (seen.last()?.0 - seen.first()?.0) / DAY;
+    (days >= UNTOUCHED_DAYS && seen.iter().all(unused)).then(|| Advice {
+        text: format!(
+            "{name}: each of {} readings over {days} days printed 1 remaining and no reset time.",
+            seen.len()
+        ),
+        basis: vec![String::from("Printed by the CLI, read by this app.")],
+    })
+}
+
+fn unused_near_reset(name: &str, seen: &[(u64, &Meter)]) -> Option<Advice> {
+    // The last reading before each reset, newest reset first.
+    let mut periods: Vec<(i64, u64, f64)> = Vec::new();
+    for (at, meter) in seen.iter().rev() {
+        let (Some(reset), Some(left)) = (meter.resets(), meter.remaining_fraction) else {
+            continue;
+        };
+        if *at as i64 <= reset && periods.iter().all(|(known, ..)| *known != reset) {
+            periods.push((reset, *at, left));
+        }
+    }
+    periods.sort_by_key(|(reset, ..)| std::cmp::Reverse(*reset));
+    let near = |(reset, at, _): &(i64, u64, f64)| reset - *at as i64 <= NEAR_RESET_SECONDS;
+    // A period still under way, last read long before its reset, says nothing yet.
+    let closed: Vec<&(i64, u64, f64)> = periods.iter().skip_while(|period| !near(period)).collect();
+    let run = closed
+        .iter()
+        .take_while(|period| near(period) && period.2 >= MOSTLY_UNUSED)
+        .count();
+    let (reset, at, left) = **closed.first().filter(|_| run > 0)?;
+    let hours = (reset - at as i64) / 3600;
+    let repeat = match run {
+        1 => String::from("Seen for 1 reset so far."),
+        run => format!("The same held for {run} resets running."),
+    };
+    Some(Advice {
+        text: format!(
+            "{name}: {left} of the allowance was left {hours} hours before its reset. {repeat}"
+        ),
+        basis: vec![String::from(
+            "The remaining share is the CLI's printed figure. This app kept each reading and its time.",
+        )],
+    })
+}
+
+/// Two hosted agents that each ran [`SHARED_TURNS`] turns in one project in
+/// the last 7 days, where the last reading of one showed a weekly limit
+/// with [`FAR_BELOW`] or more left. The pair with the most turns is given.
+pub fn overlap(
+    entries: &[Entry],
+    projects: &[String],
+    readings: &[Reading],
+    clock: Clock,
+) -> Option<Advice> {
+    let week = within(entries, Span::Week, clock);
+    let roomy = |agent: Agent| {
+        let meters = latest(readings, agent)?.meters.iter();
+        meters.filter(|meter| meter.is_weekly()).find(|meter| {
+            meter
+                .remaining_fraction
+                .is_some_and(|left| left >= FAR_BELOW)
+        })
+    };
+    let mut best: Option<(u64, Advice)> = None;
+    let mut counts: Vec<(String, Agent, u64)> = Vec::new();
+    for entry in week.iter().filter(|entry| !entry.agent.runs_locally()) {
+        let project = project_of(entry.directory.as_deref(), projects);
+        match counts
+            .iter_mut()
+            .find(|(p, a, _)| *p == project && *a == entry.agent)
+        {
+            Some((.., turns)) => *turns += 1,
+            None => counts.push((project, entry.agent, 1)),
+        }
+    }
+    counts.retain(|(.., turns)| *turns >= SHARED_TURNS);
+    for (project, spare, spare_turns) in &counts {
+        let Some(meter) = roomy(*spare) else { continue };
+        for (_, busy, busy_turns) in counts.iter().filter(|(p, a, _)| p == project && a != spare) {
+            let both = spare_turns + busy_turns;
+            if best.as_ref().is_some_and(|(most, _)| *most >= both) {
+                continue;
+            }
+            let left = meter.remaining_fraction.unwrap_or_default();
+            let text = format!(
+                "{} and {} both worked in {project} in the last 7 days: {busy_turns} and {spare_turns} turns. {} printed {left} remaining when last read.",
+                busy.label(),
+                spare.label(),
+                named(*spare, meter),
+            );
+            let basis = vec![
+                String::from("Turns are counted from this app's ledger."),
+                String::from("The remaining share is the CLI's printed figure."),
+            ];
+            best = Some((both, Advice { text, basis }));
+        }
+    }
+    best.map(|(_, advice)| advice)
 }
 
 fn is_small(entry: &Entry) -> bool {
@@ -155,7 +300,14 @@ pub fn limit_hits(hits: &[Hit], clock: Clock) -> Vec<Advice> {
 }
 
 /// Every observation that holds now, in a fixed order.
-pub fn all(entries: &[Entry], reports: &[Report], hits: &[Hit], clock: Clock) -> Vec<Advice> {
+pub fn all(
+    entries: &[Entry],
+    reports: &[Report],
+    readings: &[Reading],
+    hits: &[Hit],
+    projects: &[String],
+    clock: Clock,
+) -> Vec<Advice> {
     let oldest = entries.iter().map(|entry| entry.at).min();
     let ledger_days = oldest.map(|at| clock.now.saturating_sub(at) / DAY);
     let mut found = limit_hits(hits, clock);
@@ -164,12 +316,17 @@ pub fn all(entries: &[Entry], reports: &[Report], hits: &[Hit], clock: Clock) ->
             .iter()
             .filter_map(|report| idle(report, ledger_days)),
     );
+    for agent in Agent::ALL {
+        found.extend(unused_allowance(agent, readings));
+    }
+    found.extend(overlap(entries, projects, readings, clock));
     found.extend(small_turns(entries, reports, clock));
     found
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::history::tests_support::{reading, weekly};
     use super::super::plans::{Plan, report};
     use super::super::tests::{CLOCK, turn};
     use super::*;
@@ -287,5 +444,118 @@ mod tests {
             "Claude Code: 3 turns ended at a usage limit in the last 7 days."
         );
         assert!(limit_hits(&hits[1..], CLOCK).is_empty());
+    }
+
+    // The resets fall on Mondays at 07:00 UTC: 14, 7 and 1 December 2026.
+    const RESETS: [(&str, u64); 3] = [
+        ("2026-12-14T07:00:00Z", 1_797_231_600),
+        ("2026-12-07T07:00:00Z", 1_796_626_800),
+        ("2026-11-30T07:00:00Z", 1_796_022_000),
+    ];
+
+    #[test]
+    fn an_allowance_left_unused_near_its_reset_is_counted_by_resets() {
+        let agy = Agent::Antigravity;
+        let mut kept: Vec<Reading> = RESETS
+            .iter()
+            .map(|(text, reset)| reading(agy, reset - 9 * 3600, weekly(0.82, Some(text))))
+            .collect();
+        let said = |kept: &[Reading]| {
+            let found = unused_allowance(agy, kept);
+            found.first().map(|advice| advice.text.clone())
+        };
+        assert_eq!(
+            said(&kept).as_deref(),
+            Some(
+                "Antigravity, Gemini Models, Weekly Limit Remaining: 0.82 of the allowance was left 9 hours before its reset. The same held for 3 resets running."
+            )
+        );
+        // A new period, read days before its reset, says nothing yet and
+        // does not hide the ones before it.
+        kept.push(reading(
+            agy,
+            RESETS[0].1 + 3600,
+            weekly(0.95, Some("2026-12-21T07:00:00Z")),
+        ));
+        assert!(said(&kept).is_some_and(|text| text.contains("3 resets running")));
+        // The middle period was mostly used, so the run is one.
+        kept[1] = reading(agy, RESETS[1].1 - 3600, weekly(0.2, Some(RESETS[1].0)));
+        assert!(said(&kept).is_some_and(|text| text.ends_with("Seen for 1 reset so far.")));
+        // The newest closed period was mostly used: silent.
+        kept[0] = reading(agy, RESETS[0].1 - 3600, weekly(0.1, Some(RESETS[0].0)));
+        assert_eq!(said(&kept), None);
+        // Readings taken long before every reset, another agent's readings,
+        // and a reset time that is not a time: silent.
+        let early = [reading(
+            agy,
+            RESETS[0].1 - 3 * DAY,
+            weekly(0.9, Some(RESETS[0].0)),
+        )];
+        assert_eq!(said(&early), None);
+        assert!(unused_allowance(Agent::Claude, &kept).is_empty());
+        let vague = [reading(agy, RESETS[0].1 - 3600, weekly(0.9, Some("soon")))];
+        assert_eq!(said(&vague), None);
+    }
+
+    #[test]
+    fn a_limit_never_touched_is_said_once_readings_span_a_week() {
+        let agy = Agent::Antigravity;
+        let at = |days: u64| CLOCK.now - days * DAY;
+        let kept = [
+            reading(agy, at(21), weekly(1.0, None)),
+            reading(agy, at(9), weekly(1.0, None)),
+            reading(agy, at(0), weekly(1.0, None)),
+        ];
+        let found = unused_allowance(agy, &kept);
+        assert_eq!(
+            found.first().map(|advice| advice.text.as_str()),
+            Some(
+                "Antigravity, Gemini Models, Weekly Limit Remaining: each of 3 readings over 21 days printed 1 remaining and no reset time."
+            )
+        );
+        assert!(unused_allowance(agy, &kept[1..2]).is_empty());
+        let touched = [
+            kept[0].clone(),
+            reading(agy, at(0), weekly(0.9, Some(RESETS[0].0))),
+        ];
+        assert!(unused_allowance(agy, &touched).is_empty());
+    }
+
+    #[test]
+    fn two_hosted_agents_in_one_project_with_one_far_below_its_allowance() {
+        let now = CLOCK.now;
+        let in_project = |agent, n: u64| {
+            let mut entry = turn(now - n * 600, agent, 4000, 400, None);
+            entry.directory = Some(String::from("/Users/demo/src/demo-api"));
+            entry
+        };
+        let mut entries: Vec<Entry> = (0..9).map(|n| in_project(Agent::Claude, n)).collect();
+        entries.extend((0..5).map(|n| in_project(Agent::Antigravity, n)));
+        entries.extend((0..6).map(|n| in_project(Agent::Qwen, n)));
+        let projects = [String::from("/Users/demo/src/demo-api")];
+        let roomy = [reading(
+            Agent::Antigravity,
+            now - 60,
+            weekly(0.82, Some(RESETS[0].0)),
+        )];
+        let said = overlap(&entries, &projects, &roomy, CLOCK).map(|advice| advice.text);
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                "Claude Code and Antigravity both worked in demo-api in the last 7 days: 9 and 5 turns. Antigravity, Gemini Models, Weekly Limit Remaining printed 0.82 remaining when last read."
+            )
+        );
+        // No reading, a limit mostly used, or too few turns: silent.
+        assert_eq!(overlap(&entries, &projects, &[], CLOCK), None);
+        let tight = [reading(
+            Agent::Antigravity,
+            now - 60,
+            weekly(0.3, Some(RESETS[0].0)),
+        )];
+        assert_eq!(overlap(&entries, &projects, &tight, CLOCK), None);
+        assert_eq!(overlap(&entries[5..], &projects, &roomy, CLOCK), None);
+        // Everything together, in a fixed order.
+        let found = all(&entries, &[], &roomy, &[], &projects, CLOCK);
+        assert_eq!(found.len(), 1);
     }
 }

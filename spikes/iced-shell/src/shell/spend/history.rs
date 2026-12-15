@@ -305,3 +305,28 @@ mod tests {
         assert!(!named("5h").is_weekly() && !named("five_hour").is_weekly());
     }
 }
+
+/// Made-up readings for the tests of this module's neighbours.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    pub fn weekly(remaining: f64, reset: Option<&str>) -> Meter {
+        Meter {
+            group: "Gemini Models".into(),
+            name: "Weekly Limit Remaining".into(),
+            window: "weekly".into(),
+            remaining_fraction: Some(remaining),
+            reset_time: reset.map(String::from),
+            ..Meter::default()
+        }
+    }
+
+    pub fn reading(agent: Agent, at: u64, meter: Meter) -> Reading {
+        Reading {
+            at,
+            agent,
+            meters: vec![meter],
+        }
+    }
+}
