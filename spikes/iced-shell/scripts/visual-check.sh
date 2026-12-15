@@ -60,6 +60,20 @@ type = "work"
 directory = "$HOME/src/demo-api"
 TOML
 
+cat > "$work/usage.toml" <<TOML
+title = "Usage"
+[[panes]]
+id = "usage"
+type = "usage"
+TOML
+# A made-up ledger, read at a fixed time so its days never move.
+usage="KRANG_USAGE_NOW=1797336000 TZ=UTC"
+for state in usage usage-plans usage-end; do
+  for theme in dark light; do
+    scripts/fake-ledger "$work/state-$state-$theme"
+  done
+done
+
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
@@ -115,4 +129,7 @@ scene work-issue-narrow work 2 $narrow KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST
 # a whole second after it opens, so 22 pixels changed from run to run.
 projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HOME/src/tide-times,$HOME/src/ledger-app"
 scene projects - 1 $projects
+scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
+scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
+scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
 exit $failed
