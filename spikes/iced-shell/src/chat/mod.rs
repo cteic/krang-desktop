@@ -162,6 +162,21 @@ impl Agent {
         models_from(listed.as_deref(), self.default_models())
     }
 
+    /// Whether the model runs on this machine, so nothing the agent is
+    /// given leaves it. Qwen Code and Local both use the local Ollama.
+    pub fn runs_locally(self) -> bool {
+        matches!(self, Agent::Qwen | Agent::Local)
+    }
+
+    /// The name the agent claims an issue under in Krang Work.
+    pub fn actor(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude-code",
+            Agent::Qwen => "qwen-code",
+            other => other.name(),
+        }
+    }
+
     /// The prompt as an argument, for an agent that does not read it on
     /// standard input.
     pub fn prompt_arg(self, prompt: &str) -> Option<String> {

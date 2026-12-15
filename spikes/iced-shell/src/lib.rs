@@ -9,3 +9,4 @@ pub mod style;
 pub mod term;
 pub mod vault;
 pub mod web;
+pub mod work;
