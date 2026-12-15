@@ -22,6 +22,12 @@ fn outline(color: Color, radius: f32) -> Border {
     }
 }
 
+/// The edge of a control that is not the main one, and of a panel that
+/// floats: a step stronger than a hairline, far quieter than ink.
+fn edge(tokens: &Tokens) -> Color {
+    mix(tokens.line, tokens.muted, 0.35)
+}
+
 fn soft_shadow(tokens: &Tokens) -> Shadow {
     Shadow {
         color: tokens.shadow,
@@ -214,7 +220,7 @@ pub fn overlay_panel(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens.ink),
         background: Some(Background::Color(tokens.paper)),
-        border: outline(tokens.ink, radius::XL),
+        border: outline(edge(tokens), radius::XL),
         shadow: soft_shadow(tokens),
         ..container::Style::default()
     }
@@ -370,12 +376,13 @@ pub fn list_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
-/// A row in an overlay panel. The chosen one is filled with the accent.
+/// A row in an overlay panel. The chosen one is filled with the line
+/// colour, as a selected row is in a list.
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let tokens = tokens(theme);
         match (selected, status) {
-            (true, _) => flat(tokens.accent_ink, Some(tokens.accent), radius::M),
+            (true, _) => flat(tokens.ink, Some(tokens.line), radius::M),
             (false, button::Status::Hovered | button::Status::Pressed) => {
                 flat(tokens.ink, Some(tokens.recess), radius::M)
             }
@@ -405,7 +412,7 @@ pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// An action beside the main one: outlined in ink, filled on press.
+/// An action beside the main one: a quiet outline, filled on press.
 pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     let tokens = tokens(theme);
     match status {
@@ -418,7 +425,7 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Hovered => button::Style {
             background: Some(Background::Color(tokens.line)),
             text_color: tokens.ink,
-            border: outline(tokens.ink, radius::M),
+            border: outline(tokens.muted, radius::M),
             ..button::Style::default()
         },
         button::Status::Disabled => button::Style {
@@ -430,7 +437,7 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Active => button::Style {
             background: None,
             text_color: tokens.ink,
-            border: outline(tokens.ink, radius::M),
+            border: outline(edge(tokens), radius::M),
             ..button::Style::default()
         },
     }
