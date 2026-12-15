@@ -15,6 +15,7 @@
 //! | `chat-scroll`       | Fills a chat past its pane and reports where it is scrolled |
 //! | `tabs`              | Names a tab, moves it, saves it as a layout, prints the tabs |
 //! | `files`             | Opens `KRANG_SELFTEST_DIR` in a files pane and times it   |
+//! | `session`           | Sends one chat message and times the reply; run twice to see a resume |
 //!
 //! `KRANG_SELFTEST_SHOT=<file.bmp>` writes what the window has drawn to a
 //! picture just before any scenario finishes. The app draws it itself, so
@@ -63,6 +64,17 @@
 //! project twenty times, and prints the time from each request to the
 //! frame that shows it. `KRANG_SELFTEST_SHOW=switcher` leaves the list of
 //! projects open.
+//!
+//! `session` first prints how many transcript items the first Claude Code
+//! chat came back with (`session_restored_items`) and whether it still has
+//! the agent's session id (`session_resume_id_kept`), opening a new chat
+//! when there is none. It then sends one message and prints the time from
+//! Send to the first thing the agent adds to the transcript, and to the end
+//! of the turn, then the session id, and exits. It looks at the chat once a
+//! millisecond, so the times are that coarse. A second run on the same
+//! `KRANG_STATE_DIR` shows what was restored and times a resumed turn. With
+//! `scripts/fake-agent` the times are the app's own overhead and the start
+//! of a shell script, not a provider.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -108,6 +120,7 @@ pub enum Plan {
     Tabs,
     Files,
     Projects,
+    Session,
 }
 
 impl Plan {
@@ -125,6 +138,7 @@ impl Plan {
             "tabs" => Plan::Tabs,
             "files" => Plan::Files,
             "projects" => Plan::Projects,
+            "session" => Plan::Session,
             _ => return None,
         })
     }
@@ -208,6 +222,10 @@ pub struct SelfTest {
     edit_times: Vec<Duration>,
     nav_times: Vec<Duration>,
     files_started: Option<Instant>,
+    /// When the session test sent its message, and how many items the
+    /// transcript had then.
+    sent: Option<(Instant, usize)>,
+    first_event: bool,
     shot_taken: bool,
     vault_ready: bool,
     web_started: Instant,
@@ -229,6 +247,8 @@ impl SelfTest {
             edit_times: Vec::new(),
             nav_times: Vec::new(),
             files_started: None,
+            sent: None,
+            first_event: false,
             shot_taken: false,
             vault_ready: false,
             web_started: Instant::now(),
@@ -423,6 +443,8 @@ fn run(app: &mut App, step: Step) -> Task<Message> {
             after(Duration::from_secs(seconds()), Step::Finish),
         ]),
         (Plan::Showcase, Step::Show(number)) => showcase(app, number),
+        (Plan::Session, Step::Begin) => session(app, 0),
+        (Plan::Session, Step::Show(number)) => session(app, number),
         (Plan::Projects, Step::Begin) => projects(app, 0),
         (Plan::Projects, Step::Show(number)) => projects(app, number),
         (Plan::Files, Step::Begin) => files(app, 0),
@@ -1046,6 +1068,70 @@ fn chat_scroll(app: &mut App, number: u32) -> Task<Message> {
         step if step == streaming + 2 => Task::batch([measure(app, "settled"), next(300)]),
         _ => Task::done(Message::SelfTest(Step::Finish)),
     }
+}
+
+/// What the session test says to the agent.
+const SESSION_PROMPT: &str = "Why does the import drop rows with a blank date?";
+
+fn session(app: &mut App, number: u32) -> Task<Message> {
+    let next = |delay: u64| after(Duration::from_millis(delay), Step::Show(number + 1));
+    // The first chat on Claude Code, the agent the fake one answers as.
+    let claude = |pane: &Pane| matches!(&pane.body, Body::Chat(chat) if chat.agent == crate::chat::Agent::Claude);
+    let found = find_pane(app, claude).and_then(|id| match app.panes.get(&id) {
+        Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) => Some((id, chat)),
+        _ => None,
+    });
+    let Some((id, chat)) = found else {
+        if number > 0 {
+            return Task::done(Message::SelfTest(Step::Finish));
+        }
+        report("session_restored_items", 0);
+        report("session_resume_id_kept", false);
+        return Task::batch([
+            app.new_tab(NewPane::Chat(crate::chat::Agent::Claude)),
+            next(300),
+        ]);
+    };
+    let items = chat.transcript.items.len();
+    let running = chat.is_running();
+    let status = chat.transcript.status;
+    let session_id = chat.transcript.session_id.clone();
+    let Some(selftest) = app.selftest.as_mut() else {
+        return Task::none();
+    };
+    let Some((since, before)) = selftest.sent else {
+        if number == 0 {
+            report("session_restored_items", items);
+            report("session_resume_id_kept", session_id.is_some());
+            return next(300);
+        }
+        selftest.sent = Some((Instant::now(), items));
+        return Task::batch([say(id, SESSION_PROMPT), next(1)]);
+    };
+    // The message itself is one item. Anything past it came from the agent.
+    if !selftest.first_event && items > before + 1 {
+        selftest.first_event = true;
+        report(
+            "session_send_to_first_event_ms",
+            format!("{:.1}", millis(since.elapsed())),
+        );
+    }
+    let timed_out = since.elapsed() > Duration::from_secs(seconds());
+    if (items > before && !running) || timed_out {
+        report(
+            "session_send_to_done_ms",
+            format!("{:.1}", millis(since.elapsed())),
+        );
+        report("session_turn_status", format!("{status:?}").to_lowercase());
+        report("session_timed_out", timed_out);
+        report("session_items", items);
+        report("session_id", session_id.as_deref().unwrap_or("-"));
+        return Task::done(Message::SelfTest(Step::Finish));
+    }
+    after(Duration::from_millis(1), Step::Show(number))
 }
 
 /// A screenshot as an uncompressed BMP file: 24 bits a pixel, rows from

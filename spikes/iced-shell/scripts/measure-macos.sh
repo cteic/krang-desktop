@@ -155,6 +155,49 @@ else
   row "Go to another project" "not in this build" "\`KRANG_SELFTEST=projects\` printed nothing"
 fi
 
+# One chat turn, then the same chat after a restart. The agent is the
+# stand-in script, so these time the app's own work and the start of a
+# shell script, not a provider. A build that does not know the scenario
+# would stay open, so each run is given 30 s.
+session_run() {
+  KRANG_STATE_DIR="$1" KRANG_SELFTEST=session KRANG_SELFTEST_SECONDS=20 \
+    "$bin" > "$work/session.txt" 2>/dev/null &
+  pid=$!
+  (sleep 30; kill "$pid" 2>/dev/null) &
+  wait "$pid" 2>/dev/null || true
+}
+session_run "$work/state-session-0"
+if grep -q '^session_send_to_done_ms' "$work/session.txt"; then
+  how="\`KRANG_SELFTEST=session\` with \`scripts/fake-agent\`: the app's own overhead, not a provider"
+  firsts="" dones=""
+  for n in 1 2 3 4 5; do
+    session_run "$work/state-session-$n"
+    firsts="$firsts $(value session_send_to_first_event_ms "$work/session.txt")"
+    dones="$dones $(value session_send_to_done_ms "$work/session.txt")"
+  done
+  started=$(value session_id "$work/session.txt")
+  left=$(value session_items "$work/session.txt")
+  row "New chat, Send to first agent event, median of 5" "$(echo $firsts | tr ' ' '\n' | median) ms" "$how; runs:$firsts"
+  row "New chat, Send to end of turn, median of 5" "$(echo $dones | tr ' ' '\n' | median) ms" "$how; runs:$dones"
+  firsts="" dones="" same="the same session"
+  for n in 1 2 3 4 5; do
+    session_run "$work/state-session-5"
+    if [ "$n" = 1 ]; then
+      back=$(value session_restored_items "$work/session.txt")
+      kept=$(value session_resume_id_kept "$work/session.txt")
+    fi
+    [ "$(value session_id "$work/session.txt")" = "$started" ] || same="A DIFFERENT SESSION"
+    firsts="$firsts $(value session_send_to_first_event_ms "$work/session.txt")"
+    dones="$dones $(value session_send_to_done_ms "$work/session.txt")"
+  done
+  [ "$left" = "$back" ] && [ "$kept" = true ] && came="all came back" || came="DIFFERENT"
+  row "Chat after a restart" "$came" "the second run on one state folder; left $left items, restored $back, session id kept: $kept"
+  row "Resumed chat, Send to first agent event, median of 5" "$(echo $firsts | tr ' ' '\n' | median) ms" "$how; $same each time; runs:$firsts"
+  row "Resumed chat, Send to end of turn, median of 5" "$(echo $dones | tr ' ' '\n' | median) ms" "$how; runs:$dones"
+else
+  row "Chat turn and resume" "not in this build" "\`KRANG_SELFTEST=session\` printed nothing"
+fi
+
 # Pictures, drawn by the app itself.
 for theme in dark light; do
   KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-shot-$theme" KRANG_SELFTEST=hold KRANG_SELFTEST_SECONDS=2 \
