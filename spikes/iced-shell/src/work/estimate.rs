@@ -8,6 +8,9 @@
 //! because its total would be too low.
 
 use super::Issue;
+use crate::chat::Agent;
+use crate::shell::ledger::Entry;
+use crate::shell::spend::standing::span;
 
 /// The fewest finished issues a figure may rest on.
 pub const MIN_SAMPLE: usize = 5;
@@ -170,6 +173,96 @@ pub fn suggest(issue: &Issue, finished: &[Issue], actor: &str, unit: Unit) -> Su
             count: past.len(),
         },
     }
+}
+
+/// A size in words: "2 h", "1 h 30 min", "300k tokens", "1.2M tokens".
+pub fn size(value: f64, unit: Unit) -> String {
+    match unit {
+        Unit::Hours => span((value * 3600.0).round() as u64),
+        Unit::Tokens if value < 1000.0 => format!("{value:.0} tokens"),
+        Unit::Tokens if value < 999_500.0 => format!("{:.0}k tokens", value / 1000.0),
+        Unit::Tokens => format!("{:.1}M tokens", value / 1_000_000.0),
+    }
+}
+
+/// A planned size, rounded so it does not look exact: hours to ten
+/// minutes from an hour up and to five below, tokens as [`size`] does.
+pub fn about(value: f64, unit: Unit) -> String {
+    let rounded = match unit {
+        Unit::Hours => {
+            let minutes = value * 60.0;
+            let step = if minutes >= 60.0 { 10.0 } else { 5.0 };
+            ((minutes / step).round() * step).max(step) / 60.0
+        }
+        Unit::Tokens => value,
+    };
+    format!("about {}", size(rounded, unit))
+}
+
+fn issues(count: usize) -> String {
+    match count {
+        1 => String::from("1 issue"),
+        count => format!("{count} issues"),
+    }
+}
+
+/// A suggestion as one line. `worker` is the agent's name as the app
+/// shows it, such as Claude Code.
+pub fn line(suggestion: &Suggestion, unit: Unit, worker: &str) -> String {
+    match suggestion {
+        Suggestion::Scaled {
+            estimate,
+            ratio,
+            plan,
+        } => format!(
+            "estimate {}; past issues on {worker} took {:.1} to {:.1} times their estimate (median {:.1}, {}): plan for {}",
+            size(*estimate, unit),
+            ratio.low,
+            ratio.high,
+            ratio.median,
+            issues(ratio.count),
+            about(*plan, unit)
+        ),
+        Suggestion::Unscaled { estimate, count } => format!(
+            "estimate {}; not enough history on {worker} to scale it ({} with an estimate and runs, {MIN_SAMPLE} needed)",
+            size(*estimate, unit),
+            issues(*count)
+        ),
+        Suggestion::Label { label, actual } => format!(
+            "no estimate; {} finished issues labelled {label} took {} to {} (median {})",
+            actual.count,
+            size(actual.low, unit),
+            size(actual.high, unit),
+            size(actual.median, unit)
+        ),
+        Suggestion::Nothing => String::from("no estimate, and not enough history to suggest one"),
+    }
+}
+
+/// A second source, apart from the tracker: tokens per finished turn of
+/// one agent in this app's own ledger. The caller picks the entries, for
+/// example those of one project. It says nothing about how many turns an
+/// issue takes, so it sizes no issue. None below [`MIN_SAMPLE`] turns.
+pub fn per_turn<'a>(entries: impl IntoIterator<Item = &'a Entry>, agent: Agent) -> Option<Spread> {
+    let tokens = |entry: &Entry| {
+        let (input, output) = (entry.usage.input_tokens, entry.usage.output_tokens);
+        let stated = input.is_some() || output.is_some();
+        (entry.agent == agent && stated)
+            .then(|| (input.unwrap_or_default() + output.unwrap_or_default()) as f64)
+    };
+    let turns: Vec<f64> = entries.into_iter().filter_map(tokens).collect();
+    spread(&turns).filter(|spread| spread.count >= MIN_SAMPLE)
+}
+
+/// [`per_turn`] in words, named as the app's own ledger.
+pub fn ledger_line(turns: &Spread, worker: &str) -> String {
+    format!(
+        "This app's ledger: {} {worker} turns here used {} to {} a turn (median {}). It does not say how many turns an issue takes.",
+        turns.count,
+        size(turns.low, Unit::Tokens),
+        size(turns.high, Unit::Tokens),
+        size(turns.median, Unit::Tokens)
+    )
 }
 
 #[cfg(test)]
@@ -335,5 +428,68 @@ mod tests {
         // An open issue with no token estimate gets the label's tokens.
         let said = suggest(&issue, &finished(), "codex", Unit::Tokens);
         assert_eq!(said.planned(), Some(210_000.0));
+    }
+
+    #[test]
+    fn a_size_is_written_in_hours_and_minutes_or_in_thousands_of_tokens() {
+        assert_eq!(size(2.0, Unit::Hours), "2 h");
+        assert_eq!(size(1.5, Unit::Hours), "1 h 30 min");
+        assert_eq!(size(0.75, Unit::Hours), "45 min");
+        assert_eq!(size(850.0, Unit::Tokens), "850 tokens");
+        assert_eq!(size(300_000.0, Unit::Tokens), "300k tokens");
+        assert_eq!(size(1_240_000.0, Unit::Tokens), "1.2M tokens");
+        // Three hours twelve is not known to the minute.
+        assert_eq!(about(3.2, Unit::Hours), "about 3 h 10 min");
+        assert_eq!(about(0.72, Unit::Hours), "about 45 min");
+        assert_eq!(about(0.01, Unit::Hours), "about 5 min");
+        assert_eq!(about(421_000.0, Unit::Tokens), "about 421k tokens");
+    }
+
+    #[test]
+    fn each_suggestion_reads_as_one_line_with_its_count() {
+        let issue = open("NEW-1", "import", Some(2.0));
+        let said = |actor, worker| {
+            let suggestion = suggest(&issue, &finished(), actor, Unit::Hours);
+            line(&suggestion, Unit::Hours, worker)
+        };
+        assert_eq!(
+            said("claude-code", "Claude Code"),
+            "estimate 2 h; past issues on Claude Code took 1.5 to 2.0 times their estimate (median 1.8, 6 issues): plan for about 3 h 30 min"
+        );
+        assert_eq!(
+            said("codex", "Codex"),
+            "estimate 2 h; not enough history on Codex to scale it (2 issues with an estimate and runs, 5 needed)"
+        );
+        let bare = open("NEW-2", "import", None);
+        let suggestion = suggest(&bare, &finished(), "codex", Unit::Hours);
+        assert_eq!(
+            line(&suggestion, Unit::Hours, "Codex"),
+            "no estimate; 6 finished issues labelled import took 3 h to 4 h (median 3 h 30 min)"
+        );
+        assert_eq!(
+            line(&Suggestion::Nothing, Unit::Tokens, "Codex"),
+            "no estimate, and not enough history to suggest one"
+        );
+    }
+
+    #[test]
+    fn the_ledger_gives_tokens_a_turn_for_one_agent_and_nothing_from_few_turns() {
+        use crate::shell::spend::tests::turn;
+        let mut entries: Vec<Entry> = [10, 20, 30, 40, 50]
+            .iter()
+            .map(|thousands| turn(1, Agent::Claude, thousands * 900, thousands * 100, None))
+            .collect();
+        entries.push(turn(1, Agent::Codex, 5000, 5000, None));
+        let turns = per_turn(&entries, Agent::Claude).unwrap_or_else(|| unreachable!());
+        assert_eq!((turns.count, turns.median), (5, 30_000.0));
+        assert_eq!(
+            ledger_line(&turns, "Claude Code"),
+            "This app's ledger: 5 Claude Code turns here used 20k tokens to 40k tokens a turn (median 30k tokens). It does not say how many turns an issue takes."
+        );
+        assert_eq!(per_turn(&entries, Agent::Codex), None);
+        // A turn whose CLI printed no tokens is not a turn of zero.
+        entries[0].usage.input_tokens = None;
+        entries[0].usage.output_tokens = None;
+        assert_eq!(per_turn(&entries, Agent::Claude), None);
     }
 }
