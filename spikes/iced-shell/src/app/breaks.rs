@@ -21,10 +21,11 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::notify;
+use crate::shell::worklog::dayplan::{self, Plan};
 use crate::shell::worklog::session::{self, Request, Settings, Stored};
 use crate::shell::worklog::timer::{self, Mode, Notice, Phase, skips};
-use crate::shell::worklog::totals::{project_name, spell};
-use crate::shell::worklog::zone::{Zone, clock_text};
+use crate::shell::worklog::totals::{project_name, spell, totals};
+use crate::shell::worklog::zone::{DAY, Zone, clock_text};
 use crate::style::{self, measure, size, space};
 use crate::term::view::Input;
 use crate::work::briefing::{Live, LiveState};
@@ -54,6 +55,8 @@ pub struct Breaks {
     zone: Zone,
     stored: Stored,
     settings: Settings,
+    /// Today's plan, for the nudge at its stop time.
+    plan: Option<Plan>,
     /// A clock that stands still, for tests.
     fixed: Option<u64>,
     now: u64,
@@ -121,6 +124,7 @@ impl Breaks {
             zone,
             stored: Stored::default(),
             settings: Settings::default(),
+            plan: None,
             fixed,
             now: 0,
             typed: String::new(),
@@ -146,6 +150,31 @@ impl Breaks {
         };
         self.stored = session::load(dir);
         self.settings = session::settings(dir).0;
+        self.plan = dayplan::on(dir, self.zone.day(self.now as i64));
+    }
+
+    /// The day plan's nudge when its stop time has come: its title and
+    /// body. It is given once a day, and only while a block or a break is
+    /// open. It stops nothing.
+    pub fn nudge(&mut self) -> Option<(String, String)> {
+        let (dir, now) = (self.dir.clone()?, self.now);
+        let today = self.zone.day(now as i64);
+        let of_day = self.zone.wall(now as i64).rem_euclid(DAY) as u64;
+        let open = !matches!(self.stored.timer.phase, Phase::Idle);
+        let nudged = self.stored.nudged_day == today;
+        if !dayplan::nudge_due(self.plan.as_ref(), of_day, open, nudged) {
+            return None;
+        }
+        let plan = self.plan.clone()?;
+        let mut log = crate::shell::worklog::Log::read(&dir);
+        if let Phase::Running(running) = &self.stored.timer.phase {
+            let paused = running.paused_at.map_or(0, |at| now.saturating_sub(at));
+            log.pause(running.id, running.paused + paused);
+        }
+        let worked = totals(&log, &self.zone, now).today;
+        session::nudged(&dir, today).ok()?;
+        self.reload();
+        Some(plan.nudge(worked))
     }
 
     fn on_break(&self) -> bool {
@@ -304,7 +333,9 @@ impl Breaks {
             text(what).size(size::BODY),
             meta(agents_line(agents(live))),
             choices,
-            row![exit, meta(how)].spacing(space::L).align_y(Alignment::Center),
+            column![meta(how), exit]
+                .spacing(space::M)
+                .align_x(Alignment::Center),
             meta(String::from(
                 "Each skip, postponement and exit is kept in the day's record. Quitting the app always works."
             )),
@@ -335,6 +366,11 @@ impl App {
         let notices = self.breaks.update(message);
         let enforced = self.breaks.settings.overlay;
         let mut tasks = Vec::new();
+        if let Some((title, body)) = self.breaks.nudge() {
+            tasks.push(self.say(format!("{title}. {body}")));
+            let kind = notify::Kind::Done;
+            let _ = notify::send(&notify::Note { title, body, kind });
+        }
         for (notice, mode) in notices {
             let (title, body) = words(notice, mode, enforced);
             if notice == Notice::EyeRest {
@@ -512,6 +548,34 @@ mod tests {
         assert_eq!(notices, [(Notice::BreakDone, Mode::Pomodoro)]);
         assert_eq!(kept(&breaks), [What::Taken]);
         let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn the_day_plan_nudges_once_at_its_stop_time_and_stops_nothing() {
+        let dir = std::env::temp_dir().join(format!("krang-breaks-nudge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let zone = Zone::fixed("UTC", 0);
+        let today = zone.day(MONDAY as i64);
+        let plan = dayplan::typed(today, "7.5", "09:30", None, MONDAY).unwrap();
+        dayplan::keep(&dir, &plan).unwrap();
+        let mut breaks = Breaks::open(Some(dir.clone()), zone.clone(), Some(MONDAY + 1800));
+        assert_eq!(breaks.nudge(), None, "nothing is open");
+        let start = Request::Start {
+            project: String::new(),
+        };
+        breaks.send(start, MONDAY);
+        breaks.now = MONDAY + 1799;
+        assert_eq!(breaks.nudge(), None, "a second early");
+        breaks.now = MONDAY + 1800;
+        let (title, body) = breaks.nudge().unwrap();
+        assert_eq!(title, "It is 09:30, the time you set to stop");
+        assert_eq!(body, "30 min worked of 7 h 30 min planned.");
+        assert_eq!(breaks.nudge(), None, "once a day");
+        // The timer goes on, and a restart does not nudge again.
+        let mut breaks = Breaks::open(Some(dir.clone()), zone, Some(MONDAY + 3600));
+        assert!(matches!(breaks.stored.timer.phase, Phase::Running(_)));
+        assert_eq!(breaks.nudge(), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

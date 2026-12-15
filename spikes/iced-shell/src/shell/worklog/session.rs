@@ -35,6 +35,9 @@ pub struct Stored {
     /// The mode the next block starts in.
     #[serde(default)]
     pub mode: Mode,
+    /// The local day the day plan's stop time was last announced on.
+    #[serde(default)]
+    pub nudged_day: i64,
 }
 
 /// What ended, as `breaks.jsonl` names it.
@@ -321,6 +324,13 @@ pub fn send(
     stored.timer = step.state;
     written(save(dir, &stored), "The timer")?;
     Ok(notices)
+}
+
+/// Keeps that the day plan's stop time was announced on a day.
+pub fn nudged(dir: &Path, day: i64) -> Result<(), String> {
+    let mut stored = load(dir);
+    stored.nudged_day = day;
+    written(save(dir, &stored), "The timer")
 }
 
 /// Chooses the mode the next block starts in.
