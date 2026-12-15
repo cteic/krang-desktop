@@ -114,7 +114,7 @@ pub fn rows(
             row(&mut rows, project).git = Some(counted.clone());
         }
     }
-    rows.sort_by_key(|row| (std::cmp::Reverse(row.hours), row.project.clone()));
+    rows.sort_by(|a, b| a.project.cmp(&b.project));
     rows
 }
 
