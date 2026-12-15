@@ -1,10 +1,11 @@
 //! The chat pane: a transcript over a command-line agent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{Space, button, column, container, markdown, row, text, text_editor};
 use iced::{Element, Length, Padding};
 
+use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
@@ -240,6 +241,19 @@ impl ChatPane {
         }
     }
 
+    /// The files a message names with @, read for what each is. A file
+    /// that cannot go, such as one that is too big, stops the message with
+    /// a line that says why.
+    fn attachments(&self, prompt: &str, folder: Option<&Path>) -> Result<Vec<Attachment>, String> {
+        let Some(folder) = folder else {
+            return Ok(Vec::new());
+        };
+        attach::mentions(prompt, folder)
+            .iter()
+            .map(|path| Attachment::from_path(path))
+            .collect()
+    }
+
     pub fn send(
         &mut self,
         pane: u64,
@@ -255,7 +269,39 @@ impl ChatPane {
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
-        let mut args = self.agent.args(&request);
+        let args = self.agent.args(&request);
+        // Files named with @ go to the agent the way it takes them. A chat
+        // held to local models sends nothing to a hosted one, with or
+        // without a file.
+        let folder = directory
+            .as_deref()
+            .and_then(|folder| std::fs::canonicalize(folder).ok());
+        let here = match self.local_only {
+            true => crate::chat::harness::runs_on_this_machine(self.agent),
+            false => self.agent.runs_locally(),
+        };
+        let attached = self
+            .attachments(&prompt, folder.as_deref())
+            .and_then(|files| {
+                let folder = folder.as_deref();
+                attach::apply(
+                    self.agent,
+                    &files,
+                    &prompt,
+                    args,
+                    folder,
+                    here,
+                    self.local_only,
+                )
+            });
+        let (prompt, mut args) = match attached {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.transcript.start_failed(error);
+                self.refresh();
+                return;
+            }
+        };
         // An agent that takes the prompt as an argument gets nothing typed
         // on standard input.
         let typed = match self.agent.prompt_arg(&prompt) {
@@ -849,6 +895,33 @@ mod tests {
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
         pane.keep_where(|agent| agent == Agent::Local);
         assert_eq!(pane.available, vec![Agent::Local]);
+    }
+
+    #[test]
+    fn a_local_only_chat_sends_nothing_to_a_hosted_agent() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        // However a hosted agent came to be chosen, the send is refused.
+        pane.local_only = true;
+        pane.draft = text_editor::Content::with_text("summarise the payroll file");
+        let (sender, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        pane.send(1, 1, None, &sender);
+        assert!(!pane.is_running());
+        assert!(sent.try_recv().is_err());
+        assert_eq!(
+            pane.transcript.items.last(),
+            Some(&Item::Error {
+                text: String::from(
+                    "This chat is local only, and Claude Code is not a model on this Mac. Nothing was sent."
+                )
+            })
+        );
+        assert_eq!(pane.retryable(), Some("summarise the payroll file"));
     }
 
     #[test]
