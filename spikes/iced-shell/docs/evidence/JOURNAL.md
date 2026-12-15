@@ -545,3 +545,84 @@ is the same figure. The test looks at the chat once a millisecond.
 Not done: a timing against a real provider, and any simulator test of the
 chat pane. An existing test, `vault::index::tests::a_walk_stops_at_its_limits`,
 failed once in five full runs and passed alone. Not looked into.
+## 2026-12-15: notifications, and giving an agent files and pictures
+
+Two modules with tests, `src/shell/notify.rs` and `src/chat/attach.rs`.
+Neither is called from the window yet. Everything below was run on this
+Mac, macOS 26.6.1, unless a line says it was not.
+
+### Which notification route works
+
+Tried with small scratch programs, then with the app's own `send`
+function built into scratch bundles. The scratch bundles used their own
+made-up bundle ids, not the app's, so the app's first question to the
+owner is still unasked.
+
+| Tried | What came back |
+| --- | --- |
+| Notification centre (`UNUserNotificationCenter`) from a bare binary | The process dies with an exception: no bundle. `send` checks for a bundle first |
+| The same from a bundle as `scripts/bundle-macos.sh` left it (the linker's signature only, `Info.plist` not bound) | Refused at once, error 1 of `UNErrorDomain`. Permission stays undecided, and nothing is asked |
+| The same from a bundle signed with `codesign --sign -`, kept under the scratch folder in `/private/tmp` | Refused at once: "Notifications are not allowed for this application" |
+| The same signed bundle under the home folder | The request waits for an answer. macOS is asking the person |
+| The old `NSUserNotification` | Delivered count 0, bare and bundled. Dropped |
+| `osascript -e 'display notification ...'` | Exit 0 in 0.27 s. No permission was asked of the caller |
+
+Decided: an app bundle uses the notification centre, a bare binary uses
+`osascript`. `scripts/bundle-macos.sh` now signs the bundle, checked with
+`codesign -dv`: `flags=0x2(adhoc)`, `Info.plist entries=9`. A bundle that
+macOS will not let ask falls back to `osascript`. A person's "no" does not.
+
+What a person must click once: Allow, on the question macOS shows at the
+first note from Krang Shell.
+
+Got wrong first: all the early tries ran from the scratch folder and were
+refused, which looked like "a bundle signed without an identity cannot
+ask". The same bundle under the home folder could. The place mattered.
+
+Found on the way: a question nobody answered left the permission at
+"denied" by the next run, about 30 seconds later, with nobody at the
+keyboard. Whether a person who is present gets longer is unverified. So a
+missed question means a trip to System Settings, and the README says so.
+The decision is kept by bundle id: it held after the bundle was rebuilt
+and signed again.
+
+Unverified: nobody saw the screen. No banner was confirmed by eye, by
+either route, nor the sender name `osascript` shows (widely reported as Script
+Editor, not checked here). The "Allow" path was never taken, so a granted post is
+untested: only refused, undecided and denied were seen. The notification
+centre shows no banner for the app in front unless the app asks for one,
+which `send` does not do, so a note for a chat in another tab while the
+window has the keyboard may go straight to the list.
+
+### How each agent takes a file and a picture
+
+One question per turn, with a made-up text file ("The harbour code is
+MARLIN-42.") and this repo's own `tests/visual/work-list-light.png` (which
+issue is under "In review": DEMO-7). A turn counted when both answers were
+right and the agent's own tool lines showed how it got them.
+
+| Agent | Text file | Picture | Outside the chat's folder |
+| --- | --- | --- | --- |
+| Claude Code 2.1.347 (haiku) | Path in the prompt, read with its Read tool: right | The same: right | Right with `--add-dir`, and also without it in read-only mode |
+| Codex 0.175.0 | Path in the prompt, read with `cat`: right | `--image <file>`: right, on a first turn and on `exec resume` | Right by full path in the read-only sandbox |
+| Antigravity 1.5.31 | Path in the prompt, `read_file`: right | The same: right | Right with `--add-dir` |
+| Qwen Code 0.30.1 on the local Ollama | Path in the prompt: no answer. Two turns printed their first line and nothing more, stopped after 16 minutes and after 270 seconds. The Mac's load average was over 600 at the time, so this says nothing either way | Not tried. Refused in code | Not tried |
+| Local helper | The app puts the file's words in the prompt. No turn run: unit test only | Refused in code | Not relevant: the app reads the file |
+| Gemini CLI | Not installed here. Path route written, not tried | Refused in code | Not tried |
+
+Not tried: Claude Code's `--input-format stream-json` with picture blocks
+(its help lists the flag), since the path route worked. Qwen Code's and
+Gemini's `@path` form. Any file that is neither text nor one of the four
+picture formats, such as a PDF: an agent with tools is given its path.
+
+Got wrong first: Codex's `--image` takes every word up to the next flag,
+so placed last it would take the `-` that means "prompt on standard
+input". It goes straight after `--json`, where a flag always follows.
+
+Real turns spent: Claude Code 3, Codex 2, Antigravity 2, Qwen Code 2 on the local model, neither finished,
+Local 0. No figure for cost: only what each CLI printed was read.
+
+Pasted pictures are kept under `attachments` in the state folder. An
+agent needs the file only while its turn runs, but a retry after a failed
+turn needs it again. Suggested: prune at start-up what is older than 30
+days. `prune` exists and nothing calls it.

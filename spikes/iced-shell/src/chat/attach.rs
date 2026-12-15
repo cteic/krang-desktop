@@ -492,6 +492,8 @@ pub fn apply(
             Ok((with_list(prompt, &rest, folder), args))
         }
         Agent::Qwen | Agent::Gemini if pictures => Err(no_pictures(agent)),
+        // Written from Qwen Code's help. Not seen to work: two turns on the
+        // local model gave no reply before they were stopped.
         Agent::Qwen => Ok((
             with_list(prompt, &all, folder),
             in_front(

@@ -208,6 +208,57 @@ The fake agent streams a Markdown reply with a tool call, cost and tokens. A
 message containing `slow` streams for ten seconds (try Stop), `error` fails
 with an error result, and `crash` exits with a message on standard error.
 
+### Notifications
+
+`src/shell/notify.rs` decides when the end of a turn is worth a macOS
+notification, and posts it. The chat pane does not call it yet.
+
+A note goes out only when the person is not looking at that chat: another
+app has the keyboard, or the chat is in another tab. A finished turn must
+also have taken 10 seconds or more. A failed turn, or an agent that waits
+on the person, always counts. The words are the chat's title, the agent
+and the outcome, such as "Codex finished in demo-api" or "Claude Code
+failed: usage limit". The reply and the agent's own error text never go
+into a note, so nothing private reaches a lock screen.
+
+```toml
+# settings.toml, in the state folder
+[notifications]
+enabled = true
+after_seconds = 10
+```
+
+The app bundle posts through the system's notification centre, under its
+own name. `scripts/bundle-macos.sh` signs the bundle for this Mac only,
+because macOS refuses to let an unsigned bundle ask. The first note makes
+macOS ask once whether Krang Shell may send notifications: click Allow. If
+that question is missed, turn them on under System Settings, Notifications,
+Krang Shell. A "no" there is respected. A binary run without a bundle, as
+`cargo run` does, posts through `osascript`, which macOS shows as coming
+from Script Editor. `KRANG_QUIET=1`, a self-test and a test run post nothing.
+
+### Attaching files and pictures
+
+`src/chat/attach.rs` turns files into what each agent takes. The message
+box does not call it yet.
+
+| Agent | A text file | A picture |
+| --- | --- | --- |
+| Claude Code | Its path, listed above the prompt | The same: it reads the picture itself |
+| Codex | Its path, listed above the prompt | `--image <file>` |
+| Antigravity | Its path, listed above the prompt | The same |
+| Qwen Code (local) | Its path (not seen to work: no reply in two tries) | Refused, with the reason |
+| Gemini | Its path (not tried: not installed here) | Refused |
+| Local (text only) | Its words, put in the prompt | Refused |
+
+A picture is told by its first bytes, not its name: PNG, JPEG, GIF or
+WebP, up to 10 MB. A text file may be up to 1 MB. `@src/main.rs` in a
+draft names a file in the chat's folder, and `@"my notes.txt"` one with a
+space. A mention never reaches outside that folder, by `..`, a full path
+or a link. A pasted picture is kept under `attachments` in the state
+folder, named from its bytes. A chat marked local only refuses to send
+anything to an agent that is not a model on this Mac.
+
 ### Where things are kept
 
 The workspace (tabs and their names, panes, each pane's directory, note,
