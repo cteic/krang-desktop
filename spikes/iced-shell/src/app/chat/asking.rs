@@ -104,10 +104,13 @@ impl ChatPane {
         .width(Length::Fill)
         .style(style::well(false));
         let answers = row![
-            text("Nothing runs until you answer. No answer in 30 minutes is a no.")
-                .size(size::META)
-                .style(style::muted)
-                .width(Length::Fill),
+            text(format!(
+                "Nothing runs until you answer. No answer in {} minutes is a no.",
+                crate::kd::protocol::PERMIT_ANSWER_WITHIN.as_secs() / 60
+            ))
+            .size(size::META)
+            .style(style::muted)
+            .width(Length::Fill),
             answer("Deny", style::secondary, false),
             answer("Allow once", style::primary, true),
         ]

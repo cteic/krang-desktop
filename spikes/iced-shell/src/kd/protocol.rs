@@ -75,9 +75,10 @@ pub enum Command {
 }
 
 /// How long the app waits for the person to answer a permit request before
-/// the answer is no. Claude Code 2.1.347 was still waiting for its prompt
-/// tool after 45 minutes, see `docs/permission-requests.md`.
-pub const PERMIT_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// the answer is no. It must stay under the 1800 seconds after which Claude
+/// Code 2.1.347 gives up on a silent prompt tool and lets the model try
+/// again, see `docs/permission-requests.md`.
+pub const PERMIT_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(25 * 60);
 
 /// The app's answer to a permit request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +368,13 @@ mod tests {
         let failed = Response::err("no such pane");
         let line = encode(&failed).unwrap_or_default();
         assert_eq!(decode_response(&line), Ok(failed));
+    }
+
+    #[test]
+    fn the_wait_for_an_answer_ends_before_claude_code_gives_up() {
+        // Measured: "sent no response or progress for 1800s; aborting".
+        let gives_up = std::time::Duration::from_secs(1800);
+        assert!(PERMIT_ANSWER_WITHIN + std::time::Duration::from_secs(60) < gives_up);
     }
 
     #[test]
