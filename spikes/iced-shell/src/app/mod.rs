@@ -537,7 +537,11 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
-            PaneKind::Worklog => Body::Worklog(Box::default()),
+            PaneKind::Worklog => {
+                let (pane, load) = worklog::WorklogPane::new(id);
+                task = load;
+                Body::Worklog(Box::new(pane))
+            }
             PaneKind::Dashboard => {
                 let (pane, load) = DashboardPane::new(id);
                 task = load;
@@ -2348,15 +2352,17 @@ impl App {
                 if let Some(Body::Worklog(worklog)) =
                     self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
-                    return worklog.update(message);
+                    return worklog.update(id, message);
                 }
             }
             Message::WorklogTick => {
-                for pane in self.panes.values_mut() {
+                let mut tasks = Vec::new();
+                for (id, pane) in &mut self.panes {
                     if let Body::Worklog(worklog) = &mut pane.body {
-                        let _ = worklog.update(worklog::WorklogMessage::Tick);
+                        tasks.push(worklog.update(*id, worklog::WorklogMessage::Tick));
                     }
                 }
+                return Task::batch(tasks);
             }
             Message::Dashboard(id, message) => return self.dashboard(id, message),
             Message::Tool(call) => {
