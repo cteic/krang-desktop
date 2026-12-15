@@ -255,3 +255,180 @@ pub fn write(dir: &Path, day: i64, text: &str) -> std::io::Result<PathBuf> {
     std::fs::rename(beside, &file)?;
     Ok(file)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::gitlog::Counted;
+    use super::super::timer::Mode;
+    use super::*;
+
+    /// 09:00 UTC on Monday 2 March 2026.
+    const MONDAY: u64 = 1_772_442_000;
+
+    fn entry(id: u64, start: u64, end: u64, note: &str) -> Record {
+        Record {
+            id,
+            project: String::from("/Users/demo/src/demo-api"),
+            start: MONDAY + start,
+            end: Some(MONDAY + end),
+            note: note.to_string(),
+            mode: Some(Mode::Pomodoro),
+            ..Record::default()
+        }
+    }
+
+    fn rest(what: What, start: u64, end: u64) -> Rest {
+        Rest {
+            what,
+            mode: Mode::Pomodoro,
+            project: String::new(),
+            start: MONDAY + start,
+            end: MONDAY + end,
+        }
+    }
+
+    fn row() -> Row {
+        Row {
+            project: String::from("demo-api"),
+            hours: 3000,
+            agent_seconds: 1500,
+            turns: 3,
+            unrecorded: 1,
+            tokens_in: 18_400,
+            tokens_out: 2100,
+            cost_usd: Some(0.5),
+            git: Some(Counted {
+                commits: 3,
+                files: 4,
+                added: 120,
+                removed: 30,
+                in_sessions: 2,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_row_says_what_was_not_recorded_and_never_shows_it_as_zero() {
+        assert_eq!(
+            cells(&row()),
+            [
+                "demo-api",
+                "50 min",
+                "25 min",
+                "3 (1 with no length)",
+                "18,400",
+                "2,100",
+                "$0.50",
+                "3 (2 in sessions)",
+                "4",
+                "+120 -30",
+                "30 min"
+            ]
+        );
+        let untimed = Row {
+            unrecorded: 3,
+            agent_seconds: 0,
+            cost_usd: None,
+            git: None,
+            ..row()
+        };
+        let cells = cells(&untimed);
+        assert_eq!(
+            (cells[2].as_str(), cells[6].as_str()),
+            ("not recorded", "not given")
+        );
+        assert_eq!(
+            (cells[7].as_str(), cells[10].as_str()),
+            ("not read", "no ratio")
+        );
+        let quiet = super::cells(&Row::default());
+        assert_eq!(
+            (quiet[1].as_str(), quiet[2].as_str(), quiet[6].as_str()),
+            ("none", "none", "none")
+        );
+        assert_eq!(run_time(45), "45 s");
+        assert_eq!(notes(&[untimed]).len(), 1);
+        assert_eq!(notes(&[row()]).len(), 3);
+        assert!(notes(&[Row::default()]).is_empty());
+    }
+
+    #[test]
+    fn a_day_is_written_with_its_entries_breaks_both_sides_and_a_footer() {
+        let zone = Zone::fixed("UTC", 0);
+        let entries = [entry(1, 0, 1500, ""), entry(2, 1560, 3060, "a | b\nc")];
+        let entries: Vec<&Record> = entries.iter().collect();
+        let rests = [
+            rest(What::Skipped, 1500, 1560),
+            rest(What::Eye, 2760, 2780),
+            rest(What::Taken, 3060, 3360),
+            // Tuesday's break is not Monday's.
+            rest(What::Aborted, 90_000, 90_060),
+        ];
+        let plan = super::super::dayplan::typed(zone.day(MONDAY as i64), "7.5", "18:00", None, 1);
+        let rows = [row()];
+        let day = Day {
+            day: zone.day(MONDAY as i64),
+            zone: &zone,
+            now: MONDAY + 4000,
+            entries: &entries,
+            rests: &rests,
+            rows: &rows,
+            plan: plan.as_ref().ok(),
+        };
+        let text = render(&day);
+        let expected = [
+            "# Work log: 2026-03-02 (Monday)",
+            "",
+            "Total: 50 min in 2 entries.",
+            "",
+            "Plan: 7 h 30 min, stop at 18:00.",
+            "",
+            "| Start | End | Length | Mode | Project | Note |",
+            "| --- | --- | --- | --- | --- | --- |",
+            "| 09:00 | 09:25 | 25 min | Pomodoro | demo-api |  |",
+            "| 09:26 | 09:51 | 25 min | Pomodoro | demo-api | a \\| b c |",
+            "",
+            "## Breaks",
+            "",
+            "| Start | End | What | Mode |",
+            "| --- | --- | --- | --- |",
+            "| 09:25 | 09:26 | skipped | Pomodoro |",
+            "| 09:51 | 09:56 | taken | Pomodoro |",
+            "",
+            "## Your hours and the agents' run time",
+            "",
+        ]
+        .join("\n");
+        assert!(text.starts_with(&expected), "{text}");
+        assert!(text.contains("| demo-api | 50 min | 25 min | 3 (1 with no length) | 18,400 | 2,100 | $0.50 | 3 (2 in sessions) | 4 | +120 -30 | 30 min |\n"));
+        assert!(text.contains("\nCommits are authored as you whoever typed them"));
+        assert!(text.ends_with(
+            "\nSkips: 1. Postponements: 0. Eye prompts: 1. Emergency exits: 0. Turns with no length recorded: 1.\n"
+        ));
+        assert_eq!(render(&day), text, "the same input gives the same text");
+    }
+
+    #[test]
+    fn an_empty_day_has_no_empty_sections_and_the_file_is_named_for_the_day() {
+        let zone = Zone::fixed("UTC", 0);
+        let day = Day {
+            day: zone.day(MONDAY as i64),
+            zone: &zone,
+            now: MONDAY,
+            entries: &[],
+            rests: &[],
+            rows: &[],
+            plan: None,
+        };
+        assert_eq!(
+            render(&day),
+            "# Work log: 2026-03-02 (Monday)\n\nNo entries.\n\nSkips: 0. Postponements: 0. Eye prompts: 0. Emergency exits: 0. Turns with no length recorded: 0.\n"
+        );
+        let dir = std::env::temp_dir().join(format!("krang-export-{}", std::process::id()));
+        let file = write(&dir, day.day, "made up\n").unwrap();
+        assert!(file.ends_with("exports/worklog-2026-03-02.md"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "made up\n");
+        assert!(!dir.join("exports/worklog-2026-03-02.md.new").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
