@@ -25,10 +25,11 @@ pub mod timer;
 pub mod totals;
 pub mod zone;
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::shell::jsonl;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -100,6 +101,23 @@ pub struct Log {
     records: Vec<Record>,
     /// Lines of the file that were not read.
     pub unread: usize,
+    /// The highest id in use. A line that was not read may hold an id, so
+    /// each one counts as the next id of its time.
+    highest: u64,
+    /// The file is there and could not be read. Nothing is added to a log
+    /// in this state: it looks empty, and its ids would be given again.
+    pub refused: bool,
+}
+
+/// Why nothing is kept when [`Log::refused`] is set.
+pub const REFUSED: &str = "The worklog file could not be read, so nothing was changed.";
+
+/// The id in a line that did not parse, when the line holds a whole one.
+fn id_in(line: &[u8]) -> Option<u64> {
+    let line = String::from_utf8_lossy(line);
+    let (_, rest) = line.split_once("\"id\":")?;
+    let (id, _) = rest.split_once(',')?;
+    id.trim().parse().ok()
 }
 
 pub fn file(dir: &Path) -> PathBuf {
@@ -109,22 +127,36 @@ pub fn file(dir: &Path) -> PathBuf {
 impl Log {
     /// The log in the state folder. A missing file is an empty log.
     pub fn read(dir: &Path) -> Self {
-        let text = std::fs::read_to_string(file(dir)).unwrap_or_default();
-        Self::from_text(&text)
+        match jsonl::bytes(&file(dir)) {
+            Ok(bytes) => Self::from_bytes(&bytes),
+            Err(_) => Self {
+                refused: true,
+                ..Self::default()
+            },
+        }
     }
 
     pub fn from_text(text: &str) -> Self {
+        Self::from_bytes(text.as_bytes())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Self {
         let mut log = Self::default();
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            match serde_json::from_str::<Record>(line) {
+        for line in jsonl::parse::<Record>(bytes) {
+            match line {
                 Ok(record) => log.put(record),
-                Err(_) => log.unread += 1,
+                Err(line) => {
+                    log.unread += 1;
+                    let next = log.highest.saturating_add(1);
+                    log.highest = next.max(id_in(line).unwrap_or(0));
+                }
             }
         }
         log
     }
 
     fn put(&mut self, record: Record) {
+        self.highest = self.highest.max(record.id);
         match self.records.iter_mut().find(|known| known.id == record.id) {
             Some(known) => *known = record,
             None => self.records.push(record),
@@ -168,12 +200,7 @@ impl Log {
 
     /// The id the next new record gets.
     pub fn next_id(&self) -> u64 {
-        self.records
-            .iter()
-            .map(|record| record.id)
-            .max()
-            .unwrap_or(0)
-            + 1
+        self.highest.saturating_add(1)
     }
 
     /// A timer started now. One timer runs at a time.
@@ -263,14 +290,10 @@ impl Log {
     /// Writes a record at the end of the file, then shows it. A record that
     /// could not be written is not shown as if it were kept.
     pub fn keep(&mut self, dir: &Path, record: Record) -> std::io::Result<()> {
-        std::fs::create_dir_all(dir)?;
-        let mut line = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
-        line.push(b'\n');
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(file(dir))?;
-        file.write_all(&line)?;
+        if self.refused {
+            return Err(std::io::Error::other(REFUSED));
+        }
+        jsonl::append(&file(dir), &record)?;
         self.put(record);
         Ok(())
     }
@@ -409,6 +432,48 @@ mod tests {
         log.put(fixed);
         let short = log.change(2, draft("a", 100, 160), 960).unwrap();
         assert_eq!((short.paused, short.seconds(0)), (0, 60));
+    }
+
+    #[test]
+    fn a_torn_line_loses_no_later_entry_and_its_id_is_not_given_again() {
+        let dir = temporary("torn");
+        let mut log = Log::default();
+        log.keep(
+            &dir,
+            log.add(Kind::Entry, draft("a", 100, 200), 300).unwrap(),
+        )
+        .unwrap();
+        // The second entry was cut inside a letter of its note.
+        let mut torn = std::fs::read(file(&dir)).unwrap();
+        torn.extend(b"{\"id\":2,\"start\":5,\"note\":\"caf\xc3");
+        std::fs::write(file(&dir), torn).unwrap();
+        let mut log = Log::read(&dir);
+        assert_eq!(
+            (log.entries().count(), log.unread, log.next_id()),
+            (1, 1, 3)
+        );
+        let next = log.add(Kind::Entry, draft("b", 400, 500), 600).unwrap();
+        log.keep(&dir, next).unwrap();
+        let log = Log::read(&dir);
+        assert_eq!((log.entries().count(), log.unread), (2, 1));
+        // An id cut short may be any: the next one of its time is left.
+        let log = Log::from_text("{\"id\":8,\"start\":1,\"end\":2}\n{\"id\":9");
+        assert_eq!(log.next_id(), 10);
+        let log = Log::from_text("{\"id\":40,\"start\":1,");
+        assert_eq!(log.next_id(), 41);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_an_empty_log() {
+        let dir = temporary("refused");
+        std::fs::create_dir_all(file(&dir)).unwrap();
+        let mut log = Log::read(&dir);
+        assert!(log.refused);
+        let entry = log.add(Kind::Entry, draft("a", 1, 2), 3).unwrap();
+        assert!(log.keep(&dir, entry).is_err());
+        assert_eq!(log.entries().count(), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

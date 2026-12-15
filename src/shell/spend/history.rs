@@ -7,7 +7,6 @@
 //! has one line per turn a CLI ended with a usage-limit message. A line
 //! that does not parse is skipped.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::day_of;
 use crate::chat::Agent;
 use crate::chat::quota::{Limit, Quota};
+use crate::shell::jsonl;
 
 /// One limit of a reading. The fields are those of [`Limit`], unchanged.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -117,35 +117,13 @@ pub fn hits_file(dir: &Path) -> PathBuf {
     dir.join("limit-hits.jsonl")
 }
 
-fn append_line<T: Serialize>(file: &Path, value: &T) -> std::io::Result<()> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut line = serde_json::to_vec(value).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file)?;
-    file.write_all(&line)
-}
-
-fn read_lines<T: for<'a> Deserialize<'a>>(file: &Path) -> Vec<T> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
-}
-
 /// Every reading kept, oldest first. A missing file is no readings.
 pub fn read(dir: &Path) -> Vec<Reading> {
-    read_lines(&readings_file(dir))
+    jsonl::read(&readings_file(dir)).0
 }
 
 pub fn append(dir: &Path, reading: &Reading) -> std::io::Result<()> {
-    append_line(&readings_file(dir), reading)
+    jsonl::append(&readings_file(dir), reading)
 }
 
 /// How long the same figures are not written again. Claude Code prints its
@@ -178,17 +156,18 @@ pub fn latest(readings: &[Reading], agent: Agent) -> Option<&Reading> {
 }
 
 pub fn read_hits(dir: &Path) -> Vec<Hit> {
-    read_lines(&hits_file(dir))
+    jsonl::read(&hits_file(dir)).0
 }
 
 /// Notes that a turn of this agent ended at a usage limit.
 pub fn record_hit(dir: &Path, agent: Agent, now: u64) -> std::io::Result<()> {
-    append_line(&hits_file(dir), &Hit { at: now, agent })
+    jsonl::append(&hits_file(dir), &Hit { at: now, agent })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("krang-quota-{name}-{}", std::process::id()));

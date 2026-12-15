@@ -10,14 +10,14 @@
 //! The worklog is written first and `timer.json` last. If the app dies in
 //! between, [`settled`] makes the timer agree with the worklog again.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::timer::{self, Block, Effect, Event, Mode, Notice, Outcome, Phase, Running, State};
-use super::{Kind, Log, Record};
+use super::{Kind, Log, REFUSED, Record};
 use crate::chat::harness::SETTINGS_FILE;
+use crate::shell::jsonl;
 
 pub fn timer_file(dir: &Path) -> PathBuf {
     dir.join("timer.json")
@@ -78,11 +78,7 @@ pub struct Rest {
 
 /// Every line of `breaks.jsonl`, oldest first, and how many did not read.
 pub fn rests(dir: &Path) -> (Vec<Rest>, usize) {
-    let text = std::fs::read_to_string(breaks_file(dir)).unwrap_or_default();
-    let lines = text.lines().filter(|line| !line.trim().is_empty());
-    let read: Vec<Option<Rest>> = lines.map(|line| serde_json::from_str(line).ok()).collect();
-    let unread = read.iter().filter(|rest| rest.is_none()).count();
-    (read.into_iter().flatten().collect(), unread)
+    jsonl::read(&breaks_file(dir))
 }
 
 /// The `[breaks]` table of `settings.toml`.
@@ -201,14 +197,7 @@ pub fn settled(mut stored: Stored, log: &Log) -> Stored {
 
 /// Adds one line to `breaks.jsonl`.
 pub fn keep_rest(dir: &Path, rest: &Rest) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut line = serde_json::to_vec(rest).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(breaks_file(dir))?;
-    file.write_all(&line)
+    jsonl::append(&breaks_file(dir), rest)
 }
 
 fn written<T>(result: std::io::Result<T>, file: &str) -> Result<T, String> {
@@ -254,6 +243,9 @@ pub fn send(
     settings: &Settings,
 ) -> Result<Vec<(Notice, Mode)>, String> {
     let mut log = Log::read(dir);
+    if log.refused {
+        return Err(String::from(REFUSED));
+    }
     let mut stored = settled(load(dir), &log);
     let id = log.next_id();
     let event = match request {

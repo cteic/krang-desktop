@@ -1,6 +1,7 @@
 //! The window's tabs and pane trees, and saving them between runs.
 
 pub mod history;
+pub mod jsonl;
 pub mod layout;
 pub mod ledger;
 pub mod notify;

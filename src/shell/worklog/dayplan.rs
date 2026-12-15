@@ -6,7 +6,6 @@
 //! file. A plan nudges and never locks: at the stop time the app says so
 //! once, and the timer goes on if the person goes on.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::timer::Mode;
 use super::totals::{clock_from, length_from, spell};
 use super::zone::{clock_text, day_text};
+use crate::shell::jsonl;
 
 pub fn file(dir: &Path) -> PathBuf {
     dir.join("dayplan.jsonl")
@@ -68,22 +68,13 @@ pub fn typed(
 
 /// The plan for a local day: the newest line that names it.
 pub fn on(dir: &Path, day: i64) -> Option<Plan> {
-    let text = std::fs::read_to_string(file(dir)).unwrap_or_default();
     let day = day_text(day);
-    let read = |line| serde_json::from_str::<Plan>(line).ok();
-    let mut plans = text.lines().filter_map(read);
-    plans.rfind(|plan| plan.day == day)
+    let (plans, _) = jsonl::read::<Plan>(&file(dir));
+    plans.into_iter().rfind(|plan| plan.day == day)
 }
 
 pub fn keep(dir: &Path, plan: &Plan) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut line = serde_json::to_vec(plan).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file(dir))?;
-    file.write_all(&line)
+    jsonl::append(&file(dir), plan)
 }
 
 impl Plan {

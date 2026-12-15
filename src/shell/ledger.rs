@@ -5,7 +5,6 @@
 //! not parse is skipped, so a half-written line after a crash costs one turn
 //! and never the whole ledger.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::Agent;
 use crate::chat::event::Usage;
+use crate::shell::jsonl;
 
 /// One finished turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,25 +68,12 @@ pub fn ledger_file(dir: &Path) -> PathBuf {
 
 /// Adds one turn to the end of the ledger.
 pub fn append(dir: &Path, entry: &Entry) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut line = serde_json::to_vec(entry).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ledger_file(dir))?;
-    file.write_all(&line)
+    jsonl::append(&ledger_file(dir), entry)
 }
 
 /// Every turn in the ledger, oldest first. A missing file is an empty ledger.
 pub fn read(dir: &Path) -> Vec<Entry> {
-    let Ok(text) = std::fs::read_to_string(ledger_file(dir)) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    jsonl::read(&ledger_file(dir)).0
 }
 
 /// A span of time the usage pane sums over.
@@ -195,6 +182,7 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn usage(cost: Option<f64>, input: u64, output: u64) -> Usage {
         Usage {
