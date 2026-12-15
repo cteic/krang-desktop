@@ -1162,7 +1162,7 @@ impl App {
             paths::Open::InEditorPreview => {
                 self.open_file_as(from, resolved.path, EditorMode::Preview)
             }
-            paths::Open::InEditor => self.open_file(from, resolved.path),
+            paths::Open::InEditor | paths::Open::InWeb => self.open_file(from, resolved.path),
             paths::Open::InFiles => self.split_beside(
                 from,
                 PaneSpec {
@@ -1515,10 +1515,17 @@ impl App {
                         hidden: false,
                     }
                 } else if std::path::Path::new(&path).is_file() {
-                    PaneKind::Editor {
-                        vault: None,
-                        path: Some(path),
-                        mode: EditorMode::Edit,
+                    // A note opens as it reads and a web page as a page.
+                    match Kind::of(path.rsplit('/').next().unwrap_or(&path)) {
+                        Kind::Web => PaneKind::Web { url: path },
+                        kind => PaneKind::Editor {
+                            vault: None,
+                            path: Some(path),
+                            mode: match kind {
+                                Kind::Markdown => EditorMode::Preview,
+                                _ => EditorMode::Edit,
+                            },
+                        },
                     }
                 } else {
                     return (
@@ -2781,9 +2788,7 @@ impl App {
                 let bytes = crate::term::input::encode_paste(&text, session.mode());
                 session.type_bytes(bytes);
             }
-            Input::OpenLink(url) => {
-                let _ = open::that_detached(url);
-            }
+            Input::OpenLink(url) => return self.open_address(id, &url),
             Input::OpenPath(found) => return self.open_found(id, &found),
             Input::Focus => {}
         }
@@ -2945,9 +2950,7 @@ impl App {
             ChatMessage::ModelsFound(found) => chat.models_found(found),
             ChatMessage::Link(url) => match file_link(&url) {
                 Some(found) => return self.open_found(id, &found),
-                None => {
-                    let _ = open::that_detached(url);
-                }
+                None => return self.open_address(id, &url),
             },
             ChatMessage::Copy(copied) => {
                 return Task::batch([

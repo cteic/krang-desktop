@@ -194,7 +194,7 @@ pub const PERMIT_TOOL: &str = "kd_permit";
 const TOOLS: [Tool; 9] = [
     Tool {
         name: "kd_view",
-        description: "Krang Desktop pane tool: opens a file in an editor pane, or a folder in a files pane, beside the calling pane.",
+        description: "Krang Desktop pane tool: opens a file beside the calling pane: a note as it reads, a web page in a web pane, other text in an editor, a folder in a files pane.",
     },
     Tool {
         name: "kd_web",

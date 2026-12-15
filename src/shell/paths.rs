@@ -319,7 +319,9 @@ pub enum Kind {
     /// Code, data and anything else that reads as text.
     Text,
     Image,
-    /// A web page, a binary file, or something that is not a plain file.
+    /// A web page. The web pane shows it in a sandbox.
+    Web,
+    /// A binary file, or something that is not a plain file.
     Other,
     Folder,
 }
@@ -341,17 +343,19 @@ pub enum Open {
     InEditorPreview,
     InEditor,
     InFiles,
+    InWeb,
     /// Whatever the system opens the file with.
     WithSystem,
 }
 
 /// Markdown opens rendered in the app, other text in the editor and a folder
-/// in the files pane. Everything else goes to the system.
+/// in the files pane. A web page opens in the web pane. Everything else goes to the system.
 pub fn how_to_open(kind: Kind) -> Open {
     match kind {
         Kind::Markdown => Open::InEditorPreview,
         Kind::Text => Open::InEditor,
         Kind::Folder => Open::InFiles,
+        Kind::Web => Open::InWeb,
         Kind::Image | Kind::Other => Open::WithSystem,
     }
 }
@@ -399,7 +403,7 @@ fn kind_of(path: &Path) -> Option<Kind> {
         FileKind::Markdown => Kind::Markdown,
         FileKind::Image => Kind::Image,
         FileKind::Code | FileKind::Data | FileKind::Text => Kind::Text,
-        FileKind::Web => Kind::Other,
+        FileKind::Web => Kind::Web,
         // A `Makefile` has no extension to go by, so its first bytes decide.
         // Only a plain file is read: a pipe or a device could block.
         FileKind::Other if about.is_file() && reads_as_text(path) => Kind::Text,
@@ -826,7 +830,7 @@ mod tests {
             ("docs/", Kind::Folder, Open::InFiles),
             ("./src", Kind::Folder, Open::InFiles),
             ("shot.png", Kind::Image, Open::WithSystem),
-            ("page.html", Kind::Other, Open::WithSystem),
+            ("page.html", Kind::Web, Open::InWeb),
             ("./tool.bin", Kind::Other, Open::WithSystem),
         ] {
             assert_eq!(folder.kind(line), Some(kind), "{line}");

@@ -11,7 +11,7 @@ use crate::chat::Agent;
 pub const USAGE: &str = "\
 kd drives the app from inside a terminal pane.
 
-  kd view <path> [--down]             open a file in an editor, or a folder in a files pane
+  kd view <path> [--down]             open a file in the pane for its type: a note as it reads
   kd web <url-or-path> [--down]       open a web pane
   kd term [dir] [--down] [-- cmd...]  open a terminal, and type a first command into it
   kd chat [--agent claude|codex|gemini|antigravity|qwen|opencode|local] [dir] [--down]

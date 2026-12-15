@@ -269,3 +269,7 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "documents_tests.rs"]
+mod tests;
