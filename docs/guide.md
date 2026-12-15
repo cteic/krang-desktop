@@ -847,7 +847,7 @@ it. `type = "worklog"` in a layout adds one as a pane.
 
 | Part | What it does | Where it is kept |
 | --- | --- | --- |
-| Timer | Pomodoro, Deep work or Stopwatch on a project, with Pause, one at a time, right after a restart | `timer.json`, then `worklog.jsonl` |
+| Timer | Pomodoro, Deep work or Stopwatch on a project, with Pause, one at a time. Time the Mac slept or the app was closed is left out, with a button to count it | `timer.json`, then `worklog.jsonl` |
 | Breaks | A cover over the app's window with a countdown, 3 skips a day, one postponement and an emergency exit | `breaks.jsonl`, `[breaks]` in `settings.toml` |
 | Day plan | Target hours, a stop time and a mode, shown against the hours worked, with one nudge at the stop time | `dayplan.jsonl` |
 | Import | The menu-bar timer's sessions, on a button press, each once | `worklog.jsonl`, with the session's id as `source` |

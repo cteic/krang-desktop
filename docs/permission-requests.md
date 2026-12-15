@@ -158,8 +158,8 @@ Time under the break cover does not count, because nobody can answer then.
 A request asked 20 minutes ago when a 5 minute break begins still has its
 last 5 minutes after it. The whole wait stops at 28 minutes whatever the
 cover did (`PERMIT_LONGEST`), because Claude Code stops listening at 30. So
-a request that had waited 20 minutes when a 15 minute break begins does
-expire, at 28 minutes, under the cover.
+that a long break does not use those minutes up, the cover steps aside once
+a request has waited 20 minutes, and comes back when none waits.
 
 A second real turn had the stand-in answer allow after 1500 seconds, the
 app's limit. Claude Code took the answer and ran the command, so a click

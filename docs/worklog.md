@@ -24,6 +24,12 @@ same id, and a deletion is a line marked `"deleted":true`. The app shows
 the newest line for each id, so every earlier version is still in the file.
 A line it cannot read is counted, and the count is shown under the timer.
 
+- A crash can cut the last line short. The next line then starts on a line
+  of its own, so it is not lost with the cut one. An id that a line it
+  cannot read may hold is not given to another entry.
+- When `worklog.jsonl` is there and cannot be read, the tab says so and
+  keeps nothing new until it can be read.
+
 ## Attach a calendar
 
 The viewer reads a calendar's private `.ics` link. Each service calls it
@@ -62,6 +68,9 @@ working.
 - **Refresh calendars** reads `settings.toml` again and fetches now.
 - A fetch may take 20 seconds at most and 20 MB at most. Only an
   `https://` link is fetched, or a `file:///` path to a file on this Mac.
+- A feed is read in full before it replaces the last good copy. One that
+  is cut short, or that holds events and none of them can be read, is
+  refused.
 - A failed fetch keeps the last good copy and says why in plain words,
   such as "Work: timed out". With no network the tab shows the last copy
   and when it was fetched.
@@ -80,7 +89,7 @@ It is a viewer. Nothing is ever written to a calendar.
 | Repeats every so many days or weeks: `FREQ=DAILY` and `FREQ=WEEKLY` with `INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`, `WKST` | Monthly and yearly repeats, "first Monday" style days, and extra dates (`RDATE`) |
 | Skipped repeats (`EXDATE`) and one repeat moved or cancelled (`RECURRENCE-ID`) | "This and all later ones" changes (`RANGE=THISANDFUTURE`) |
 
-Two limits change what you see, and the tab counts both under the day:
+Three limits change what you see, and the tab says each under the day:
 
 - **A repeat rule it does not read.** The event is shown at its first time
   only. Example: rent due on the 2nd of each month shows on the first 2nd
@@ -91,19 +100,33 @@ Two limits change what you see, and the tab counts both under the day:
   so. Example: with the Mac in Dublin, a call at 17:00 Tokyo time is drawn
   at 17:00 and marked "Asia/Tokyo time, not converted". For a repeat in
   another zone that ends by `UNTIL`, the last repeat can be off by one.
+- **A very large calendar.** At most 200 events of one calendar are drawn
+  on one day. Past 5,000 repeating events in one calendar, and for a
+  repeating event longer than 60 days, only the first time is shown. Those
+  are counted with the rules it does not read.
 
 ## Hours
 
 - **Timer.** Pick a project and a mode, press Start. One timer runs at a
-  time. It is kept by its start time, so it is right after a restart. See
-  "The timer and its breaks" below.
+  time, and it goes on after a restart. See "The timer and its breaks"
+  below.
 - **Add an entry.** A day, a start, and an end time (`17:00`) or a length
   (`1h30`, `45m`, `1.5h`). An end at or before the start is refused: the
   app does not guess that you meant the next day. Use a length for that.
 - **Edit** corrects an entry or deletes it. Times in the form are to the
-  minute, so saving a timed entry drops its seconds.
+  minute. A day, start and end you do not change keep their exact times, so
+  a new note changes no hours. When you change one of them, all are read
+  from the form and the seconds are dropped. An entry over midnight shows
+  its length from start to end. Its pause is kept and taken off that.
 - **Totals** are for today and for this week, which starts on Monday. An
-  entry over midnight is split between its two days.
+  entry over midnight is split between its two days. The file does not say
+  when a pause was, so a pause in such an entry is shared evenly over it.
+  Example: 22:00 to 02:00 with an hour paused is 1 h 30 min on each day,
+  also when the whole pause was before midnight.
+- **Two projects in folders with one name** are kept apart, and each shows
+  the folder above it: `demo-api/main` and `tide-times/main`.
+- The tab left open on today moves to the new day after midnight. Another
+  day that you chose stays.
 - **Agents** lists the chat turns that ended in each project on the shown
   day. It is a count, and nothing is added to your hours. **Output** shows
   how long those turns ran.
@@ -119,6 +142,13 @@ Two limits change what you see, and the tab counts both under the day:
 - **Pause** stops the clock, **Resume** starts it again. Paused time is
   kept on the entry and left out of its length. Example: 09:00 to 09:35
   with 10 minutes paused is a 25 minute entry.
+- **Time nobody saw.** When the timer gets no tick for more than 5
+  minutes, the Mac slept or the app was closed. That time is left out of
+  the block like a pause. The timer says "Asleep or closed 18:00 to 09:00,
+  left out." with **Count it** beside it. It is still there after a restart
+  and after you stop the block. The last three are kept. One more than a
+  day old goes when you start a block. The app notes the time once a
+  minute, so up to a minute of work before the gap can be left out with it.
 - A finished work period is saved as one entry with its mode. Then the
   break starts by itself. When the break ends, nothing starts by itself.
 - **Stop** during work saves the block as it is. Start and Stop do not end
@@ -137,7 +167,17 @@ Each of these is one line in `breaks.jsonl`, such as
 the three ways out, and how many agents are running. Clicks, shortcuts,
 the command palette and typing into a terminal do not reach the app.
 Agents keep running. A permission request that arrives during a break
-waits under the cover and is never answered for you.
+waits under the cover and is never answered for you. Time under the cover
+does not use up the 25 minutes you have to answer, but the agent stops
+listening at 30. So when a request has waited 20 minutes the cover steps
+aside, says why, and comes back when no request waits. The break's clock
+goes on.
+
+**When a file cannot be written**, a break can still be left. The cover
+goes, the timer is idle, and the tab says which file failed. The app tries
+again every 5 seconds and then keeps the way out at its own time. If the app
+quits before that, the break is still on its clock when it opens again. A
+skip or a postponement whose files fail is kept as aborted.
 
 What the cover does not do, by design:
 
@@ -185,7 +225,8 @@ read only when you press the button, and nothing is written to it.
 - A session already imported is skipped, so pressing twice adds nothing.
   An imported entry you deleted here stays deleted.
 - A Tráth project tag that matches a project's folder name goes to that
-  project. Any other tag is put at the front of the note.
+  project. Any other tag is put at the front of the note, and so is a tag
+  that is the folder name of two projects.
 - The line under the button counts what happened: "Imported 3 sessions
   from Tráth. 2 lines could not be read."
 

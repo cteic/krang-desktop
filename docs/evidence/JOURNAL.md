@@ -1779,3 +1779,47 @@ that had waited 20 minutes when a 15 minute break begins does expire.
   1.3 ms, and 8.0 ms at worst.
 - A chat whose mark an older build had already lost, and that was closed
   before this change, is in the history as free. Reopening it trusts that.
+
+## 15 December 2026, night: a review of the worklog and the reviews pane
+
+The worklog, the break cover, the reviews pane and the state files were
+read for bugs before their first day of real use. The worst ones changed
+hours without a word. Each was shown with a made-up case first.
+
+| Found | Now |
+| --- | --- |
+| Stop pressed before the first tick after a sleep logged the whole night: 15 h where 25 min was right | A gap of over 5 minutes is left out, with a button to count it |
+| A new note on a paused entry over midnight took the pause off twice: 1 h 30 min became 1 h | Times that are not changed are kept to the second |
+| A line cut short by a crash swallowed the next entry. A cut letter emptied the log and gave old ids again | One way to add a line and one to read them, for every such file but one |
+| A break could not be left when its file could not be written | It ends, the tab shows the error, and the write is tried again |
+| Projects in folders with one name, such as `main`, shared one row of hours | They are summed by folder, and the folder above is shown |
+| A bad time in a calendar feed stopped the app each time it opened | It is refused, read off the window's thread, and never replaces a good copy |
+| A review could send another branch than the one on show | The branch and its commit are checked first |
+
+Smaller ones fixed: the tab stayed on yesterday after midnight, words left
+in the exit field were there at the next break, a web page kept the
+keyboard under the cover, a moved or accented file had an empty diff, a
+review was lost when its pane was closed, and a local-only chat in a
+subfolder did not stop a review.
+
+### Judgement, not measured
+
+- Five minutes is the line between a late tick and a gap.
+- The cover steps aside for a permission request after 20 minutes. The
+  clock on a request already stands still under the cover, and the whole
+  wait ends at 28 minutes. A break is worth less than an agent's turn that
+  fails while nobody can see it ask.
+
+### Unverified, and it matters
+
+- No Mac was put to sleep. The gap is tested by a tick that comes late.
+- If macOS slows the timers of a hidden window by more than 5 minutes,
+  worked time is left out as a gap. The button gives it back. It was not
+  seen and not ruled out.
+- The keyboard was not seen to leave a web page in a real window. A test
+  checks that the page is told to give it up.
+- The cover was not seen to step aside for a real request.
+- No real calendar, no real `coderabbit` and no real saved state was used.
+- `handoff.rs` in the chat code adds to its own file in the old way, so a
+  cut line there can still swallow the next.
+- Two copies of the app that write at once can still give one id twice.

@@ -41,7 +41,7 @@ request's row below. The match is by branch name.
 | --- | --- |
 | Branch, worktree folder | `git worktree list --porcelain`, `git for-each-ref refs/heads` |
 | Commits ahead and behind | `git rev-list --left-right --count base...branch` |
-| Files, lines added and removed | `git diff --numstat base...branch` |
+| Files, lines added and removed | `git diff --numstat -z --no-renames base...branch`. A moved file is two rows, one gone and one added, and counts its lines in both |
 | Unsaved paths | `git status --porcelain` in the worktree |
 
 Open a row to see its commits, its changed files and four checks:
@@ -67,11 +67,17 @@ worktree: `coderabbit review --agent --committed --base <base>`.
   **Send the diff and review**. The answer is kept per project.
 - It runs only on a click. The app never starts a review by itself.
 - It is never offered for a project outside the two namespaces. It is
-  refused when a chat kept to local models works in that folder.
+  refused when a chat kept to local models works in that folder, in a
+  folder inside it, or in one that holds it.
+- The tool reviews whatever the folder has checked out. So the app first
+  checks that the folder still has the branch you chose, at the commit the
+  row was read at. If not, nothing is sent and the pane says to refresh.
 - **Stop** ends the tool. CodeRabbit discards a stopped review.
 - Findings are listed by file with severity, line and title. They are
   kept in `local-reviews.json` in the state folder with the commit they
-  were run on. When the branch has moved, they are marked stale.
+  were run on. When the branch has moved, they are marked stale. Closing
+  the pane does not stop a review: its findings are kept, and the app says
+  when it is done.
 - **Start with** an agent opens a chat beside, in the worktree, read
   only, with the findings typed in. You read it and press Send.
 
