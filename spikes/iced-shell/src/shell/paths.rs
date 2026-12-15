@@ -1,0 +1,395 @@
+//! Finds file paths in a line of terminal or chat text.
+//!
+//! [`find`] only reads the text, so it is cheap enough to run on every
+//! pointer move. It accepts what is shaped like a path and leaves it to the
+//! caller to check that the file is there. A bare name such as `main.rs`
+//! counts only with an extension the files pane knows, so `self.session` and
+//! `example.com` do not. A path that wraps onto a second row is not joined.
+
+use std::ops::Range;
+
+use crate::files::kind::Kind as FileKind;
+
+/// A path found in a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The bytes of the line to underline: the path and its `:line:column`,
+    /// without quotes or brackets around them.
+    pub range: Range<usize>,
+    /// The path as written, with shell escapes and `file://` taken off.
+    pub text: String,
+    pub line_no: Option<u32>,
+    pub column: Option<u32>,
+}
+
+/// Every path in `line`, from left to right.
+pub fn find(line: &str) -> Vec<Found> {
+    let quoted = quoted(line);
+    let mut found: Vec<Found> = quoted
+        .iter()
+        .filter_map(|range| parse(line, range.clone()))
+        .collect();
+    for token in tokens(line) {
+        if quoted
+            .iter()
+            .any(|range| range.start < token.end && token.start < range.end)
+        {
+            continue;
+        }
+        found.extend(parse(line, narrow(line, token)));
+    }
+    found.sort_by_key(|found| found.range.start);
+    for found in &mut found {
+        if found.line_no.is_none() {
+            found.line_no = line_after(&line[found.range.end..]);
+        }
+    }
+    found
+}
+
+/// The path under a column of a terminal row. Columns count characters.
+pub fn at(line: &str, column: usize) -> Option<Found> {
+    let byte = line.char_indices().nth(column).map(|(index, _)| index)?;
+    find(line)
+        .into_iter()
+        .find(|found| found.range.contains(&byte))
+}
+
+/// Splits a line on white space. A backslash keeps the next character in
+/// the token, so `My\ Notes/a.md` is one token.
+fn tokens(line: &str) -> Vec<Range<usize>> {
+    let mut tokens = Vec::new();
+    let mut start = None;
+    let mut escaped = false;
+    for (index, c) in line.char_indices() {
+        let breaks = c.is_whitespace() && !escaped;
+        escaped = c == '\\' && !escaped;
+        match (breaks, start) {
+            (true, Some(from)) => {
+                tokens.push(from..index);
+                start = None;
+            }
+            (false, None) => start = Some(index),
+            _ => {}
+        }
+    }
+    tokens.extend(start.map(|from| from..line.len()));
+    tokens
+}
+
+/// The insides of quotes that hold a path with a space in it. Every other
+/// quoted path has no space, so it is found as a token.
+fn quoted(line: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(open) = line[from..].find(['"', '\'', '`']).map(|at| from + at) {
+        let inside = open + 1;
+        let quote = line.as_bytes()[open] as char;
+        from = inside;
+        let Some(close) = line[inside..].find(quote).map(|at| inside + at) else {
+            continue;
+        };
+        let text = &line[inside..close];
+        let rooted = ["/", "~/", "./", "../"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix));
+        if text.contains(' ')
+            && text.trim() == text
+            && (rooted || (text.contains('/') && has_extension(text)))
+        {
+            ranges.push(inside..close);
+            from = close + 1;
+        }
+    }
+    ranges
+}
+
+/// Cuts what stands in front of a path inside a token: a Markdown link's
+/// text, a `--flag=`, and opening quotes and brackets.
+fn narrow(line: &str, token: Range<usize>) -> Range<usize> {
+    let text = &line[token.clone()];
+    let skip = match (text.find("]("), text.find('=')) {
+        (Some(at), _) => at + 2,
+        (None, Some(at)) if !text[..at].contains('/') => at + 1,
+        _ => 0,
+    };
+    let rest = &text[skip..];
+    let trimmed = rest.trim_start_matches(['(', '[', '{', '<', '"', '\'', '`']);
+    token.start + skip + rest.len() - trimmed.len()..token.end
+}
+
+fn parse(line: &str, range: Range<usize>) -> Option<Found> {
+    let text = &line[range.clone()];
+    // Any scheme but `file` is a web address, not a path.
+    let (body, url) = match text.find("://") {
+        Some(_) => (text.strip_prefix("file://")?, true),
+        None => (text, false),
+    };
+    // `file://host/path` names a host first.
+    let body = match body.find('/') {
+        Some(at) if url => &body[at..],
+        _ => body,
+    };
+    let (length, line_no, column, suffix) = split_suffix(body);
+    let raw = trim_end(&body[..length]);
+    let (raw, anchor_line) = match raw.split_once('#') {
+        Some((before, anchor)) if has_extension(before) => (
+            before,
+            anchor.strip_prefix('L').and_then(|digits| number(digits).0),
+        ),
+        _ => (raw, None),
+    };
+    let path = if url {
+        percent_decode(raw)
+    } else {
+        unescape(raw)
+    };
+    if !looks_like_path(&path, url) {
+        return None;
+    }
+    let start = range.start + text.len() - body.len();
+    let end = match suffix {
+        0 => start + trim_end(&body[..length]).len(),
+        _ => start + length + suffix,
+    };
+    Some(Found {
+        range: range.start..end,
+        text: path,
+        line_no: line_no.or(anchor_line),
+        column,
+    })
+}
+
+/// The digits a string starts with, and how many bytes they take.
+fn number(text: &str) -> (Option<u32>, usize) {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    (text[..digits].parse().ok(), digits)
+}
+
+/// Where the path ends, and the position after it: `:12`, `:12:5` or the
+/// `(12,5)` that tsc prints. The last number is the length of that suffix.
+fn split_suffix(body: &str) -> (usize, Option<u32>, Option<u32>, usize) {
+    for (index, c) in body.char_indices() {
+        let rest = &body[index + c.len_utf8()..];
+        if c == ':' {
+            let (Some(line), used) = number(rest) else {
+                return (index, None, None, 0);
+            };
+            return match rest[used..].strip_prefix(':').map(number) {
+                Some((Some(column), more)) => (index, Some(line), Some(column), 2 + used + more),
+                _ => (index, Some(line), None, 1 + used),
+            };
+        }
+        if c == '('
+            && let (Some(line), used) = number(rest)
+        {
+            let (column, more) = match rest[used..].strip_prefix(',').map(number) {
+                Some((Some(column), more)) => (Some(column), 1 + more),
+                _ => (None, 0),
+            };
+            if rest[used + more..].starts_with(')') {
+                return (index, Some(line), column, 2 + used + more);
+            }
+        }
+    }
+    (body.len(), None, None, 0)
+}
+
+/// Drops closing punctuation that belongs to the sentence, not the path. A
+/// closing bracket stays when the path opened it, as in `app/(group)`.
+fn trim_end(path: &str) -> &str {
+    let mut path = path;
+    while let Some(last) = path.chars().next_back() {
+        let open = match last {
+            ')' => Some('('),
+            ']' => Some('['),
+            '}' => Some('{'),
+            '>' => Some('<'),
+            '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '`' => None,
+            _ => break,
+        };
+        if open.is_some_and(|open| path.matches(open).count() >= path.matches(last).count()) {
+            break;
+        }
+        path = &path[..path.len() - last.len_utf8()];
+    }
+    path
+}
+
+/// Takes the backslash off an escaped character: `My\ Notes` is `My Notes`.
+fn unescape(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escapes = c == '\\' && chars.peek().is_some_and(|next| !next.is_alphanumeric());
+        if !escapes {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub(crate) fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = text
+            .get(index + 1..index + 3)
+            .filter(|_| bytes[index] == b'%')
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(hex.unwrap_or(bytes[index]));
+        index += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether the last name in a path ends in an extension with a letter in
+/// it, which `1.2.3` and `10.5/20.5` do not.
+fn has_extension(path: &str) -> bool {
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty()
+            && extension.len() <= 10
+            && extension.chars().all(|c| c.is_ascii_alphanumeric())
+            && extension.chars().any(|c| c.is_ascii_alphabetic())
+    })
+}
+
+/// A bare name is a file only with an extension the files pane knows, or as
+/// a dotfile such as `.gitignore`.
+fn known_name(name: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || "._-+@".contains(c);
+    let dotfile = name.strip_prefix('.').is_some_and(|rest| {
+        rest.len() >= 2
+            && rest.starts_with(|c: char| c.is_ascii_lowercase())
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+    });
+    name.chars().all(plain) && (dotfile || FileKind::of(name) != FileKind::Other)
+}
+
+fn looks_like_path(path: &str, url: bool) -> bool {
+    if path.contains(['<', '>', '|', '*', '"', '\0'])
+        || path.contains("//")
+        || !path.chars().any(char::is_alphanumeric)
+    {
+        return false;
+    }
+    if url
+        || ["/", "~/", "./", "../"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+    {
+        return true;
+    }
+    if !path.contains('/') {
+        return known_name(path);
+    }
+    // `example.com/docs/a.md` is a web address without its scheme.
+    let first = path.split('/').next().unwrap_or("");
+    let domain = first.starts_with("www.")
+        || first.rsplit_once('.').is_some_and(|(name, end)| {
+            !name.is_empty() && ["com", "org", "net", "io", "dev", "ie", "uk", "co"].contains(&end)
+        });
+    // `and/or`, `I/O` and `1/2` are words. `src/`, `src/a.rs`, `a/b/c` and
+    // `.github/workflows` are paths.
+    let separators = path.matches('/').count();
+    let folder = path.ends_with('/') && path.len() > 2;
+    let hidden = path.split('/').any(|part| part.starts_with('.'));
+    !domain
+        && path.chars().any(char::is_alphabetic)
+        && (has_extension(path) || folder || hidden || separators >= 2)
+}
+
+/// The line number that follows a path in a Python traceback:
+/// `File "app.py", line 12, in main`.
+fn line_after(rest: &str) -> Option<u32> {
+    let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
+    number(rest.strip_prefix(", line ")?).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What was found, as `path`, `path:line` or `path:line:column`.
+    fn found(line: &str) -> Vec<String> {
+        find(line)
+            .into_iter()
+            .map(|found| match (found.line_no, found.column) {
+                (Some(line), Some(column)) => format!("{}:{line}:{column}", found.text),
+                (Some(line), None) => format!("{}:{line}", found.text),
+                _ => found.text,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_absolute_home_and_relative_paths() {
+        assert_eq!(
+            found("open /Users/demo/notes/plan.md now"),
+            ["/Users/demo/notes/plan.md"]
+        );
+        assert_eq!(found("wrote ~/notes/todo.md"), ["~/notes/todo.md"]);
+        assert_eq!(
+            found("src/main.rs ./a/b.md ../x .github/workflows"),
+            ["src/main.rs", "./a/b.md", "../x", ".github/workflows"]
+        );
+        assert_eq!(
+            found("README.md Cargo.toml .gitignore src/"),
+            ["README.md", "Cargo.toml", ".gitignore", "src/"]
+        );
+    }
+
+    #[test]
+    fn reads_the_line_and_column_after_a_path() {
+        assert_eq!(found("src/main.rs:12"), ["src/main.rs:12"]);
+        assert_eq!(found("src/main.rs:12:5: error"), ["src/main.rs:12:5"]);
+        assert_eq!(found("src/app.ts(12,5): error"), ["src/app.ts:12:5"]);
+        assert_eq!(found("src/app.ts(12)"), ["src/app.ts:12"]);
+        assert_eq!(found("see src/main.rs: it fails"), ["src/main.rs"]);
+        let line = "at src/main.rs:12:5: boom";
+        assert_eq!(&line[find(line)[0].range.clone()], "src/main.rs:12:5");
+    }
+
+    #[test]
+    fn takes_quotes_brackets_and_closing_punctuation_off() {
+        for line in [
+            "(see src/main.rs).",
+            "edit `src/main.rs`, then",
+            "\"src/main.rs\";",
+            "'src/main.rs'!",
+            "<src/main.rs>",
+            "is it src/main.rs?",
+        ] {
+            assert_eq!(found(line), ["src/main.rs"], "{line}");
+            assert_eq!(&line[find(line)[0].range.clone()], "src/main.rs", "{line}");
+        }
+        assert_eq!(
+            found("app/(group)/page.tsx (lib/app/(group))"),
+            ["app/(group)/page.tsx", "lib/app/(group)"]
+        );
+    }
+
+    #[test]
+    fn keeps_spaces_that_are_escaped_or_quoted() {
+        assert_eq!(
+            found(r"cat /Users/demo/My\ Notes/plan.md:3"),
+            ["/Users/demo/My Notes/plan.md:3"]
+        );
+        assert_eq!(
+            found("cat '/Users/demo/My Notes/plan.md' | wc"),
+            ["/Users/demo/My Notes/plan.md"]
+        );
+        assert_eq!(
+            found("see \"./my notes/a.md:7\" and `docs/the plan.md`"),
+            ["./my notes/a.md:7", "docs/the plan.md"]
+        );
+        assert_eq!(
+            found("don't open 'a b' or \"hello / world\""),
+            Vec::<String>::new()
+        );
+    }
+}
