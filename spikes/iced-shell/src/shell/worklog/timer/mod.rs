@@ -9,6 +9,7 @@
 //! is closed at 09:25.
 
 pub mod eye;
+pub mod skips;
 
 use serde::{Deserialize, Serialize};
 
@@ -172,6 +173,22 @@ pub enum Event {
         at: u64,
     },
     Tick {
+        at: u64,
+    },
+    /// End a break and open the next block, with this id. `day` is the
+    /// local day of `at`: a day has only so many skips.
+    Skip {
+        at: u64,
+        day: i64,
+        id: u64,
+    },
+    /// Put a break off, and open a block with this id until it is back.
+    Postpone {
+        at: u64,
+        id: u64,
+    },
+    /// The emergency exit from a break.
+    Exit {
         at: u64,
     },
 }
@@ -353,7 +370,23 @@ fn running(state: &State, running: &Running, event: &Event, settings: &Settings)
             }),
             None => unchanged(state),
         },
-        Event::Stop { at } => step(state, Phase::Idle, vec![closed(running, at)]),
+        Event::Stop { at } => {
+            let effects = vec![closed(running, at)];
+            // A postponed break is still owed: stopping brings it back.
+            match (running.owed, running.mode.rest()) {
+                (Some(_), Some(length)) => {
+                    let rest = Break {
+                        mode: running.mode,
+                        project: running.project.clone(),
+                        started: at,
+                        ends: at + length,
+                        postponed: true,
+                    };
+                    step(state, Phase::Break(rest), effects)
+                }
+                _ => step(state, Phase::Idle, effects),
+            }
+        }
         Event::Tick { at } => tick_running(state, running, at, settings),
         _ => unchanged(state),
     }
@@ -377,8 +410,16 @@ pub fn transition(state: &State, event: &Event, settings: &Settings) -> Step {
             step(state, Phase::Running(opened), vec![effect])
         }
         (Phase::Idle, _) => unchanged(state),
-        // A break ends by itself. Starting or stopping does not end it.
+        // A break ends by itself, or by one of the three ways out. Starting
+        // or stopping does not end it.
         (Phase::Break(rest), Event::Tick { at }) => tick_break(state, rest, *at, Vec::new()),
+        (Phase::Break(rest), Event::Skip { at, day, id }) => {
+            skips::skip(state, rest, (*at, *day, *id), settings)
+        }
+        (Phase::Break(rest), Event::Postpone { at, id }) => {
+            skips::postpone(state, rest, (*at, *id), settings)
+        }
+        (Phase::Break(rest), Event::Exit { at }) => skips::exit(state, rest, *at),
         (Phase::Break(_), _) => unchanged(state),
         (Phase::Running(open), event) => running(state, open, event, settings),
     }
