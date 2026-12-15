@@ -327,92 +327,124 @@ impl ChatPane {
         }
     }
 
-    pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
-        let message = move |message: ChatMessage| Message::Chat(id, message);
-        let settings = style::prose(mode, focused, size::PROSE);
+    /// What an empty chat shows: which agent it is on, where, and what
+    /// the agent may do.
+    fn welcome(&self) -> Element<'_, ChatMessage> {
+        let place = match self.directory.as_deref() {
+            Some(directory) => style::tilde(&expand_home(directory)),
+            None => String::from("~"),
+        };
+        let may = match (self.agent.has_tools(), self.mode) {
+            (false, _) => "It answers in text and cannot touch your files.",
+            (true, Mode::ReadOnly) => "It can read this folder. It cannot change anything yet.",
+            (true, Mode::Edit) => "It can read and edit files in this folder.",
+        };
+        column![
+            text(self.agent.label())
+                .size(size::TITLE)
+                .font(style::ui_strong()),
+            text(place)
+                .size(size::BODY)
+                .font(style::mono())
+                .style(style::muted),
+            text(may).size(size::BODY).style(style::muted),
+        ]
+        .spacing(space::M)
+        .width(Length::Fill)
+        .padding(Padding::default().top(measure::WELCOME_TOP))
+        .into()
+    }
 
-        let mut items = column![].spacing(space::XL);
-        for (index, item) in self.transcript.items.iter().enumerate() {
-            let element: Element<'_, Message> = match item {
-                Item::User { text: said } => row![
-                    style::mark(),
-                    column![
-                        text("You").size(size::META).style(style::muted),
-                        text(said.clone())
-                            .size(size::ASK)
-                            .font(style::ui_strong())
-                            .line_height(style::leading::DISPLAY),
-                    ]
-                    .spacing(space::XXS)
+    fn item_view<'a>(
+        &'a self,
+        index: usize,
+        item: &'a Item,
+        settings: markdown::Settings,
+        focused: bool,
+    ) -> Element<'a, ChatMessage> {
+        match item {
+            Item::User { text: said } => row![
+                Space::new().width(Length::FillPortion(1)),
+                container(
+                    text(said.as_str())
+                        .size(size::PROSE)
+                        .line_height(style::leading::DISPLAY)
+                )
+                .padding(Padding::from([space::L, space::XXL]))
+                .width(Length::FillPortion(5))
+                .style(style::bubble(focused)),
+            ]
+            .into(),
+            Item::Assistant {
+                text: said,
+                streaming,
+                stopped,
+                ..
+            } => {
+                let mut body = column![].spacing(space::M);
+                if let Some((_, content)) = self.rendered.get(index).and_then(Option::as_ref) {
+                    body = body.push(markdown::view_with(content.items(), settings, &ProseViewer));
+                }
+                if *stopped {
+                    body = body.push(step(
+                        Step::Quiet,
+                        text("Stopped").size(size::BODY).style(style::muted),
+                    ));
+                }
+                if !*streaming && !said.trim().is_empty() {
+                    body = body.push(
+                        button(text("Copy").size(size::META).style(style::inherit))
+                            .padding(Padding::from([space::XXS, space::M]))
+                            .style(style::quiet)
+                            .on_press(ChatMessage::Copy(said.clone())),
+                    );
+                }
+                body.into()
+            }
+            Item::Tool { name, summary, .. } => step(
+                Step::Done,
+                row![
+                    text(name.as_str())
+                        .size(size::LABEL)
+                        .font(style::ui_strong())
+                        .wrapping(text::Wrapping::None),
+                    text(summary.as_str())
+                        .size(size::MONO)
+                        .font(style::mono())
+                        .style(style::muted),
                 ]
                 .spacing(space::L)
+                .align_y(iced::Alignment::Center),
+            ),
+            Item::Note { text: note } => text(note.as_str())
+                .size(size::LABEL)
+                .style(style::muted)
                 .into(),
-                Item::Assistant { stopped, .. } => {
-                    let body: Element<'_, Message> =
-                        match self.rendered.get(index).and_then(Option::as_ref) {
-                            Some((_, content)) => {
-                                markdown::view_with(content.items(), settings, &ProseViewer)
-                                    .map(message)
-                            }
-                            None => Space::new().into(),
-                        };
-                    if *stopped {
-                        column![
-                            body,
-                            step(
-                                Step::Quiet,
-                                text("Stopped").size(size::BODY).style(style::muted)
-                            )
-                        ]
-                        .spacing(space::M)
-                        .into()
-                    } else {
-                        body
-                    }
-                }
-                Item::Tool { name, summary, .. } => step(
-                    Step::Done,
-                    row![
-                        text(name.clone())
-                            .size(size::BODY)
-                            .font(style::ui_strong())
-                            .wrapping(text::Wrapping::None),
-                        text(summary.clone())
-                            .size(size::MONO)
-                            .font(style::mono())
-                            .style(style::muted),
-                    ]
-                    .spacing(space::L)
-                    .align_y(iced::Alignment::Center),
-                ),
-                Item::Note { text: note } => text(note.clone())
-                    .size(size::LABEL)
-                    .style(style::muted)
-                    .into(),
-                Item::Error { text: error } => step(
-                    Step::Failed,
-                    column![
-                        text("Failed")
-                            .size(size::BODY)
-                            .font(style::ui_strong())
-                            .style(style::bad),
-                        container(text(error.clone()).size(size::MONO).font(style::mono()))
-                            .padding(Padding::from([space::L, space::XL]))
-                            .width(Length::Fill)
-                            .style(style::well_bad),
-                    ]
-                    .spacing(space::M),
-                ),
-                Item::Usage { usage } => text(usage_line(usage))
-                    .size(size::META)
-                    .style(style::muted)
-                    .into(),
-            };
-            items = items.push(element);
+            Item::Error { text: error } => step(
+                Step::Failed,
+                column![
+                    text("Failed")
+                        .size(size::BODY)
+                        .font(style::ui_strong())
+                        .style(style::bad),
+                    container(text(error.as_str()).size(size::MONO).font(style::mono()))
+                        .padding(Padding::from([space::L, space::XL]))
+                        .width(Length::Fill)
+                        .style(style::well_bad),
+                ]
+                .spacing(space::M),
+            ),
+            Item::Usage { usage } => text(usage_line(usage))
+                .size(size::META)
+                .style(style::muted)
+                .into(),
         }
+    }
 
-        let total = usage_line(&self.transcript.total);
-        let control = |label, enabled: bool, action| {
+    /// The card a message is written in: the text, then who it goes to
+    /// and what they may do, then Send.
+    fn composer(&self, id: u64, focused: bool) -> Element<'_, ChatMessage> {
+        let control = |label, enabled: bool, action: ChatMessage| {
             button(
                 text(label)
                     .size(size::LABEL)
@@ -421,26 +453,51 @@ impl ChatPane {
             )
             .padding(Padding::from([space::XXS, space::M]))
             .style(style::quiet)
-            .on_press_maybe(enabled.then(|| message(action)))
+            .on_press_maybe(enabled.then_some(action))
         };
+        let (word, look, action): (_, fn(&iced::Theme, button::Status) -> button::Style, _) =
+            if self.is_running() {
+                ("Stop", style::danger, ChatMessage::Stop)
+            } else {
+                ("Send", style::primary, ChatMessage::Send)
+            };
+        let send = button(
+            text(word)
+                .size(size::LABEL)
+                .font(style::ui_strong())
+                .style(style::inherit),
+        )
+        .padding(Padding::from([space::S, space::XXL]))
+        .style(look)
+        .on_press(action);
+        let input = text_editor(&self.draft)
+            .id(Self::input_id(id))
+            .placeholder("Ask anything. Enter sends, Shift+Enter adds a line.")
+            .size(size::PROSE)
+            .padding(Padding::from([space::M, space::L]))
+            .height(Length::Shrink)
+            .max_height(measure::COMPOSER_MAX)
+            .style(style::page)
+            .on_action(ChatMessage::Draft)
+            .key_binding(|press| {
+                let enter = matches!(
+                    press.key,
+                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+                );
+                if enter && !press.modifiers.shift() && !press.modifiers.logo() {
+                    Some(text_editor::Binding::Custom(ChatMessage::Send))
+                } else {
+                    text_editor::Binding::from_key_press(press)
+                }
+            });
         let model = self
             .model_label()
             .map(|label| control(label, self.can_switch_model(), ChatMessage::NextModel).into());
-        let summary = row![
-            text(if total.is_empty() {
-                String::from("Nothing spent in this chat yet.")
-            } else {
-                format!("This chat: {total}")
-            })
-            .size(size::LABEL)
-            .style(style::muted)
-            .width(Length::Fill),
-            control(
-                self.agent.label(),
-                self.can_switch_agent(),
-                ChatMessage::NextAgent
-            ),
-        ]
+        let controls = row![control(
+            self.agent.label(),
+            self.can_switch_agent(),
+            ChatMessage::NextAgent
+        )]
         .extend(model)
         .push(control(
             match (self.agent.has_tools(), self.mode) {
@@ -451,50 +508,32 @@ impl ChatPane {
             self.agent.has_tools() && !self.is_running(),
             ChatMessage::ToggleMode,
         ))
-        .spacing(space::L)
+        .push(Space::new().width(Length::Fill))
+        .push(send)
+        .spacing(space::S)
         .align_y(iced::Alignment::Center);
+        container(column![input, controls].spacing(space::XS))
+            .padding(space::M)
+            .style(style::composer_card(focused))
+            .into()
+    }
 
-        let action = if self.is_running() {
-            button(
-                text("Stop")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-            )
-            .style(style::danger)
-            .on_press(message(ChatMessage::Stop))
-        } else {
-            button(
-                text("Send")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-            )
-            .style(style::primary)
-            .on_press(message(ChatMessage::Send))
+    pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
+        let settings = style::prose(mode, focused, size::PROSE);
+        let mut items = column![].spacing(space::XXL);
+        if self.transcript.items.is_empty() {
+            items = items.push(self.welcome());
         }
-        .padding(Padding::from([space::L, space::XXL]));
-        let input = text_editor(&self.draft)
-            .id(Self::input_id(id))
-            .placeholder("Message the agent. Enter sends, Shift+Enter adds a line.")
-            .size(size::BODY)
-            .padding(Padding::from([space::L, space::XL]))
-            .height(Length::Shrink)
-            .max_height(measure::COMPOSER_MAX)
-            .style(style::composer)
-            .on_action(move |action| message(ChatMessage::Draft(action)))
-            .key_binding(move |press| {
-                let enter = matches!(
-                    press.key,
-                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
-                );
-                if enter && !press.modifiers.shift() && !press.modifiers.logo() {
-                    Some(text_editor::Binding::Custom(message(ChatMessage::Send)))
-                } else {
-                    text_editor::Binding::from_key_press(press)
-                }
-            });
+        for (index, item) in self.transcript.items.iter().enumerate() {
+            items = items.push(self.item_view(index, item, settings, focused));
+        }
 
+        let notice = |words: String| {
+            container(text(words).size(size::LABEL))
+                .padding(Padding::from([space::M, space::XL]))
+                .width(Length::Fill)
+                .style(style::notice)
+        };
         let mut foot = column![].spacing(space::M);
         if self.agent.asks_trust() && !self.trusted {
             foot = foot.push(
@@ -506,7 +545,7 @@ impl ChatPane {
                         button(text("Trust").size(size::LABEL).font(style::ui_strong()).style(style::inherit))
                             .padding(Padding::from([space::XS, space::XL]))
                             .style(style::secondary)
-                            .on_press(message(ChatMessage::Trust)),
+                            .on_press(ChatMessage::Trust),
                     ]
                     .spacing(space::L)
                     .align_y(iced::Alignment::Center),
@@ -516,31 +555,28 @@ impl ChatPane {
             );
         }
         if self.local_only {
-            foot = foot.push(
-                container(
-                    text("Sensitive issue: this chat stays on a model that runs on this Mac.")
-                        .size(size::LABEL),
-                )
-                .padding(Padding::from([space::M, space::XL]))
-                .width(Length::Fill)
-                .style(style::notice),
-            );
+            foot = foot.push(notice(String::from(
+                "Sensitive issue: this chat stays on a model that runs on this Mac.",
+            )));
         }
         if !self.available.contains(&self.agent) {
-            foot = foot.push(
-                container(text(crate::chat::harness::missing(self.agent)).size(size::LABEL))
-                    .padding(Padding::from([space::M, space::XL]))
-                    .width(Length::Fill)
-                    .style(style::notice),
-            );
+            foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
         }
-        foot = foot.push(summary).push(
-            row![input, action]
-                .spacing(space::L)
-                .align_y(iced::Alignment::End),
+        let total = usage_line(&self.transcript.total);
+        foot = foot.push(self.composer(id, focused)).push(
+            container(
+                text(if total.is_empty() {
+                    String::from("Nothing spent in this chat yet.")
+                } else {
+                    format!("This chat: {total}")
+                })
+                .size(size::META)
+                .style(style::muted),
+            )
+            .padding(Padding::default().left(space::L)),
         );
 
-        column![
+        let page: Element<'_, ChatMessage> = column![
             scroll::anchored(
                 container(items.max_width(measure::READING))
                     .center_x(Length::Fill)
@@ -549,14 +585,15 @@ impl ChatPane {
             ),
             container(foot.max_width(measure::READING))
                 .center_x(Length::Fill)
-                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::XL)),
+                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
         ]
-        .into()
+        .into();
+        page.map(move |message| Message::Chat(id, message))
     }
 }
 
 /// One thing an agent did: a marker, then what it was.
-fn step<'a>(kind: Step, what: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn step<'a>(kind: Step, what: impl Into<Element<'a, ChatMessage>>) -> Element<'a, ChatMessage> {
     row![
         container(style::dot(kind)).padding(Padding::default().top(space::S)),
         what.into()

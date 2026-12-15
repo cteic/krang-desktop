@@ -767,6 +767,38 @@ pub fn code_card<'a, Message: Clone + 'a>(
     .into()
 }
 
+/// What the person said in a chat: a rounded patch at the right.
+pub fn bubble(focused: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        container::Style::default()
+            .background(if focused { tokens.recess } else { tokens.bg })
+            .color(tokens.ink)
+            .border(border::rounded(radius::XL))
+    }
+}
+
+/// The card a message is written in: the text on top, its controls below.
+pub fn composer_card(focused: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        container::Style {
+            text_color: Some(tokens.ink),
+            background: Some(Background::Color(if focused {
+                tokens.recess
+            } else {
+                tokens.bg
+            })),
+            border: Border {
+                color: tokens.line,
+                width: measure::LINE,
+                radius: radius::XL.into(),
+            },
+            ..container::Style::default()
+        }
+    }
+}
+
 // Shared chrome.
 
 /// A horizontal hairline.

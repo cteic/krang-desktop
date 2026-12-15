@@ -127,6 +127,8 @@ pub mod measure {
     /// How far from the top of the window an overlay panel opens.
     pub const OVERLAY_TOP: f32 = 96.0;
     pub const COMPOSER_MAX: f32 = 160.0;
+    /// The space above an empty chat's heading.
+    pub const WELCOME_TOP: f32 = 96.0;
     /// The field a tab's name is typed in, in the bar of a narrow window.
     pub const TAB_NAME: f32 = 180.0;
     /// The soft shadow: how far it falls and how far it spreads.
