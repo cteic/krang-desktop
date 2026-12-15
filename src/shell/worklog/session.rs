@@ -9,8 +9,14 @@
 //!
 //! The worklog is written first and `timer.json` last. If the app dies in
 //! between, [`settled`] makes the timer agree with the worklog again.
+//!
+//! A break can always be left, also when no file can be written. This run
+//! of the app then remembers that it was left, and tries the files again
+//! with every later request.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,7 +156,48 @@ pub fn settings(dir: &Path) -> (Settings, Option<String>) {
     }
 }
 
+/// What this run of the app knows of a state folder and its files do not.
+#[derive(Debug, Clone, Default)]
+struct Unwritten {
+    /// Why the last request was not written in full.
+    problem: Option<String>,
+    /// The break that was left: when it began, and the request that left
+    /// it with its time and local day.
+    left: Option<(u64, Request, u64, i64)>,
+}
+
+static UNWRITTEN: Mutex<BTreeMap<PathBuf, Unwritten>> = Mutex::new(BTreeMap::new());
+
+fn unwritten() -> MutexGuard<'static, BTreeMap<PathBuf, Unwritten>> {
+    UNWRITTEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Why the last request of the clock or the cover was not written in full.
+pub fn problem(dir: &Path) -> Option<String> {
+    unwritten().get(dir)?.problem.clone()
+}
+
+/// Whether a break was left and the files do not say so yet.
+pub fn owes_a_write(dir: &Path) -> bool {
+    unwritten()
+        .get(dir)
+        .is_some_and(|known| known.left.is_some())
+}
+
+/// The timer as it stands: the file, less a break that was left while the
+/// file could not be written.
 pub fn load(dir: &Path) -> Stored {
+    let mut stored = read(dir);
+    let left = unwritten().get(dir).and_then(|known| known.left.clone());
+    if let (Phase::Break(rest), Some((began, ..))) = (&stored.timer.phase, left)
+        && rest.started == began
+    {
+        stored.timer.phase = Phase::Idle;
+    }
+    stored
+}
+
+fn read(dir: &Path) -> Stored {
     let text = std::fs::read_to_string(timer_file(dir)).unwrap_or_default();
     serde_json::from_str(&text).unwrap_or_default()
 }
@@ -174,7 +221,8 @@ pub fn settled(mut stored: Stored, log: &Log) -> Stored {
         (Phase::Running(_), None) => false,
         (_, open) => open.is_none(),
     };
-    if agrees {
+    // A worklog that could not be read says nothing of the timer.
+    if agrees || log.refused {
         return stored;
     }
     stored.timer.phase = match open {
@@ -258,11 +306,55 @@ fn record(block: &Block, end: Option<u64>, now: u64) -> Record {
     }
 }
 
-/// Sends one request to the timer in a state folder and does what it
-/// decides: worklog lines, break lines, then the timer's own file. `day`
+/// Sends one request to the timer in a state folder, after any break that
+/// was left and is not written yet. Gives the notices to show.
+pub fn send(
+    dir: &Path,
+    request: Request,
+    now: u64,
+    day: i64,
+    settings: &Settings,
+) -> Result<Vec<(Notice, Mode)>, String> {
+    let mut known = unwritten().remove(dir).unwrap_or_default();
+    let mut sent = Ok(Vec::new());
+    if let Some((_, request, at, day)) = known.left.clone() {
+        sent = run(dir, request, at, day, settings);
+    }
+    if sent.is_ok() {
+        known.left = None;
+        let before = read(dir);
+        sent = run(dir, request.clone(), now, day, settings);
+        if sent.is_err()
+            && let Phase::Break(rest) = before.timer.phase
+            && read(dir).timer.phase == Phase::Break(rest.clone())
+        {
+            // No block was opened, so a skip that failed is an exit.
+            let way_out = match request {
+                Request::Skip | Request::Postpone | Request::Exit => Some(Request::Exit),
+                Request::Tick if now >= rest.ends => Some(Request::Tick),
+                _ => None,
+            };
+            known.left = way_out.map(|request| (rest.started, request, now, day));
+        }
+    }
+    // What the person pressed in the pane is answered there. This keeps
+    // what the clock and the cover could not write.
+    let unseen = matches!(
+        request,
+        Request::Tick | Request::Skip | Request::Postpone | Request::Exit
+    );
+    let problem = sent.as_ref().err().cloned();
+    known.problem = problem.filter(|_| unseen || known.left.is_some());
+    if known.problem.is_some() {
+        unwritten().insert(dir.to_path_buf(), known);
+    }
+    sent
+}
+
+/// Does one request and what the timer decides: worklog lines, break lines, then the timer's own file. `day`
 /// is the local day of `now`, which the skips are counted on. Gives the
 /// notices to show.
-pub fn send(
+fn run(
     dir: &Path,
     request: Request,
     now: u64,
@@ -273,7 +365,8 @@ pub fn send(
     if log.refused {
         return Err(String::from(REFUSED));
     }
-    let mut stored = settled(load(dir), &log);
+    let found = read(dir);
+    let mut stored = settled(found.clone(), &log);
     let id = log.next_id();
     let event = match request {
         Request::Start { project } => Event::Start {
@@ -293,9 +386,21 @@ pub fn send(
     };
     let step = timer::transition(&stored.timer, &event, &settings.timer());
     if step.effects.is_empty() && step.state == stored.timer {
+        if stored != found {
+            written(save(dir, &stored), "The timer")?;
+        }
         return Ok(Vec::new());
     }
     let mut notices = Vec::new();
+    // A line of breaks that is not written holds nothing else back. It is
+    // only added when `timer.json` can be written: if the timer cannot move
+    // on, the same line would be added again at every tick.
+    let mut unkept = None;
+    let mut keep_line = |rest: Rest| {
+        let kept = written(save(dir, &found), "The timer")
+            .and_then(|()| written(keep_rest(dir, &rest), "The list of breaks"));
+        unkept = unkept.take().or(kept.err());
+    };
     for effect in step.effects {
         match effect {
             Effect::Opened(block) => {
@@ -328,7 +433,7 @@ pub fn send(
                     start,
                     end,
                 };
-                written(keep_rest(dir, &rest), "The list of breaks")?;
+                keep_line(rest);
             }
             Effect::Notify(notice, mode) => {
                 if notice == Notice::EyeRest {
@@ -339,7 +444,7 @@ pub fn send(
                         start: now,
                         end: now + timer::eye::REST,
                     };
-                    written(keep_rest(dir, &rest), "The list of breaks")?;
+                    keep_line(rest);
                 }
                 notices.push((notice, mode));
             }
@@ -347,19 +452,19 @@ pub fn send(
     }
     stored.timer = step.state;
     written(save(dir, &stored), "The timer")?;
-    Ok(notices)
+    unkept.map_or(Ok(notices), Err)
 }
 
 /// Keeps that the day plan's stop time was announced on a day.
 pub fn nudged(dir: &Path, day: i64) -> Result<(), String> {
-    let mut stored = load(dir);
+    let mut stored = read(dir);
     stored.nudged_day = day;
     written(save(dir, &stored), "The timer")
 }
 
 /// Chooses the mode the next block starts in.
 pub fn choose(dir: &Path, mode: Mode) -> Result<(), String> {
-    let mut stored = load(dir);
+    let mut stored = read(dir);
     stored.mode = mode;
     written(save(dir, &stored), "The timer")
 }
@@ -634,6 +739,63 @@ pub(crate) mod tests {
         assert_eq!(hours(&dir), 600);
         raw(&dir, Request::Count { from: NINE }, NINE + 4300).unwrap();
         assert_eq!(hours(&dir), 4200);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Puts a folder where a file has to go, so it cannot be written.
+    pub fn block(file: &Path) {
+        let _ = std::fs::remove_file(file);
+        std::fs::create_dir_all(file.join("in-the-way")).unwrap();
+    }
+
+    #[test]
+    fn a_break_can_be_left_when_no_file_can_be_written() {
+        let dir = scratch("stuck");
+        let beside = dir.join("timer.json.new");
+        ask(
+            &dir,
+            Request::Start {
+                project: String::new(),
+            },
+            NINE,
+        );
+        choose(&dir, Mode::Pomodoro).unwrap();
+        ask(&dir, Request::Stop, NINE + 60);
+        ask(&dir, start(), NINE + 100);
+        ask(&dir, Request::Tick, NINE + 1600);
+        assert!(matches!(load(&dir).timer.phase, Phase::Break(_)));
+
+        let try_it = |request, at| send(&dir, request, at, DAY, &Settings::default());
+        block(&beside);
+        let refused = try_it(Request::Exit, NINE + 1630).unwrap_err();
+        assert!(refused.starts_with("The timer could not be written"));
+        assert_eq!(problem(&dir), Some(refused));
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+        // However often it is tried, no line is added until it can move on.
+        for at in 0..5 {
+            assert!(try_it(Request::Tick, NINE + 1640 + at).is_err());
+        }
+        assert!(rests(&dir).0.is_empty() && owes_a_write(&dir));
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+
+        // The file can be written again: the exit is kept, at its own time.
+        std::fs::remove_dir_all(&beside).unwrap();
+        try_it(start(), NINE + 1700).unwrap();
+        let kept: Vec<_> = rests(&dir)
+            .0
+            .iter()
+            .map(|rest| (rest.what, rest.end))
+            .collect();
+        assert_eq!(kept, [(What::Aborted, NINE + 1630)]);
+        assert!(problem(&dir).is_none() && !owes_a_write(&dir));
+        assert!(matches!(load(&dir).timer.phase, Phase::Running(_)));
+
+        // Only the list of breaks cannot be written: the break still ends.
+        ask(&dir, Request::Tick, NINE + 3200);
+        let _ = std::fs::remove_file(breaks_file(&dir));
+        block(&breaks_file(&dir));
+        assert!(try_it(Request::Skip, NINE + 3210).is_err());
+        assert!(matches!(read(&dir).timer.phase, Phase::Running(_)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

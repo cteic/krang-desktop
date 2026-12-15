@@ -4,7 +4,8 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::shell::worklog::session::Request;
+use crate::shell::worklog::REFUSED;
+use crate::shell::worklog::session::{self, Request};
 use crate::shell::worklog::timer::{Break, Gap, Mode, Phase, Running, skips};
 use crate::shell::worklog::totals::{project_name, spell};
 use crate::shell::worklog::zone::{clock_text, day_label};
@@ -191,6 +192,17 @@ impl WorklogPane {
             let refused = format!("[breaks] in settings.toml was not used: {refused}.");
             timer = timer.push(meta(refused));
         }
+        // What the window's clock could not write is said here too.
+        let refused = self.log.refused.then(|| String::from(REFUSED));
+        let unwritten = self.dir.as_deref().and_then(session::problem);
+        let unwritten = unwritten.filter(|words| self.problem.as_ref() != Some(words));
+        if let Some(problem) = unwritten.or(refused) {
+            timer = timer.push(
+                container(label(problem))
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::well_bad),
+            );
+        }
         if self.log.unread > 0 {
             timer = timer.push(meta(format!(
                 "{} of the worklog file could not be read and are not counted.",
@@ -205,7 +217,6 @@ impl WorklogPane {
 mod tests {
     use super::super::tests::{MONDAY, PANE, click, pane, shows};
     use super::*;
-    use crate::shell::worklog::session;
     use crate::shell::worklog::zone::Zone;
 
     /// Time passes with the app open: the timer gets its ticks.
@@ -260,6 +271,23 @@ mod tests {
         let pane = WorklogPane::open(dir, Zone::fixed("UTC", 0), Some(MONDAY + 1900));
         assert!(shows(&pane, "25 min of work, then a 5 min break"));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn the_pane_says_what_the_clock_could_not_write() {
+        let mut pane = pane("unwritten");
+        click(&mut pane, "Pomodoro");
+        click(&mut pane, "Start");
+        tick(&mut pane, 1560);
+        assert!(matches!(pane.timer.timer.phase, Phase::Break(_)));
+        let dir = pane.dir.clone().unwrap();
+        session::tests::block(&dir.join("timer.json.new"));
+        let (at, day) = (MONDAY + 1570, pane.today());
+        let refused = session::send(&dir, Request::Exit, at, day, &pane.rest_settings);
+        later(&mut pane, 1580);
+        assert!(shows(&pane, &refused.unwrap_err()));
+        assert_eq!(pane.timer.timer.phase, Phase::Idle);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

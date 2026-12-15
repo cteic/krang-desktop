@@ -22,6 +22,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::chat::state::State;
 use crate::shell::ledger;
 use crate::shell::notify;
+use crate::shell::worklog::Log;
 use crate::shell::worklog::dayplan::{self, Plan};
 use crate::shell::worklog::session::{self, Request, Settings, Stored};
 use crate::shell::worklog::timer::{self, Mode, Notice, Phase, skips};
@@ -148,7 +149,13 @@ impl Breaks {
         let Some(dir) = self.dir.as_deref() else {
             return;
         };
-        self.stored = session::load(dir);
+        let before = std::mem::take(&mut self.stored);
+        self.stored = session::settled(session::load(dir), &Log::read(dir));
+        self.problem = session::problem(dir);
+        // What was typed was for one break and is not left for the next.
+        if before.timer.phase != self.stored.timer.phase {
+            self.typed.clear();
+        }
         self.settings = session::settings(dir).0;
         self.plan = dayplan::on(dir, self.zone.day(self.now as i64));
     }
@@ -166,7 +173,7 @@ impl Breaks {
             return None;
         }
         let plan = self.plan.clone()?;
-        let mut log = crate::shell::worklog::Log::read(&dir);
+        let mut log = Log::read(&dir);
         if let Phase::Running(running) = &self.stored.timer.phase {
             let paused = running.paused_at.map_or(0, |at| now.saturating_sub(at));
             log.pause(running.id, running.paused + paused);
@@ -189,7 +196,11 @@ impl Breaks {
     /// How often the timer wants the clock. None when nothing is open.
     pub fn every(&self) -> Option<Duration> {
         match self.stored.timer.phase {
-            Phase::Idle => None,
+            // A break was left and the files do not say so: try them again.
+            Phase::Idle => {
+                let owes = self.dir.as_deref().is_some_and(session::owes_a_write);
+                owes.then_some(Duration::from_secs(5))
+            }
             // A countdown is drawn in seconds.
             Phase::Break(_) => Some(Duration::from_secs(1)),
             Phase::Running(_) => Some(Duration::from_secs(5)),
@@ -222,16 +233,7 @@ impl Breaks {
         let day = self.zone.day(now as i64);
         let sent = session::send(&dir, request, now, day, &self.settings);
         self.reload();
-        match sent {
-            Ok(notices) => {
-                self.problem = None;
-                notices
-            }
-            Err(problem) => {
-                self.problem = Some(problem);
-                Vec::new()
-            }
-        }
+        sent.unwrap_or_default()
     }
 
     /// Does what a message asks and gives the notices to show.
@@ -244,7 +246,8 @@ impl Breaks {
                 // and then no file is read.
                 let tick = timer::Event::Tick { at: now };
                 let step = timer::transition(&self.stored.timer, &tick, &self.settings.timer());
-                if step.effects.is_empty() && step.state == self.stored.timer {
+                let owes = self.dir.as_deref().is_some_and(session::owes_a_write);
+                if !owes && step.effects.is_empty() && step.state == self.stored.timer {
                     return Vec::new();
                 }
                 self.send(Request::Tick, now)
@@ -284,7 +287,7 @@ impl Breaks {
         let Phase::Break(rest) = &self.stored.timer.phase else {
             return None;
         };
-        if !self.settings.overlay {
+        if !self.blocking() {
             return None;
         }
         let day = self.zone.day(self.now as i64);
@@ -369,6 +372,7 @@ impl App {
     /// the keyboard so no pane under it has it.
     pub(super) fn rest(&mut self, message: BreakMessage) -> Task<Message> {
         let before = self.breaks.stored.clone();
+        let (covered, problem) = (self.breaks.blocking(), self.breaks.problem.clone());
         let notices = self.breaks.update(message);
         let enforced = self.breaks.settings.overlay;
         let mut tasks = Vec::new();
@@ -385,12 +389,12 @@ impl App {
             let kind = notify::Kind::Done;
             let _ = notify::send(&notify::Note { title, body, kind });
         }
-        if before != self.breaks.stored {
+        if before != self.breaks.stored || problem != self.breaks.problem {
             tasks.push(Task::done(Message::WorklogTick));
         }
         if self.breaks.blocking() {
             tasks.push(iced::widget::operation::focus(EXIT_INPUT));
-        } else if before.timer.phase != self.breaks.stored.timer.phase {
+        } else if covered || before.timer.phase != self.breaks.stored.timer.phase {
             tasks.push(self.focus_task());
         }
         Task::batch(tasks)
@@ -403,7 +407,6 @@ mod tests {
 
     use super::*;
     use crate::app::shortcuts::Action;
-    use crate::shell::worklog::Log;
     use crate::shell::worklog::session::What;
 
     /// 09:00 UTC on Monday 2 March 2026.
@@ -529,6 +532,40 @@ mod tests {
         let log = Log::read(breaks.dir.as_deref().unwrap());
         let lengths: Vec<u64> = log.entries().map(|entry| entry.seconds(0)).collect();
         assert_eq!(lengths, [1500]);
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn the_exit_lifts_the_cover_when_the_folder_cannot_be_written() {
+        let mut breaks = on_break("stuck", "");
+        let dir = breaks.dir.clone().unwrap();
+        session::tests::block(&dir.join("timer.json.new"));
+        breaks.update(BreakMessage::Typed(String::from("exit")));
+        breaks.update(BreakMessage::Exit);
+        assert!(!breaks.blocking());
+        assert!(breaks.problem.is_some());
+        // It stays up no longer, and the app goes on trying the file.
+        assert_eq!(breaks.every(), Some(Duration::from_secs(5)));
+        breaks.update(BreakMessage::Tick);
+        assert!(!breaks.blocking());
+        std::fs::remove_dir_all(dir.join("timer.json.new")).unwrap();
+        breaks.update(BreakMessage::Tick);
+        assert!(breaks.problem.is_none() && breaks.every().is_none());
+        assert_eq!(kept(&breaks), [What::Aborted]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn words_left_in_the_exit_field_are_gone_at_the_next_break() {
+        let mut breaks = on_break("typed", "");
+        breaks.update(BreakMessage::Typed(String::from("exi")));
+        breaks.fixed = Some(MONDAY + 5);
+        breaks.update(BreakMessage::Tick);
+        assert_eq!(breaks.typed, "exi", "a tick clears nothing");
+        breaks.fixed = Some(MONDAY + 252);
+        breaks.update(BreakMessage::Tick);
+        assert!(!breaks.on_break());
+        assert_eq!(breaks.typed, "");
         let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
     }
 
