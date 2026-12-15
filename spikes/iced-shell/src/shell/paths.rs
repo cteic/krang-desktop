@@ -1,12 +1,14 @@
 //! Finds file paths in a line of terminal or chat text.
 //!
 //! [`find`] only reads the text, so it is cheap enough to run on every
-//! pointer move. It accepts what is shaped like a path and leaves it to the
-//! caller to check that the file is there. A bare name such as `main.rs`
+//! pointer move. It accepts what is shaped like a path, and [`resolve`]
+//! then checks that the file is there. A bare name such as `main.rs`
 //! counts only with an extension the files pane knows, so `self.session` and
 //! `example.com` do not. A path that wraps onto a second row is not joined.
 
+use std::io::Read;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use crate::files::kind::Kind as FileKind;
 
@@ -310,6 +312,110 @@ fn line_after(rest: &str) -> Option<u32> {
     number(rest.strip_prefix(", line ")?).0
 }
 
+/// What a path points at, which decides where it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Markdown,
+    /// Code, data and anything else that reads as text.
+    Text,
+    Image,
+    /// A web page, a binary file, or something that is not a plain file.
+    Other,
+    Folder,
+}
+
+/// A found path that is on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// The real path, with links and `..` followed.
+    pub path: PathBuf,
+    pub line_no: Option<u32>,
+    pub column: Option<u32>,
+    pub kind: Kind,
+}
+
+/// Where the app opens a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Open {
+    /// The editor pane, showing the rendered note.
+    InEditorPreview,
+    InEditor,
+    InFiles,
+    /// Whatever the system opens the file with.
+    WithSystem,
+}
+
+/// Markdown opens rendered in the app, other text in the editor and a folder
+/// in the files pane. Everything else goes to the system.
+pub fn how_to_open(kind: Kind) -> Open {
+    match kind {
+        Kind::Markdown => Open::InEditorPreview,
+        Kind::Text => Open::InEditor,
+        Kind::Folder => Open::InFiles,
+        Kind::Image | Kind::Other => Open::WithSystem,
+    }
+}
+
+/// The file a found path names, when there is one. A relative path is read
+/// from `cwd`, the pane's working folder.
+pub fn resolve(found: &Found, cwd: &Path) -> Option<Resolved> {
+    resolve_in(found, cwd, dirs::home_dir().as_deref())
+}
+
+/// [`resolve`] with the home folder that `~/` stands for passed in.
+pub fn resolve_in(found: &Found, cwd: &Path, home: Option<&Path>) -> Option<Resolved> {
+    let text = found.text.as_str();
+    let mut tries = vec![text.to_string()];
+    // A Markdown link target may be written `my%20notes.md`.
+    if text.contains('%') {
+        tries.push(percent_decode(text));
+    }
+    // A diff names its files `a/src/main.rs` and `b/src/main.rs`.
+    if let Some(rest) = text.strip_prefix("a/").or_else(|| text.strip_prefix("b/")) {
+        tries.push(rest.to_string());
+    }
+    let path = tries.iter().find_map(|text| {
+        let joined = match text.strip_prefix("~/") {
+            Some(rest) => home?.join(rest),
+            None => cwd.join(text),
+        };
+        std::fs::canonicalize(joined).ok()
+    })?;
+    Some(Resolved {
+        kind: kind_of(&path)?,
+        path,
+        line_no: found.line_no,
+        column: found.column,
+    })
+}
+
+fn kind_of(path: &Path) -> Option<Kind> {
+    let about = std::fs::metadata(path).ok()?;
+    if about.is_dir() {
+        return Some(Kind::Folder);
+    }
+    let name = path.file_name()?.to_string_lossy();
+    Some(match FileKind::of(&name) {
+        FileKind::Markdown => Kind::Markdown,
+        FileKind::Image => Kind::Image,
+        FileKind::Code | FileKind::Data | FileKind::Text => Kind::Text,
+        FileKind::Web => Kind::Other,
+        // A `Makefile` has no extension to go by, so its first bytes decide.
+        // Only a plain file is read: a pipe or a device could block.
+        FileKind::Other if about.is_file() && reads_as_text(path) => Kind::Text,
+        FileKind::Other => Kind::Other,
+    })
+}
+
+fn reads_as_text(path: &Path) -> bool {
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(4096).read_to_end(&mut head));
+    // A character cut in half by the 4096 byte limit is still text.
+    read.is_ok()
+        && !head.contains(&0)
+        && std::str::from_utf8(&head).map_or_else(|error| error.error_len().is_none(), |_| true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,5 +701,151 @@ mod tests {
     fn a_name_that_only_looks_like_a_file_is_left_to_the_caller() {
         // `find` reads text only. `resolve` drops these when no such file exists.
         assert_eq!(found("built with Node.js and /help"), ["Node.js", "/help"]);
+    }
+
+    /// A folder of made-up files, removed when the test ends.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("krang-paths-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for (file, bytes) in [
+                ("docs/plan.md", &b"# Plan"[..]),
+                ("docs/my notes.md", b"notes"),
+                ("src/main.rs", b"fn main() {}"),
+                ("Makefile", b"all:\n\tcargo build\n"),
+                ("page.html", b"<p>hi</p>"),
+                ("shot.png", b"\x89PNG\r\n"),
+                ("tool.bin", b"\x7fELF\0\0"),
+                ("home/notes/todo.md", b"- one"),
+            ] {
+                let path = root.join(file);
+                std::fs::create_dir_all(path.parent().unwrap_or(&root)).unwrap_or_default();
+                std::fs::write(path, bytes).unwrap_or_default();
+            }
+            Self(std::fs::canonicalize(&root).unwrap_or(root))
+        }
+
+        fn resolve(&self, line: &str) -> Option<Resolved> {
+            let found = find(line).into_iter().next()?;
+            resolve_in(&found, &self.0, Some(&self.0.join("home")))
+        }
+
+        fn kind(&self, line: &str) -> Option<Kind> {
+            self.resolve(line).map(|resolved| resolved.kind)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolves_against_the_working_folder_and_keeps_the_position() {
+        let folder = Folder::new("relative");
+        assert_eq!(
+            folder.resolve("  --> src/main.rs:1:4"),
+            Some(Resolved {
+                path: folder.0.join("src/main.rs"),
+                line_no: Some(1),
+                column: Some(4),
+                kind: Kind::Text,
+            })
+        );
+        let plan = Some(folder.0.join("docs/plan.md"));
+        let absolute = format!("see {}/docs/plan.md.", folder.0.display());
+        for line in [
+            &absolute,
+            "./docs/plan.md",
+            "src/../docs/plan.md",
+            "~/../docs/plan.md",
+        ] {
+            assert_eq!(
+                folder.resolve(line).map(|resolved| resolved.path),
+                plan,
+                "{line}"
+            );
+        }
+        assert_eq!(
+            folder
+                .resolve("~/notes/todo.md")
+                .map(|resolved| resolved.path),
+            Some(folder.0.join("home/notes/todo.md"))
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_there_resolves_to_nothing() {
+        let folder = Folder::new("missing");
+        for line in ["src/gone.rs:3", "Node.js", "/help", "docs/plan.txt"] {
+            assert_eq!(folder.resolve(line), None, "{line}");
+        }
+        let found = &find("~/notes/todo.md")[0];
+        assert_eq!(resolve_in(found, &folder.0, None), None);
+        assert_eq!(
+            resolve_in(found, &folder.0.join("gone"), Some(&folder.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_diff_names_and_escaped_link_targets() {
+        let folder = Folder::new("names");
+        for line in ["+++ b/src/main.rs", "--- a/src/main.rs"] {
+            assert_eq!(
+                folder.resolve(line).map(|resolved| resolved.path),
+                Some(folder.0.join("src/main.rs")),
+                "{line}"
+            );
+        }
+        let notes = Some(folder.0.join("docs/my notes.md"));
+        for line in [
+            "[my notes](docs/my%20notes.md)",
+            r"cat docs/my\ notes.md",
+            "cat 'docs/my notes.md'",
+        ] {
+            assert_eq!(
+                folder.resolve(line).map(|resolved| resolved.path),
+                notes,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_kind_of_file_decides_where_it_opens() {
+        let folder = Folder::new("kinds");
+        for (line, kind, open) in [
+            ("docs/plan.md:3", Kind::Markdown, Open::InEditorPreview),
+            ("src/main.rs", Kind::Text, Open::InEditor),
+            ("./Makefile", Kind::Text, Open::InEditor),
+            ("docs/", Kind::Folder, Open::InFiles),
+            ("./src", Kind::Folder, Open::InFiles),
+            ("shot.png", Kind::Image, Open::WithSystem),
+            ("page.html", Kind::Other, Open::WithSystem),
+            ("./tool.bin", Kind::Other, Open::WithSystem),
+        ] {
+            assert_eq!(folder.kind(line), Some(kind), "{line}");
+            assert_eq!(how_to_open(kind), open, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_terminal_row_opens_the_note_under_it() {
+        let folder = Folder::new("click");
+        let row = "wrote docs/plan.md (12 lines)";
+        let found = at(row, 8).and_then(|found| resolve_in(&found, &folder.0, None));
+        assert_eq!(
+            found.map(|resolved| how_to_open(resolved.kind)),
+            Some(Open::InEditorPreview)
+        );
+        assert_eq!(
+            at(row, 2).and_then(|found| resolve_in(&found, &folder.0, None)),
+            None
+        );
     }
 }
