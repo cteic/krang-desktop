@@ -66,6 +66,9 @@ pub struct Transcript {
     pub status: Status,
     #[serde(default)]
     pub total: Usage,
+    /// The conversation's name in the chat history, once it is kept there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 const STDERR_TAIL_LINES: usize = 8;

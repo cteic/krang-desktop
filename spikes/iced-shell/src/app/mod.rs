@@ -37,7 +37,7 @@ use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
 use crate::shell::projects::{self as registry, Projects};
-use crate::shell::{store, tabs, worktree};
+use crate::shell::{history, ledger, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -82,6 +82,8 @@ pub enum Message {
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
+    /// Open a conversation from the chat history, by its name there.
+    Reopen(String),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -163,6 +165,8 @@ pub struct App {
     /// The projects the person has opened, and the list that opens one.
     projects: Projects,
     switcher: Option<Switcher>,
+    /// The chat history, newest first, read again after each save.
+    recent: Vec<history::Entry>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -185,6 +189,8 @@ pub struct App {
 
 const PALETTE_INPUT: &str = "palette-input";
 const RENAME_INPUT: &str = "tab-name-input";
+/// How many closed conversations the rail lists.
+const RECENT_CHATS: usize = 8;
 const PROJECT_INPUT: &str = "project-input";
 /// How long a notice stays up.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
@@ -293,6 +299,9 @@ impl App {
                 .map(Projects::load)
                 .unwrap_or_default(),
             switcher: None,
+            recent: store::state_dir()
+                .map(|dir| history::list(&dir))
+                .unwrap_or_default(),
             persist,
             state_dir,
             default_vault,
@@ -1185,6 +1194,8 @@ impl App {
 
     /// Ends what a pane runs: a terminal's shell, a chat's agent, a web view.
     fn drop_pane(&mut self, id: u64) {
+        // A closed chat stays in the history, so closing loses nothing.
+        self.keep_chat(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             match &mut pane.body {
                 Body::Chat(chat) => {
@@ -1441,6 +1452,132 @@ impl App {
         self.active = self.tabs.len() - 1;
         self.save();
         Task::batch([task, self.show_tab()])
+    }
+
+    /// The tab a pane is in.
+    fn tab_of(&self, id: u64) -> Option<usize> {
+        let holds = |tab: &Tab| tab.grid.iter().any(|(_, known)| *known == id);
+        self.tabs.iter().position(holds)
+    }
+
+    /// Writes a chat to the history and reads the list again. A chat with
+    /// nothing said is not kept.
+    fn keep_chat(&mut self, id: u64) {
+        let Some(dir) = store::state_dir() else {
+            return;
+        };
+        let project = self
+            .tab_of(id)
+            .and_then(|tab| self.tabs[tab].project.clone());
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return;
+        };
+        if chat.transcript.items.is_empty() {
+            return;
+        }
+        let name = chat
+            .transcript
+            .chat
+            .get_or_insert_with(history::new_id)
+            .clone();
+        let local_only = chat.local_only;
+        let saved = self.pane_spec(id).and_then(|spec| {
+            history::Saved::of(
+                &name,
+                &spec,
+                project.as_deref(),
+                local_only,
+                ledger::now_seconds(),
+            )
+        });
+        if let Some(saved) = saved {
+            if let Err(error) = history::save(&dir, &saved) {
+                eprintln!("krang-shell: the chat was not kept in the history: {error}");
+            }
+            self.recent = history::list(&dir);
+        }
+    }
+
+    /// The open pane that holds a conversation from the history.
+    fn pane_holding(&self, chat: &str) -> Option<u64> {
+        self.panes.iter().find_map(|(id, pane)| match &pane.body {
+            Body::Chat(held) if held.transcript.chat.as_deref() == Some(chat) => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// Shows a conversation from the history: the pane that holds it if it
+    /// is open, or else a new tab. Its next message resumes the agent's own
+    /// session.
+    fn reopen(&mut self, chat: &str) -> Task<Message> {
+        if let Some((id, index)) = self
+            .pane_holding(chat)
+            .and_then(|id| Some((id, self.tab_of(id)?)))
+        {
+            self.active = index;
+            let tab = &mut self.tabs[index];
+            tab.focus = tab
+                .grid
+                .iter()
+                .find(|(_, known)| **known == id)
+                .map(|(pane, _)| *pane);
+            self.save();
+            return self.show_tab();
+        }
+        let saved = store::state_dir().and_then(|dir| history::load(&dir, chat));
+        let Some(saved) = saved else {
+            return self.say(String::from("That chat is no longer in the history"));
+        };
+        let mut spec = saved.pane();
+        if let PaneKind::Chat { transcript, .. } = &mut spec.kind {
+            transcript.chat = Some(saved.id.clone());
+        }
+        // The tab goes under the project whose folder the chat ran in.
+        let project = saved
+            .directory
+            .as_deref()
+            .filter(|folder| self.projects.list.iter().any(|known| known.path == *folder));
+        let opened = self.next_id;
+        let (tab, task) = self.build_tab(TabSpec {
+            title: saved.title.clone(),
+            named: false,
+            tree: Tree::Pane(spec),
+            focus: Some(0),
+            maximized: false,
+            project: project.map(str::to_string),
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            // A chat that began on a sensitive issue stays on this Mac.
+            if saved.local_only {
+                chat.keep_local();
+            }
+        }
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
+    /// The newest conversations that are not open, for the rail: the shown
+    /// tab's project first when it has one.
+    fn recent_chats(&self) -> Vec<&history::Entry> {
+        let project = self.tab().project.as_deref().map(registry::name_of);
+        let closed = |entry: &&history::Entry| self.pane_holding(&entry.id).is_none();
+        let here = |entry: &&history::Entry| project.is_none() || entry.project == project;
+        self.recent
+            .iter()
+            .filter(closed)
+            .filter(here)
+            .take(RECENT_CHATS)
+            .collect()
     }
 
     fn project(&mut self, message: ProjectMessage) -> Task<Message> {
@@ -1874,6 +2011,7 @@ impl App {
                     // follows a reply as it streams unless the reader has
                     // scrolled back.
                     if chat.receive(event) {
+                        self.keep_chat(pane);
                         self.save();
                         for pane in self.panes.values_mut() {
                             if let Body::Usage(usage) = &mut pane.body {
@@ -1896,6 +2034,7 @@ impl App {
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
+            Message::Reopen(chat) => return self.reopen(&chat),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2726,6 +2865,35 @@ impl App {
                 }
                 tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
             }
+        }
+        let recent = self.recent_chats();
+        if !recent.is_empty() {
+            tabs = tabs.push(
+                container(text("Recent chats").size(size::META).style(style::muted))
+                    .padding(Padding::from([space::S, space::M]).top(space::L)),
+            );
+        }
+        for entry in recent {
+            let line = row![
+                text(style::clip_end(&entry.title, measure::TAB_TITLE_CHARS))
+                    .size(size::LABEL)
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None)
+                    .width(Length::Fill),
+                text(entry.agent.label())
+                    .size(size::TAG)
+                    .style(style::muted)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(space::M)
+            .align_y(iced::Alignment::Center);
+            tabs = tabs.push(
+                button(container(line).clip(true))
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::XS, space::L]))
+                    .style(style::outline_item(false))
+                    .on_press(Message::Reopen(entry.id.clone())),
+            );
         }
         for (label, keys, action) in [
             ("New chat", "Cmd+N", Action::NewChat),
