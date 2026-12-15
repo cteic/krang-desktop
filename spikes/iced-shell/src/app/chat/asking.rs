@@ -18,6 +18,11 @@ impl ChatPane {
         !self.permits.is_empty()
     }
 
+    /// The number of the request on show, which an answer must carry.
+    pub(in crate::app) fn permit_number(&self) -> Option<u64> {
+        self.permits.current().map(|(number, _)| number)
+    }
+
     /// Takes a request from this pane's agent. It waits for the person,
     /// unless nothing here could have asked: then the answer is no.
     pub fn ask(&mut self, ask: Ask, reply: ToolCall) {
