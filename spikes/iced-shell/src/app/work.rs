@@ -16,6 +16,8 @@ use crate::work::{self, Issue, Readiness};
 use super::Message;
 
 mod plan;
+#[cfg(test)]
+mod plan_tests;
 mod plan_view;
 
 pub use plan::PlanMessage;
