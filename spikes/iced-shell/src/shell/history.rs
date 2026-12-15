@@ -512,6 +512,106 @@ pub fn grouped_at(entries: &[Entry], now: u64, offset: i64) -> Vec<(&'static str
     groups
 }
 
+/// Where deleted conversations wait until the trash is emptied.
+pub fn trash_dir(dir: &Path) -> PathBuf {
+    chats_dir(dir).join("trash")
+}
+
+fn trash_file(dir: &Path, id: &str) -> PathBuf {
+    trash_dir(dir).join(format!("{id}.json"))
+}
+
+/// Gives a conversation a title the person chose, which later saves keep.
+/// An empty title goes back to one made from the first message. The
+/// conversation keeps its place in the list. No such conversation: false.
+pub fn rename(dir: &Path, id: &str, title: &str) -> std::io::Result<bool> {
+    if !valid_id(id) {
+        return Err(refused(id));
+    }
+    let _guard = lock();
+    let file = chat_file(dir, id);
+    let Some(mut saved) = read(&file) else {
+        return Ok(false);
+    };
+    saved.id = id.to_string();
+    saved.named = !title.trim().is_empty();
+    saved.title = title_of(&saved.transcript, Some(title));
+    let json = serde_json::to_vec(&saved).map_err(std::io::Error::other)?;
+    write(&file, &json)?;
+    refresh(dir);
+    Ok(true)
+}
+
+/// Takes a conversation off the list by moving its file to the trash
+/// folder. Nothing is removed from the disk until [`empty_trash`], and
+/// [`restore`] brings it back. No such conversation: false.
+pub fn delete(dir: &Path, id: &str) -> std::io::Result<bool> {
+    if !valid_id(id) {
+        return Err(refused(id));
+    }
+    let _guard = lock();
+    let file = chat_file(dir, id);
+    if !file.is_file() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(trash_dir(dir))?;
+    std::fs::rename(file, trash_file(dir, id))?;
+    refresh(dir);
+    Ok(true)
+}
+
+/// Puts a deleted conversation back on the list. False when it is not in
+/// the trash, or a conversation with its id has been saved since.
+pub fn restore(dir: &Path, id: &str) -> std::io::Result<bool> {
+    if !valid_id(id) {
+        return Err(refused(id));
+    }
+    let _guard = lock();
+    let (from, to) = (trash_file(dir, id), chat_file(dir, id));
+    if !from.is_file() || to.exists() {
+        return Ok(false);
+    }
+    std::fs::rename(from, to)?;
+    refresh(dir);
+    Ok(true)
+}
+
+/// The deleted conversations still in the trash, newest first.
+pub fn trashed(dir: &Path) -> Vec<Entry> {
+    let Ok(folder) = std::fs::read_dir(trash_dir(dir)) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<Entry> = folder
+        .flatten()
+        .filter_map(|file| {
+            let path = file.path();
+            let id = path.file_stem()?.to_str().filter(|id| valid_id(id))?;
+            let mut saved = read(&path)?;
+            saved.id = id.to_string();
+            Some(saved.entry())
+        })
+        .collect();
+    entries.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+    entries
+}
+
+/// Removes every file in the trash for good and says how many went. This
+/// is the only call here that destroys a conversation.
+pub fn empty_trash(dir: &Path) -> std::io::Result<usize> {
+    let _guard = lock();
+    let Ok(folder) = std::fs::read_dir(trash_dir(dir)) else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for file in folder.flatten() {
+        if file.path().is_file() {
+            std::fs::remove_file(file.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,5 +1064,80 @@ mod list_tests {
             "Today"
         );
         assert!(local_offset(now).abs() <= 14 * 60 * 60 + 60 * 60);
+    }
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::tests::{chat, temp};
+    use super::*;
+
+    fn titles(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_chosen_title_sticks_and_does_not_move_the_conversation() {
+        let dir = temp("rename");
+        assert!(save(&dir, &chat("c-1", "first words", 100)).is_ok());
+        assert!(save(&dir, &chat("c-2", "newer", 200)).is_ok());
+        assert_eq!(rename(&dir, "c-1", "  Ledger bug ").ok(), Some(true));
+        assert_eq!(titles(&list(&dir)), ["newer", "Ledger bug"]);
+        // The pane saves again with the title made from the message.
+        let mut again = chat("c-1", "first words", 300);
+        again.title = String::from("first words");
+        again.transcript.send("more".into());
+        assert!(save(&dir, &again).is_ok());
+        let back = load(&dir, "c-1").unwrap_or_default();
+        assert_eq!(
+            (back.title.as_str(), back.named, back.turns),
+            ("Ledger bug", true, 2)
+        );
+        assert_eq!(back.pane().title.as_deref(), Some("Ledger bug"));
+        // A name given on the pane later replaces it.
+        again.title = String::from("Importer");
+        again.named = true;
+        assert!(save(&dir, &again).is_ok());
+        assert_eq!(titles(&list(&dir)), ["Importer", "newer"]);
+        // No title goes back to the first thing said.
+        assert_eq!(rename(&dir, "c-1", " ").ok(), Some(true));
+        let back = load(&dir, "c-1").unwrap_or_default();
+        assert_eq!((back.title.as_str(), back.named), ("first words", false));
+        assert_eq!(rename(&dir, "c-9", "x").ok(), Some(false));
+        assert!(rename(&dir, "../c-1", "x").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delete_moves_to_the_trash_and_only_emptying_it_removes() {
+        let dir = temp("delete");
+        assert!(save(&dir, &chat("c-1", "keep me", 100)).is_ok());
+        assert!(save(&dir, &chat("c-2", "a slip", 200)).is_ok());
+        assert_eq!(delete(&dir, "c-2").ok(), Some(true));
+        assert_eq!(titles(&list(&dir)), ["keep me"]);
+        assert_eq!(load(&dir, "c-2"), None);
+        assert!(trash_file(&dir, "c-2").is_file());
+        assert_eq!(titles(&trashed(&dir)), ["a slip"]);
+        // Deleting what is not there changes nothing.
+        assert_eq!(delete(&dir, "c-2").ok(), Some(false));
+        assert!(delete(&dir, "../c-1").is_err());
+
+        assert_eq!(restore(&dir, "c-2").ok(), Some(true));
+        assert_eq!(titles(&list(&dir)), ["a slip", "keep me"]);
+        assert_eq!(load(&dir, "c-2").map(|saved| saved.turns), Some(1));
+        assert_eq!(restore(&dir, "c-2").ok(), Some(false));
+
+        // An id saved again since is not written over by a restore.
+        assert_eq!(delete(&dir, "c-2").ok(), Some(true));
+        assert!(save(&dir, &chat("c-2", "a new one", 300)).is_ok());
+        assert_eq!(restore(&dir, "c-2").ok(), Some(false));
+        assert_eq!(titles(&list(&dir)), ["a new one", "keep me"]);
+
+        assert_eq!(empty_trash(&dir).ok(), Some(1));
+        assert_eq!(empty_trash(&dir).ok(), Some(0));
+        assert_eq!(trashed(&dir), []);
+        assert_eq!(titles(&list(&dir)), ["a new one", "keep me"]);
+        assert_eq!(empty_trash(&temp("no-trash")).ok(), Some(0));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
