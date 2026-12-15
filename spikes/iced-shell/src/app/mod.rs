@@ -3301,7 +3301,9 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
-                Some(Body::Dashboard(dashboard)) => dashboard.view(id, self.mode, focused, &[]),
+                Some(Body::Dashboard(dashboard)) => {
+                    dashboard.view(id, self.mode, focused, &self.projects, &[])
+                }
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);

@@ -9,14 +9,15 @@ use iced::widget::{Space, button, column, container, markdown, row, scrollable, 
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger::{self, Entry};
-use crate::shell::projects::name_of;
+use crate::shell::projects::{Projects, name_of};
 use crate::style::{self, Step, measure, size, space};
-use crate::work::briefing::{self, Ask, Clock};
+use crate::work::briefing::{self, Ask, Clock, Today};
 use crate::work::{self, Issue};
 
 pub use crate::work::briefing::{Live, LiveState};
 
 use super::Message;
+use super::projects::ProjectMessage;
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.
@@ -93,6 +94,7 @@ pub struct DashboardPane {
     /// The briefing as it is shown now, with sensitive titles cut or not.
     rendered: Option<markdown::Content>,
     issues: Part<Vec<Issue>>,
+    today: Option<Today>,
     /// Show sensitive titles. Off at start, and not saved.
     reveal: bool,
     now: u64,
@@ -165,6 +167,7 @@ impl DashboardPane {
             briefing: Part::loading(),
             rendered: None,
             issues: Part::loading(),
+            today: None,
             reveal: false,
             now,
             offset,
@@ -218,13 +221,15 @@ impl DashboardPane {
                 self.issues.settle(&result);
                 self.render();
             }
+            DashboardMessage::Ledger(entries) => {
+                self.today = Some(briefing::today(&entries, self.now, self.offset));
+            }
             DashboardMessage::Sensitive(reveal) => {
                 self.reveal = reveal;
                 self.render();
             }
             // The window acts on these, see `App::dashboard`.
-            DashboardMessage::Ledger(_)
-            | DashboardMessage::Copy(_)
+            DashboardMessage::Copy(_)
             | DashboardMessage::Link(_)
             | DashboardMessage::OpenWork { .. }
             | DashboardMessage::OpenUsage => {}
@@ -438,6 +443,101 @@ impl DashboardPane {
         body.into()
     }
 
+    fn ready<'a>(&'a self, id: u64, projects: &'a Projects) -> Element<'a, Message> {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        let ready = briefing::ready(issues, ROWS);
+        let mut body = column![heading("Ready to start", None)].spacing(space::XS);
+        if let Some(unread) = self.unread() {
+            return body.push(unread).spacing(space::M).into();
+        }
+        if ready.is_empty() {
+            body = body.push(label("Nothing is approved and free to start.").style(style::muted));
+        }
+        for issue in ready {
+            let slug = issue.project.clone();
+            let folder = slug
+                .as_deref()
+                .and_then(|slug| briefing::folder_of(slug, projects));
+            let open = DashboardMessage::OpenWork {
+                folder: folder.map(String::from),
+                project: slug,
+            };
+            let mut end = row![].spacing(space::L).align_y(Alignment::Center);
+            if !issue.priority.label().is_empty() {
+                end = end.push(quiet(issue.priority.label()));
+            }
+            end = end.push(
+                button(label("Open work").style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::M]))
+                    .style(style::link)
+                    .on_press(Message::Dashboard(id, open)),
+            );
+            body = body.push(self.issue_line(issue, end.into()));
+        }
+        body.into()
+    }
+
+    fn today(&self, id: u64) -> Element<'_, Message> {
+        let line = match &self.today {
+            Some(today) => today.line(),
+            None => String::from("Counting today's turns..."),
+        };
+        let usage = button(label("Usage").style(style::inherit))
+            .padding(Padding::from([space::XXS, space::M]))
+            .style(style::link)
+            .on_press(Message::Dashboard(id, DashboardMessage::OpenUsage));
+        column![
+            heading("Today", None),
+            row![label(line), usage]
+                .spacing(space::M)
+                .align_y(Alignment::Center),
+        ]
+        .spacing(space::XS)
+        .into()
+    }
+
+    fn projects<'a>(&'a self, projects: &'a Projects) -> Element<'a, Message> {
+        let rows = briefing::project_rows(projects, self.issues.value.as_deref(), PROJECTS);
+        let mut body = column![heading("Projects", None)].spacing(space::XS);
+        if rows.is_empty() {
+            body =
+                body.push(label("No projects yet. Open one from the palette.").style(style::muted));
+        }
+        for line in rows {
+            let open = match line.open {
+                Some(0) => String::from("no open issues"),
+                Some(1) => String::from("1 open issue"),
+                Some(open) => format!("{open} open issues"),
+                None => String::new(),
+            };
+            let path = style::tilde(std::path::Path::new(&line.project.path));
+            let content = row![
+                text(if line.project.favourite { "★" } else { " " })
+                    .size(size::LABEL)
+                    .style(style::muted)
+                    .width(measure::ICON_WIDTH),
+                label(line.project.name())
+                    .font(style::ui_strong())
+                    .style(style::inherit),
+                quiet(style::clip_start(&path, measure::PROJECT_PATH_CHARS))
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::None),
+                quiet(open),
+            ]
+            .spacing(space::L)
+            .align_y(Alignment::Center);
+            let go = ProjectMessage::Open(line.project.path.clone());
+            body = body.push(
+                button(content)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::S, space::M]))
+                    .style(style::list_row(false))
+                    .on_press(Message::Project(go)),
+            );
+        }
+        body.into()
+    }
+
     /// `live` is the chats running, failed or waiting in the window now,
     /// which the window collects because a pane cannot see the others.
     pub fn view<'a>(
@@ -445,6 +545,7 @@ impl DashboardPane {
         id: u64,
         mode: style::Mode,
         focused: bool,
+        projects: &'a Projects,
         live: &'a [Live],
     ) -> Element<'a, Message> {
         let clock = briefing::clock(self.now, self.offset);
@@ -453,6 +554,9 @@ impl DashboardPane {
             style::hline(),
             self.needs_you(id),
             self.in_progress(live),
+            self.ready(id, projects),
+            self.today(id),
+            self.projects(projects),
         ]
         .spacing(space::HUGE)
         .max_width(PAGE);
@@ -489,8 +593,8 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
     }
 }
 
-/// Asks `krang` for the briefing and the issues, each off the window's
-/// thread and each answering on its own.
+/// Asks `krang` for the briefing and the issues and reads the ledger, each
+/// off the window's thread and each answering on its own.
 fn load(id: u64) -> Task<Message> {
     fn krang() -> Result<std::path::PathBuf, String> {
         let path = crate::chat::runner::agent_path(
@@ -515,5 +619,16 @@ fn load(id: u64) -> Task<Message> {
         Task::perform(off(|| work::fetch(&krang()?)), move |result| {
             said(DashboardMessage::Issues(Arc::new(result)))
         }),
+        Task::perform(
+            off(|| {
+                let dir = crate::shell::store::state_dir();
+                Ok(dir.map(|dir| ledger::read(&dir)).unwrap_or_default())
+            }),
+            move |entries| {
+                said(DashboardMessage::Ledger(Arc::new(
+                    entries.unwrap_or_default(),
+                )))
+            },
+        ),
     ])
 }
