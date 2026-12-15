@@ -410,6 +410,7 @@ pub(super) fn scene(app: &mut App) -> iced::Task<Message> {
                     transcript,
                     model: None,
                     local_only: Some(local_only),
+                    draft: String::new(),
                 },
             }),
             focus: Some(0),

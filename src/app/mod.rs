@@ -497,6 +497,7 @@ impl App {
                 transcript: Default::default(),
                 model: None,
                 local_only: Some(false),
+                draft: String::new(),
             },
         };
         PaneSpec { title: None, kind }
@@ -562,6 +563,7 @@ impl App {
                 transcript,
                 model,
                 local_only,
+                draft,
             } => {
                 let held = history::held_to_local(
                     self.state_dir.as_deref(),
@@ -573,6 +575,7 @@ impl App {
                 );
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
                 chat.restore_model(model);
+                chat.draft = iced::widget::text_editor::Content::with_text(&draft);
                 chat.available = self.available.clone();
                 // A chat that began on a sensitive issue stays on this Mac.
                 if held {
@@ -738,6 +741,7 @@ impl App {
                 transcript: chat.transcript.clone(),
                 model: chat.model.clone(),
                 local_only: Some(chat.local_only),
+                draft: chat.typed(),
             },
             Body::Usage(_) => PaneKind::Usage,
             Body::Worklog(_) => PaneKind::Worklog,
@@ -1126,6 +1130,7 @@ impl App {
             transcript: Default::default(),
             model: None,
             local_only: Some(false),
+            draft: String::new(),
         };
         let opened = self.next_id;
         let spec = PaneSpec {
@@ -1619,6 +1624,7 @@ impl App {
                         transcript: Default::default(),
                         model: None,
                         local_only: Some(false),
+                        draft: String::new(),
                     },
                     down,
                 )
@@ -1708,6 +1714,7 @@ impl App {
             transcript: Default::default(),
             model: None,
             local_only: Some(false),
+            draft: String::new(),
         };
         let (tab, task) = self.build_tab(TabSpec {
             title: registry::name_of(&path),
@@ -1976,7 +1983,7 @@ impl App {
     }
 
     /// Writes a chat to the history and reads the list again. A chat with
-    /// nothing said is not kept.
+    /// nothing said and nothing typed is not kept.
     fn keep_chat(&mut self, id: u64) {
         let Some(dir) = self.state_dir.clone() else {
             return;
@@ -1991,7 +1998,12 @@ impl App {
         else {
             return;
         };
-        if chat.transcript.items.is_empty() {
+        if chat.transcript.items.is_empty() && chat.typed().is_empty() {
+            // It was kept for a draft that has since been cleared.
+            if let Some(name) = &chat.transcript.chat {
+                let _ = history::delete(&dir, name);
+                self.recent = history::list(&dir);
+            }
             return;
         }
         let name = chat
@@ -2900,6 +2912,7 @@ impl App {
                 transcript: Default::default(),
                 model: None,
                 local_only: Some(false),
+                draft: String::new(),
             },
         };
         let task = self.split_beside(id, spec, false, true);

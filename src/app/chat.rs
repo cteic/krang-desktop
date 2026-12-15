@@ -426,6 +426,15 @@ impl ChatPane {
             .collect()
     }
 
+    /// What is in the message box, or nothing when that is only space.
+    pub(super) fn typed(&self) -> String {
+        let text = self.draft.text();
+        match text.trim().is_empty() {
+            true => String::new(),
+            false => String::from(text.trim_end_matches('\n')),
+        }
+    }
+
     pub fn send(
         &mut self,
         pane: u64,

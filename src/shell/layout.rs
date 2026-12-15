@@ -75,6 +75,9 @@ pub enum PaneKind {
         /// did not write the mark: see `history::held_to_local`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local_only: Option<bool>,
+        /// What is typed in the message box and not sent.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        draft: String,
     },
     /// What each agent used, read from the token ledger.
     Usage,
@@ -104,6 +107,9 @@ pub struct PaneSpec {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+// A window has a handful of these, made when it saves. A box would cost
+// every reader a step for nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum Tree {
     Split {
         axis: Axis,
@@ -229,6 +235,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             transcript: Transcript::default(),
             model: text(table, "model"),
             local_only: Some(false),
+            draft: String::new(),
         },
         other => return Err(format!("pane {id}: unknown type {other}")),
     })
@@ -562,6 +569,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
                         transcript: Transcript::default(),
                         model: model.clone(),
                         local_only: Some(false),
+                        draft: String::new(),
                     },
                     PaneKind::Files {
                         directory, hidden, ..
@@ -796,6 +804,7 @@ mode = "edit"
                                 transcript: said,
                                 model: Some(String::from("haiku")),
                                 local_only: Some(true),
+                                draft: String::from("and then\nthis"),
                             },
                         )),
                     }),

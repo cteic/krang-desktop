@@ -136,6 +136,7 @@ impl App {
                 transcript: Default::default(),
                 model: None,
                 local_only: Some(false),
+                draft: String::new(),
             },
         };
         let task = self.split_beside(id, spec, false, true);

@@ -62,6 +62,7 @@ fn open(app: &mut App, agent: Agent, text: &str, project: Option<&str>) -> u64 {
                 transcript: said(text),
                 model: None,
                 local_only: Some(false),
+                draft: String::new(),
             },
         }),
         focus: Some(0),
@@ -224,4 +225,36 @@ fn another_agent_is_not_told_what_a_held_chat_is_called() {
     let listed = answer.data.unwrap_or_default().to_string();
     assert!(!listed.contains("Reconcile"), "{listed}");
     assert!(listed.contains("Fix the importer"), "{listed}");
+}
+
+#[test]
+fn what_is_typed_and_not_sent_comes_back_after_a_restart_and_after_closing() {
+    let typed = |text: &str| iced::widget::text_editor::Content::with_text(text);
+    let folder = Folder::new("draft");
+    let mut app = folder.boot();
+    let id = open(&mut app, Agent::Claude, "Fix the importer", None);
+    chat(&mut app, id).draft = typed("now the exporter\n  and its tests");
+    app.save();
+    drop(app);
+
+    let mut app = folder.boot();
+    let said = "now the exporter\n  and its tests";
+    assert_eq!(find(&app, "Fix the importer").typed(), said);
+    // A chat with a draft and nothing said is kept too, under its first line.
+    let id = open(&mut app, Agent::Claude, "", None);
+    chat(&mut app, id).draft = typed("Sort the ledger\nby date");
+    let empty = open(&mut app, Agent::Claude, "", None);
+    let _ = app.close_pane(empty);
+    let _ = app.close_pane(id);
+    let kept = history::list(&folder.0);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].title, "Sort the ledger");
+    let name = kept[0].id.clone();
+    let _ = app.reopen(&name);
+    let id = app.pane_holding(&name).unwrap();
+    assert_eq!(chat(&mut app, id).typed(), "Sort the ledger\nby date");
+    // Cleared, there is nothing left to keep.
+    chat(&mut app, id).draft = typed("");
+    let _ = app.close_pane(id);
+    assert!(history::list(&folder.0).is_empty());
 }

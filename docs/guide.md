@@ -310,7 +310,7 @@ anything to an agent that is not a model on this Mac.
 ### Where things are kept
 
 The workspace (tabs and their names, panes, each pane's directory, note,
-URL, chat transcript and open folders) is saved to `~/Library/Application
+URL, chat transcript, unsent message and open folders) is saved to `~/Library/Application
 Support/ie.cteic.krang-shell/workspace.json` as it changes and when the
 window closes, and comes back at the next start. `--fresh` starts empty.
 `KRANG_STATE_DIR` moves the folder, which the tests use. A window opened
@@ -333,7 +333,8 @@ cannot read is left out of the list and not touched.
 
 | What happens | What is kept |
 | --- | --- |
-| A chat in which nothing was said | Nothing |
+| A chat in which nothing was said or typed | Nothing |
+| A chat closed with an unsent message | The message, which is back in the box when the chat is reopened |
 | A chat closed in the middle of a reply | The part that had arrived, marked stopped |
 | A chat opened on a sensitive issue | A `local_only` mark, so reopening it stays on a model that runs on this Mac |
 | Delete | The file moves to `chats/trash`. Nothing is removed until the trash is emptied |

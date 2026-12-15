@@ -70,6 +70,9 @@ pub struct Saved {
     pub turns: usize,
     #[serde(default)]
     pub transcript: Transcript,
+    /// What was typed and not sent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
 }
 
 impl Saved {
@@ -90,6 +93,7 @@ impl Saved {
             trusted,
             transcript,
             model,
+            draft,
             ..
         } = &pane.kind
         else {
@@ -98,7 +102,10 @@ impl Saved {
         let name = pane.title.as_deref().map(str::trim).unwrap_or_default();
         Some(Self {
             id: id.to_string(),
-            title: title_of(transcript, Some(name)),
+            title: match turns(transcript) {
+                0 if name.is_empty() => draft_title(draft),
+                _ => title_of(transcript, Some(name)),
+            },
             named: !name.is_empty(),
             agent: *agent,
             model: model.clone(),
@@ -111,6 +118,7 @@ impl Saved {
             updated: now,
             turns: turns(transcript),
             transcript: transcript.clone(),
+            draft: draft.clone(),
         })
     }
 
@@ -127,6 +135,7 @@ impl Saved {
                 transcript: self.transcript.clone().restored(),
                 model: self.model.clone(),
                 local_only: Some(self.local_only),
+                draft: self.draft.clone(),
             },
         }
     }
@@ -179,6 +188,16 @@ fn from_issue(title: Option<&str>, directory: Option<&str>) -> bool {
 fn turns(transcript: &Transcript) -> usize {
     let said = |item: &&Item| matches!(item, Item::User { .. });
     transcript.items.iter().filter(said).count()
+}
+
+/// What to call a conversation that is only a draft so far: what the first
+/// message would be.
+fn draft_title(draft: &str) -> String {
+    let mut unsent = Transcript::default();
+    unsent.items.push(Item::User {
+        text: String::from(draft),
+    });
+    title_of(&unsent, None)
 }
 
 /// What to call a conversation. A name the person gave wins. Otherwise it
@@ -303,7 +322,7 @@ fn record(saved: &Saved, before: Option<&Saved>) -> Saved {
         }
         // Closing a chat saves it again. With nothing new said it keeps
         // its place in the list.
-        if before.transcript == record.transcript {
+        if before.transcript == record.transcript && before.draft == record.draft {
             record.updated = before.updated;
         }
     }
@@ -314,7 +333,8 @@ fn record(saved: &Saved, before: Option<&Saved>) -> Saved {
 }
 
 /// Writes a conversation to its file and gives back what was written. A
-/// conversation in which the person said nothing is not saved: `Ok(None)`.
+/// conversation in which the person said nothing and typed nothing is not
+/// saved: `Ok(None)`.
 ///
 /// Saving the same id again replaces the file. The first save's `created`
 /// is kept, and so is a title the person gave with [`rename`]. A turn that
@@ -323,7 +343,7 @@ pub fn save(dir: &Path, saved: &Saved) -> std::io::Result<Option<Saved>> {
     if !valid_id(&saved.id) {
         return Err(refused(&saved.id));
     }
-    if turns(&saved.transcript) == 0 {
+    if turns(&saved.transcript) == 0 && saved.draft.trim().is_empty() {
         return Ok(None);
     }
     let _guard = lock();
@@ -1039,6 +1059,7 @@ mod tests {
                 transcript: said("Tidy the importer", "Done."),
                 model: Some("gpt-x".into()),
                 local_only: Some(true),
+                draft: "and the exporter".into(),
             },
         };
         let project = Some("/Users/demo/src/tonnta");
