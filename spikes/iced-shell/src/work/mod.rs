@@ -231,8 +231,22 @@ pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a 
 
 /// The agents that may be given an issue. A sensitive issue goes only to
 /// an agent whose model runs on this machine, whatever else is installed.
+/// Each agent's endpoint is read from its settings as they are now.
 pub fn agents_for(issue: &Issue, available: &[Agent]) -> Vec<Agent> {
-    let allowed = |agent: &Agent| !issue.sensitive || agent.runs_locally();
+    let endpoints = crate::chat::harness::Endpoints::read();
+    agents_where(issue, available, |agent| {
+        crate::chat::harness::runs_here(agent, &endpoints)
+    })
+}
+
+/// [`agents_for`] with the answer to "does this agent's model run on this
+/// machine" passed in.
+pub fn agents_where(
+    issue: &Issue,
+    available: &[Agent],
+    runs_here: impl Fn(Agent) -> bool,
+) -> Vec<Agent> {
+    let allowed = |agent: &Agent| !issue.sensitive || runs_here(*agent);
     available.iter().copied().filter(allowed).collect()
 }
 
@@ -343,6 +357,21 @@ mod tests {
         assert_eq!(agents_for(&issues[0], &installed), installed);
         assert_eq!(agents_for(&issues[1], &installed), [Agent::Local]);
         assert_eq!(agents_for(&issues[1], &[Agent::Claude, Agent::Codex]), []);
+    }
+
+    #[test]
+    fn an_agent_is_local_by_its_endpoint_now_and_not_by_its_name() {
+        let issues = issues();
+        let installed = [Agent::Claude, Agent::Qwen, Agent::OpenCode, Agent::Local];
+        // OpenCode is set up on a local model, Qwen Code on a hosted one.
+        let local = |agent: Agent| matches!(agent, Agent::OpenCode | Agent::Local);
+        assert_eq!(
+            agents_where(&issues[1], &installed, local),
+            [Agent::OpenCode, Agent::Local]
+        );
+        // An issue that is not sensitive never asks.
+        assert_eq!(agents_where(&issues[0], &installed, |_| false), installed);
+        assert_eq!(agents_where(&issues[1], &installed, |_| false), []);
     }
 
     #[test]

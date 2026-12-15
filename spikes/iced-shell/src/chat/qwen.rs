@@ -23,11 +23,16 @@ const OLLAMA_KEY: &str = "ollama";
 /// context files, hooks, skills and MCP servers out. That also leaves out
 /// the `kd` server, so `kd` tools start once the person trusts the folder.
 pub fn args(request: &RunRequest) -> Vec<String> {
-    let model = std::env::var(ENV_MODEL)
+    let host = std::env::var(super::local::ENV_HOST).ok();
+    args_for(request, &model(), &base_url_for(host.as_deref()))
+}
+
+/// The Ollama model Qwen Code is started with.
+pub fn model() -> String {
+    std::env::var(ENV_MODEL)
         .ok()
         .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| String::from(DEFAULT_MODEL));
-    args_for(request, &model, &base_url())
+        .unwrap_or_else(|| String::from(DEFAULT_MODEL))
 }
 
 fn args_for(request: &RunRequest, model: &str, base_url: &str) -> Vec<String> {
@@ -89,9 +94,8 @@ fn mcp_config(kd: &KdLink) -> String {
 
 /// Ollama's OpenAI-style endpoint, from `OLLAMA_HOST` as the Local agent
 /// reads it.
-fn base_url() -> String {
-    let host = std::env::var(super::local::ENV_HOST)
-        .ok()
+pub fn base_url_for(host: Option<&str>) -> String {
+    let host = host
         .map(|host| host.trim().trim_end_matches('/').to_string())
         .filter(|host| !host.is_empty())
         .unwrap_or_else(|| String::from(super::local::DEFAULT_HOST));

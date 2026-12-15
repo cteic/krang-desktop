@@ -101,6 +101,157 @@ pub fn available() -> Vec<Agent> {
         .collect()
 }
 
+/// What decides where an agent's model runs: the variables and settings
+/// files that name its endpoint. Tests fill this in by hand.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Endpoints {
+    /// `OLLAMA_HOST`. Qwen Code is started with a base URL built from it.
+    pub ollama_host: Option<String>,
+    /// The model Qwen Code is started with.
+    pub qwen_model: String,
+    /// The text of `~/.qwen/settings.json`, when there is one.
+    pub qwen_settings: Option<String>,
+    /// The text of OpenCode's global `opencode.json`, when there is one
+    /// and no other global config file sits beside it.
+    pub opencode_config: Option<String>,
+}
+
+impl Endpoints {
+    /// Reads the variables and the two settings files as they are now.
+    pub fn read() -> Self {
+        let home = dirs::home_dir();
+        let text = |file: Option<PathBuf>| file.and_then(|file| std::fs::read_to_string(file).ok());
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".config")))
+            .map(|dir| dir.join("opencode"));
+        // OpenCode merges these two into `opencode.json`. This reads only
+        // the one, so with either present the answer is not known.
+        let merged = config.as_ref().is_some_and(|dir| {
+            ["config.json", "opencode.jsonc"]
+                .iter()
+                .any(|name| dir.join(name).exists())
+        });
+        Self {
+            ollama_host: std::env::var(super::local::ENV_HOST).ok(),
+            qwen_model: super::qwen::model(),
+            qwen_settings: text(home.map(|home| home.join(".qwen/settings.json"))),
+            opencode_config: text(config.map(|dir| dir.join("opencode.json"))).filter(|_| !merged),
+        }
+    }
+}
+
+/// Whether a URL names this machine: `localhost`, `127.x.x.x` or `::1`.
+pub fn is_loopback(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None if host.matches(':').count() > 1 => host,
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// Qwen Code is started with `--openai-base-url` on Ollama. Its settings
+/// can still send the model elsewhere: a `modelProviders` entry with the
+/// model's id outranks the flag. So every such entry must be on this
+/// machine too. Settings that do not parse give no answer, which is a no.
+fn qwen_runs_here(endpoints: &Endpoints) -> bool {
+    let flag = super::qwen::base_url_for(endpoints.ollama_host.as_deref());
+    if !is_loopback(&flag) {
+        return false;
+    }
+    let Some(text) = &endpoints.qwen_settings else {
+        return true;
+    };
+    let Ok(settings) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let providers = settings
+        .get("modelProviders")
+        .and_then(serde_json::Value::as_object);
+    providers
+        .into_iter()
+        .flat_map(|providers| providers.values())
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter(|entry| {
+            entry.get("id").and_then(serde_json::Value::as_str) == Some(&endpoints.qwen_model)
+        })
+        .all(|entry| {
+            entry
+                .get("baseUrl")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(is_loopback)
+        })
+}
+
+/// OpenCode takes its providers from its config. It runs here only when
+/// `enabled_providers` lists the providers it may use, each of those has
+/// a `baseURL` on this machine, the default model and the small model
+/// belong to one of them, and sessions are not shared automatically.
+fn opencode_runs_here(endpoints: &Endpoints) -> bool {
+    let Some(config) = endpoints
+        .opencode_config
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+    else {
+        return false;
+    };
+    let enabled: Vec<&str> = config
+        .get("enabled_providers")
+        .and_then(serde_json::Value::as_array)
+        .map(|ids| ids.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    let local = |id: &&str| {
+        config
+            .pointer(&format!(
+                "/provider/{}/options/baseURL",
+                id.replace('~', "~0").replace('/', "~1")
+            ))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(is_loopback)
+    };
+    let enabled_model = |key: &str, needed: bool| match config.get(key) {
+        None => !needed,
+        Some(model) => model
+            .as_str()
+            .and_then(|model| model.split_once('/'))
+            .is_some_and(|(provider, _)| enabled.contains(&provider)),
+    };
+    !enabled.is_empty()
+        && enabled.iter().all(local)
+        && enabled_model("model", true)
+        && enabled_model("small_model", false)
+        && config.get("share").and_then(serde_json::Value::as_str) != Some("auto")
+}
+
+/// Whether the agent's model endpoint is on this machine, so nothing it
+/// is given leaves it. A hosted agent never is. An agent whose endpoint
+/// cannot be read is treated as hosted.
+pub fn runs_here(agent: Agent, endpoints: &Endpoints) -> bool {
+    match agent {
+        Agent::Local => true,
+        Agent::Qwen => qwen_runs_here(endpoints),
+        Agent::OpenCode => opencode_runs_here(endpoints),
+        Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity => false,
+    }
+}
+
+/// [`runs_here`] for the settings on this machine now. It reads two small
+/// files each time, so a change to them counts at once.
+pub fn runs_on_this_machine(agent: Agent) -> bool {
+    runs_here(agent, &Endpoints::read())
+}
+
 /// What to tell the person when an agent's program is not there.
 pub fn missing(agent: Agent) -> String {
     format!(
@@ -180,5 +331,124 @@ mod tests {
         // A chat saved on an agent that has since been removed moves on.
         assert_eq!(next(Agent::Gemini, &installed), Agent::Codex);
         assert_eq!(next(Agent::Gemini, &[]), Agent::Gemini);
+    }
+
+    fn endpoints(qwen: Option<&str>, opencode: Option<&str>) -> Endpoints {
+        Endpoints {
+            ollama_host: None,
+            qwen_model: String::from("demo-coder:7b"),
+            qwen_settings: qwen.map(String::from),
+            opencode_config: opencode.map(String::from),
+        }
+    }
+
+    #[test]
+    fn a_url_is_on_this_machine_only_by_its_host() {
+        for local in [
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434",
+            "LOCALHOST",
+            "http://[::1]:11434/v1",
+            "::1",
+            "127.0.0.2:80",
+            "http://user:secret@127.0.0.1/v1",
+        ] {
+            assert!(is_loopback(local), "{local}");
+        }
+        for remote in [
+            "https://api.example.com/v1",
+            "http://localhost.example.com/v1",
+            "http://127.0.0.1.example.com",
+            "http://example.com/?next=http://127.0.0.1",
+            "http://127.0.0.1@example.com/v1",
+            "http://192.168.1.20:11434",
+            "",
+        ] {
+            assert!(!is_loopback(remote), "{remote}");
+        }
+    }
+
+    #[test]
+    fn the_local_helper_runs_here_and_a_hosted_agent_never_does() {
+        let local = r#"{"model":"ollama/m","enabled_providers":["ollama"],
+            "provider":{"ollama":{"options":{"baseURL":"http://127.0.0.1:11434/v1"}}}}"#;
+        let all_local = endpoints(Some("{}"), Some(local));
+        assert!(runs_here(Agent::Local, &Endpoints::default()));
+        for hosted in [
+            Agent::Claude,
+            Agent::Codex,
+            Agent::Gemini,
+            Agent::Antigravity,
+        ] {
+            assert!(!runs_here(hosted, &all_local), "{hosted:?}");
+        }
+        assert!(runs_here(Agent::Qwen, &all_local));
+        assert!(runs_here(Agent::OpenCode, &all_local));
+    }
+
+    #[test]
+    fn qwen_code_runs_here_unless_the_host_or_its_settings_point_away() {
+        // No settings file: the base URL the app passes decides.
+        assert!(runs_here(Agent::Qwen, &endpoints(None, None)));
+        let away = Endpoints {
+            ollama_host: Some(String::from("http://models.example.com:11434")),
+            ..endpoints(None, None)
+        };
+        assert!(!runs_here(Agent::Qwen, &away));
+        let entry = |id: &str, url: &str| {
+            format!(r#"{{"modelProviders":{{"openai":[{{"id":"{id}","baseUrl":"{url}"}}]}}}}"#)
+        };
+        let here = entry("demo-coder:7b", "http://localhost:11434/v1");
+        assert!(runs_here(Agent::Qwen, &endpoints(Some(&here), None)));
+        // An entry for the model outranks the flag, so a hosted one is a no.
+        let hosted = entry("demo-coder:7b", "https://api.example.com/v1");
+        assert!(!runs_here(Agent::Qwen, &endpoints(Some(&hosted), None)));
+        // An entry for some other model is never used for this one.
+        let other = entry("big-hosted", "https://api.example.com/v1");
+        assert!(runs_here(Agent::Qwen, &endpoints(Some(&other), None)));
+        let no_url = r#"{"modelProviders":{"openai":[{"id":"demo-coder:7b"}]}}"#;
+        assert!(!runs_here(Agent::Qwen, &endpoints(Some(no_url), None)));
+        assert!(!runs_here(
+            Agent::Qwen,
+            &endpoints(Some("{ not json"), None)
+        ));
+    }
+
+    #[test]
+    fn opencode_runs_here_only_when_every_enabled_provider_is_local() {
+        let config = |enabled: &str, url: &str, rest: &str| {
+            format!(
+                r#"{{"model":"ollama/m","enabled_providers":{enabled},
+                "provider":{{"ollama":{{"options":{{"baseURL":"{url}"}}}}}}{rest}}}"#
+            )
+        };
+        let here = "http://127.0.0.1:11434/v1";
+        let runs = |text: &str| runs_here(Agent::OpenCode, &endpoints(None, Some(text)));
+        assert!(runs(&config(r#"["ollama"]"#, here, "")));
+        assert!(runs(&config(
+            r#"["ollama"]"#,
+            here,
+            r#","small_model":"ollama/s""#
+        )));
+        // Unknown is a no: no config, one that does not parse, or one that
+        // leaves every built-in hosted provider enabled.
+        assert!(!runs_here(Agent::OpenCode, &endpoints(None, None)));
+        assert!(!runs("// a comment\n{}"));
+        assert!(!runs(r#"{"model":"ollama/m"}"#));
+        assert!(!runs(&config("[]", here, "")));
+        assert!(!runs(&config(
+            r#"["ollama"]"#,
+            "https://api.example.com/v1",
+            ""
+        )));
+        assert!(!runs(&config(r#"["ollama","hosted"]"#, here, "")));
+        assert!(!runs(&config(
+            r#"["ollama"]"#,
+            here,
+            r#","small_model":"hosted/s""#
+        )));
+        assert!(!runs(&config(r#"["ollama"]"#, here, r#","share":"auto""#)));
+        let elsewhere = config(r#"["ollama"]"#, here, "").replace("ollama/m", "hosted/m");
+        assert!(!runs(&elsewhere));
     }
 }
