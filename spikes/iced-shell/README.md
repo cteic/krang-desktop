@@ -1,12 +1,14 @@
 # Krang Shell: a native spike on iced
 
-A native version of the Krang Desktop shell, written in Rust on
-[iced](https://github.com/iced-rs/iced) 0.14, to find out whether moving off
-Tauri and React is worth it. It has the shell (tabs, tiling panes, session
+Krang Desktop, written in Rust on
+[iced](https://github.com/iced-rs/iced) 0.14. It began as a spike to find out
+whether moving off Tauri and React was worth it. The results in
+[RESULTS.md](RESULTS.md) said yes, and the Tauri app has since left the repo,
+so this is the app. It has the shell (tabs, tiling panes, session
 restore, layout files), five panes (terminal, chat, web, files and a
 Markdown editor over a vault) and `kd`, the tool a program in a terminal
-pane drives the app with. It is a spike: macOS is the target, and the
-results are in [RESULTS.md](RESULTS.md).
+pane drives the app with. macOS is the target. The folder and the binary keep
+their spike names for now.
 
 ## How it looks
 
@@ -75,7 +77,7 @@ cd spikes/iced-shell
 cargo run --release
 ```
 
-Open a layout file, as the current app does:
+Open a layout file:
 
 ```sh
 cargo run --release -- --layout docs/examples/demo.toml
@@ -311,7 +313,7 @@ URL, chat transcript and open folders) is saved to `~/Library/Application
 Support/ie.cteic.krang-shell/workspace.json` as it changes and when the
 window closes, and comes back at the next start. `--fresh` starts empty.
 `KRANG_STATE_DIR` moves the folder, which the tests use. A window opened
-with `--layout` does not save, as in the current app.
+with `--layout` does not save.
 
 Layouts saved from the app go in the `layouts` folder beside that file.
 
@@ -894,7 +896,7 @@ works, what each CLI offers, and what is not known.
 
 ## Layout files
 
-The same TOML the current app reads. One file is one tab.
+The same TOML the first, Tauri version read. One file is one tab.
 
 ```toml
 title = "my project"

@@ -7,11 +7,10 @@ panes.
 Written in Rust on [iced](https://github.com/iced-rs/iced). macOS only for
 now.
 
-The app began as a Tauri 2 and React prototype. A native version was built to
-test whether to move off that stack, and its
-[results](spikes/iced-shell/RESULTS.md) said yes. The native app is in
-[`spikes/iced-shell`](spikes/iced-shell). The first version is still in
-[`apps/desktop`](apps/desktop).
+The app is in [`spikes/iced-shell`](spikes/iced-shell). It began as a Tauri 2
+and React prototype. A native version was built to test whether to move off
+that stack, and its [results](spikes/iced-shell/RESULTS.md) said yes. The
+native version is now the only one. The prototype is in the git history.
 
 ## See it
 
@@ -132,47 +131,38 @@ where the app keeps its state.
 
 ## The first version
 
-The Tauri and React app in [`apps/desktop`](apps/desktop) has two panes the
-native app does not have:
+The Tauri and React prototype had two panes the native app does not have yet:
 
 - **Graph.** The questions, claims and evidence of a Discourse Graphs vault,
   drawn as a graph.
 - **Projects.** Every krang project: what is active, ready, blocked and closed.
 
-In this demo an agent reads a lab notebook note and turns it into questions,
-claims and evidence. The graph pane redraws as the files appear. The data is
-an invented example.
+Its code left the repo when the native app replaced it. This names the commit
+that removed it, and the commit before that one has the code:
 
-![An agent builds a discourse graph from a lab note](apps/desktop/docs/images/research.gif)
-
-Its own [README](apps/desktop/README.md) says how to run it and how to try the
-demo.
+```sh
+git log --oneline -1 -- apps/desktop
+```
 
 ## Repository layout
 
 ```text
-spikes/iced-shell     the app: Rust on iced
-apps/desktop          the first version: React UI in src, Rust core in src-tauri
-apps/cli              a command-line tool, not built yet
-packages/core         domain logic, not built yet
-packages/db           storage, not built yet
-packages/ui           shared components, not built yet
-packages/*-config     shared TypeScript, ESLint and Prettier settings
+spikes/iced-shell           the app: Rust on iced
+spikes/iced-shell/src       the code, one folder per pane kind plus the shell
+spikes/iced-shell/scripts   bundling, measuring and the stand-in agents
+spikes/iced-shell/docs      evidence, pictures and an example layout
+.github/workflows           the checks every pull request runs
 ```
+
+The folder is still named for the spike it began as.
 
 ## Checks
 
 ```sh
 cd spikes/iced-shell
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-The first version and the shared packages:
-
-```sh
-pnpm check                                  # format, lint, typecheck, tests
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 ```
 
 ## Licence
