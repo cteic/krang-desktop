@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::documents::rules::{Group, Rules};
+use crate::documents::shelf::Shelf;
 use crate::vault::index::Index;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +17,68 @@ pub enum RowKind {
 pub struct Row {
     pub depth: usize,
     pub label: String,
+    /// The folder a document is in, for a list that has no folder rows.
+    pub note: Option<String>,
     pub kind: RowKind,
+}
+
+/// What a group of documents is called among the open folders. A folder of
+/// that name cannot exist.
+fn group_key(group: Group) -> String {
+    format!("//{}", group.label())
+}
+
+/// Every group open, which is how a project's list starts.
+pub fn groups_open() -> HashSet<String> {
+    Group::ALL.into_iter().map(group_key).collect()
+}
+
+/// A project's documents under a heading for each group that has any. The
+/// folder is written beside a name only when it says more than the heading:
+/// `adr` under Decisions does not.
+pub fn shelf_rows(shelf: &Shelf, expanded: &HashSet<String>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for group in Group::ALL {
+        let mut documents = shelf
+            .documents
+            .iter()
+            .filter(|document| document.group == group)
+            .peekable();
+        if documents.peek().is_none() {
+            continue;
+        }
+        let path = group_key(group);
+        let open = expanded.contains(&path);
+        rows.push(Row {
+            depth: 0,
+            label: String::from(group.label()),
+            note: None,
+            kind: RowKind::Folder {
+                path,
+                expanded: open,
+            },
+        });
+        for document in documents.filter(|_| open) {
+            let (folder, name) = match document.path.rsplit_once('/') {
+                Some((folder, name)) => (Some(folder), name),
+                None => (None, document.path.as_str()),
+            };
+            rows.push(Row {
+                depth: 1,
+                label: name.strip_suffix(".md").unwrap_or(name).to_string(),
+                note: folder
+                    .map(|folder| folder.rsplit('/').next().unwrap_or(folder))
+                    .filter(|folder| {
+                        group == Group::Other || Rules::default().group(folder) != group
+                    })
+                    .map(String::from),
+                kind: RowKind::Note {
+                    path: document.path.clone(),
+                },
+            });
+        }
+    }
+    rows
 }
 
 #[derive(Default)]
@@ -41,6 +104,7 @@ fn walk(
         rows.push(Row {
             depth,
             label: (*name).to_string(),
+            note: None,
             kind: RowKind::Folder {
                 path: path.clone(),
                 expanded: open,
@@ -54,6 +118,7 @@ fn walk(
         rows.push(Row {
             depth,
             label: (*name).to_string(),
+            note: None,
             kind: RowKind::Note {
                 path: (*path).to_string(),
             },
@@ -128,6 +193,48 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_projects_documents_sit_under_their_groups() {
+        let document = |path: &str, group| crate::documents::shelf::Document {
+            path: path.to_string(),
+            group,
+        };
+        let shelf = Shelf {
+            documents: vec![
+                document("docs/PLAN.md", Group::Plans),
+                document("docs/adr/0001.md", Group::Decisions),
+                document("README.md", Group::Other),
+                document("site/a/index.html", Group::Other),
+            ],
+            ..Shelf::default()
+        };
+        let shown = |expanded: &HashSet<String>| -> Vec<(String, Option<String>)> {
+            let rows = shelf_rows(&shelf, expanded).into_iter();
+            rows.map(|row| (row.label, row.note)).collect()
+        };
+        let note = |folder: &str| Some(folder.to_string());
+        assert_eq!(
+            shown(&groups_open()),
+            [
+                ("Plans".into(), None),
+                ("PLAN".into(), note("docs")),
+                ("Decisions".into(), None),
+                ("0001".into(), None),
+                ("Other".into(), None),
+                ("README".into(), None),
+                ("index.html".into(), note("a")),
+            ]
+        );
+        assert_eq!(
+            shown(&HashSet::new()),
+            [
+                ("Plans".into(), None),
+                ("Decisions".into(), None),
+                ("Other".into(), None)
+            ]
+        );
     }
 
     #[test]

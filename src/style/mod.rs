@@ -128,6 +128,8 @@ pub mod measure {
     /// One level of indent in the file tree.
     pub const INDENT: f32 = 18.0;
     pub const SIDEBAR: f32 = 184.0;
+    /// The same column with a project's documents, whose names run longer.
+    pub const DOCUMENTS: f32 = 216.0;
     pub const PROPERTY_KEY: f32 = 88.0;
     /// One hour on the day's timeline, so a quarter of an hour is 12.
     pub const HOUR: f32 = 48.0;

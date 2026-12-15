@@ -33,6 +33,7 @@ const LIVE_PREVIEW_BYTES: usize = 64 * 1024;
 /// Blocks the preview draws. iced lays out every block of a column each
 /// frame, so a very long note shows its start and says so.
 const PREVIEW_BLOCKS: usize = 600;
+const NOTHING_OPEN: &str = "Open a note from the tree, or press Cmd+O.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sidebar {
@@ -93,6 +94,8 @@ pub struct EditorPane {
     pub mode: EditorMode,
     pub content: text_editor::Content,
     pub error: Option<String>,
+    /// The folder is a project, so the list holds its documents by group.
+    project: bool,
     /// How the text was last edited, which Cmd+E goes back to.
     edits_in: EditorMode,
     pub dirty: bool,
@@ -135,6 +138,7 @@ impl EditorPane {
             mode,
             content: text_editor::Content::new(),
             error: None,
+            project: false,
             edits_in: match mode {
                 EditorMode::Split => EditorMode::Split,
                 _ => EditorMode::Edit,
@@ -191,8 +195,24 @@ impl EditorPane {
         self.root.join(path)
     }
 
-    /// Rebuilds the tree rows after the vault or the open folders changed.
+    fn list(&self, index: &Index) -> Vec<Row> {
+        match &index.shelf {
+            Some(shelf) => tree::shelf_rows(shelf, &self.expanded),
+            None => tree::rows(index, &self.expanded),
+        }
+    }
+
+    /// Rebuilds the list after the vault or the open folders changed.
+    /// A project's documents start with every group open.
     pub fn sync_tree(&mut self, index: &Index) {
+        if index.shelf.is_some() != self.project {
+            self.project = index.shelf.is_some();
+            self.expanded = if self.project {
+                tree::groups_open()
+            } else {
+                HashSet::new()
+            };
+        }
         if let Some(path) = &self.path {
             let mut prefix = String::new();
             for part in path
@@ -211,7 +231,8 @@ impl EditorPane {
                 self.expanded.insert(prefix.clone());
             }
         }
-        self.rows = tree::rows(index, &self.expanded);
+        self.rows = self.list(index);
+        self.update_switcher(Some(index));
     }
 
     /// Opens a note by its path in the vault. Edits that could not be saved
@@ -414,14 +435,17 @@ impl EditorPane {
 
     fn update_switcher(&mut self, index: Option<&Index>) {
         if let (Some(switcher), Some(index)) = (self.switcher.as_mut(), index) {
-            switcher.items = fuzzy::rank(
-                &switcher.query,
-                index.notes().map(|note| note.path.as_str()),
-                14,
-            )
-            .into_iter()
-            .map(String::from)
-            .collect();
+            let paths: Vec<&str> = match &index.shelf {
+                Some(shelf) => {
+                    let documents = shelf.documents.iter();
+                    documents.map(|document| document.path.as_str()).collect()
+                }
+                None => index.notes().map(|note| note.path.as_str()).collect(),
+            };
+            switcher.items = fuzzy::rank(&switcher.query, paths.into_iter(), 14)
+                .into_iter()
+                .map(String::from)
+                .collect();
             switcher.selected = 0;
         }
     }
@@ -528,7 +552,7 @@ impl EditorPane {
                     self.expanded.insert(path);
                 }
                 if let Some(index) = index {
-                    self.rows = tree::rows(index, &self.expanded);
+                    self.rows = self.list(index);
                 }
                 Task::none()
             }
@@ -670,7 +694,7 @@ impl EditorPane {
         let Some(index) = index else {
             return column![
                 tabs,
-                text("Opening the vault…")
+                text("Reading the folder")
                     .size(size::META)
                     .style(style::muted)
             ]
@@ -688,36 +712,50 @@ impl EditorPane {
                     self.tree_height,
                 );
                 let mut list = column![Space::new().height(visible.start as f32 * ROW_HEIGHT)];
-                for row in &self.rows[visible.clone()] {
-                    let (label, folder, on) = match &row.kind {
+                for entry in &self.rows[visible.clone()] {
+                    let note = entry.note.as_deref().map(|note| {
+                        text(note)
+                            .size(size::META)
+                            .style(style::muted)
+                            .wrapping(text::Wrapping::None)
+                    });
+                    let (label, folder, on) = match &entry.kind {
                         RowKind::Folder { path, expanded } => (
-                            format!("{} {}", if *expanded { "▾" } else { "▸" }, row.label),
+                            format!("{} {}", if *expanded { "▾" } else { "▸" }, entry.label),
                             true,
                             EditorMessage::ToggleFolder(path.clone()),
                         ),
-                        RowKind::Note { path } => {
-                            (row.label.clone(), false, EditorMessage::Open(path.clone()))
-                        }
+                        RowKind::Note { path } => (
+                            entry.label.clone(),
+                            false,
+                            EditorMessage::Open(path.clone()),
+                        ),
                     };
-                    let current = matches!(&row.kind, RowKind::Note { path } if Some(path) == self.path.as_ref());
+                    let current = matches!(&entry.kind, RowKind::Note { path } if Some(path) == self.path.as_ref());
                     list = list.push(
                         button(
                             container(
-                                text(label)
-                                    .size(size::LABEL)
-                                    .font(if folder {
-                                        style::ui_strong()
-                                    } else {
-                                        style::ui()
-                                    })
-                                    .style(style::inherit)
-                                    .wrapping(text::Wrapping::None),
+                                row![
+                                    text(label)
+                                        .size(size::LABEL)
+                                        .font(if folder {
+                                            style::ui_strong()
+                                        } else {
+                                            style::ui()
+                                        })
+                                        .style(style::inherit)
+                                        .wrapping(text::Wrapping::None),
+                                    note
+                                ]
+                                .spacing(space::S)
+                                .align_y(iced::Alignment::Center),
                             )
+                            .clip(true)
                             .center_y(Length::Fill),
                         )
                         .padding(
                             Padding::from([space::NONE, space::L])
-                                .left(space::L + row.depth as f32 * measure::INDENT),
+                                .left(space::L + entry.depth as f32 * measure::INDENT),
                         )
                         .height(ROW_HEIGHT)
                         .width(Length::Fill)
@@ -826,20 +864,37 @@ impl EditorPane {
         column![
             tabs,
             container(
-                text(if index.truncated {
-                    format!("First {} notes. This folder holds more.", index.len())
-                } else {
-                    format!("{} notes", index.len())
+                text(match &index.shelf {
+                    Some(shelf) => shelf.summary(),
+                    None if index.truncated => {
+                        format!("First {} notes. This folder holds more.", index.len())
+                    }
+                    None => format!("{} notes", index.len()),
                 })
                 .size(size::META)
                 .style(style::muted)
             )
             .padding(Padding::from([space::NONE, space::M])),
+            index
+                .shelf
+                .as_ref()
+                .and_then(|shelf| shelf.problem.as_deref())
+                .map(|problem| {
+                    text(format!(
+                        "[documents] in settings.toml was not used: {problem}"
+                    ))
+                    .size(size::META)
+                    .style(style::bad)
+                }),
             body
         ]
         .spacing(space::S)
         .padding(Padding::from([space::XS, space::L]).bottom(space::L))
-        .width(measure::SIDEBAR)
+        .width(if self.project {
+            measure::DOCUMENTS
+        } else {
+            measure::SIDEBAR
+        })
         .into()
     }
 
@@ -949,7 +1004,7 @@ impl EditorPane {
             .placeholder(if self.path.is_some() {
                 ""
             } else {
-                "Open a note from the tree, or press Cmd+O."
+                NOTHING_OPEN
             })
             .height(Length::Fill)
             .size(size::BODY)
@@ -1069,6 +1124,17 @@ impl EditorPane {
                     blocks.len()
                 ))
                 .size(size::META)
+                .style(style::muted),
+            );
+        }
+        if self.path.is_none() {
+            preview_column = preview_column.push(
+                text(if self.project {
+                    "Choose a document from the list, or press Cmd+O."
+                } else {
+                    NOTHING_OPEN
+                })
+                .size(size::BODY)
                 .style(style::muted),
             );
         }
@@ -1306,3 +1372,6 @@ impl EditorPane {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod project_tests;
