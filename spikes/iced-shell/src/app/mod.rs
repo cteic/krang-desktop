@@ -2082,6 +2082,11 @@ impl App {
         };
         match message {
             ChatMessage::Draft(action) => chat.draft.perform(action),
+            ChatMessage::Retry => {
+                if chat.retry() {
+                    return Task::done(Message::Chat(id, ChatMessage::Send));
+                }
+            }
             ChatMessage::Send => {
                 self.next_id += 1;
                 let link = self

@@ -4,6 +4,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod event;
+pub mod failure;
 pub mod gemini;
 pub mod harness;
 pub mod local;

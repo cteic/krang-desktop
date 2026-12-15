@@ -29,6 +29,8 @@ pub enum ChatMessage {
     Link(String),
     /// Put a reply, or one block of code from it, on the clipboard.
     Copy(String),
+    /// Send the last message again, after a failed or stopped turn.
+    Retry,
 }
 
 struct Run {
@@ -441,6 +443,36 @@ impl ChatPane {
         }
     }
 
+    /// The last thing the person said, when its turn failed or was
+    /// stopped and nothing is running: what Retry sends again.
+    pub fn retryable(&self) -> Option<&str> {
+        if self.is_running() {
+            return None;
+        }
+        let items = &self.transcript.items;
+        let failed = items.iter().rev().find_map(|item| match item {
+            Item::Error { .. } | Item::Assistant { stopped: true, .. } => Some(true),
+            Item::Assistant { .. } | Item::User { .. } => Some(false),
+            _ => None,
+        });
+        if failed != Some(true) {
+            return None;
+        }
+        items.iter().rev().find_map(|item| match item {
+            Item::User { text } => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Puts the last message back in the box, ready to send again.
+    pub fn retry(&mut self) -> bool {
+        let Some(prompt) = self.retryable().map(str::to_string) else {
+            return false;
+        };
+        self.draft = text_editor::Content::with_text(&prompt);
+        true
+    }
+
     /// The card a message is written in: the text, then who it goes to
     /// and what they may do, then Send.
     fn composer(&self, id: u64, focused: bool) -> Element<'_, ChatMessage> {
@@ -526,6 +558,39 @@ impl ChatPane {
         }
         for (index, item) in self.transcript.items.iter().enumerate() {
             items = items.push(self.item_view(index, item, settings, focused));
+        }
+        if self.retryable().is_some() {
+            let failure = self
+                .transcript
+                .items
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Error { text } => Some(text.as_str()),
+                    _ => None,
+                });
+            let advice = failure.and_then(|text| crate::chat::failure::advice(self.agent, text));
+            let mut next = row![].spacing(space::L).align_y(iced::Alignment::Center);
+            next = next.push(
+                button(
+                    text("Retry")
+                        .size(size::LABEL)
+                        .font(style::ui_strong())
+                        .style(style::inherit),
+                )
+                .padding(Padding::from([space::XS, space::XL]))
+                .style(style::secondary)
+                .on_press(ChatMessage::Retry),
+            );
+            if let Some(advice) = advice {
+                next = next.push(
+                    text(advice)
+                        .size(size::LABEL)
+                        .style(style::muted)
+                        .width(Length::Fill),
+                );
+            }
+            items = items.push(next);
         }
 
         let notice = |words: String| {
@@ -658,6 +723,16 @@ mod tests {
         assert_eq!(pane.agent, Agent::Antigravity);
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Claude);
+        // Retry is offered only after a turn that failed or was stopped.
+        assert!(!pane.retry());
+        pane.transcript.send(String::from("why?"));
+        assert_eq!(pane.retryable(), None);
+        pane.transcript.items.push(Item::Error {
+            text: String::from("usage limit reached"),
+        });
+        assert_eq!(pane.retryable(), Some("why?"));
+        assert!(pane.retry());
+        assert_eq!(pane.draft.text().trim(), "why?");
         // A chat on a sensitive issue never moves to a hosted agent.
         pane.agent = Agent::Local;
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
