@@ -1103,3 +1103,82 @@ Unverified: one made-up chat, five facts, two local models, three runs
 each. Nothing here measures a hosted agent, a real session, a chat with
 hundreds of turns, or whether the new agent then does the work well.
 Timings were taken on a loaded machine and are not a benchmark.
+
+## 2026-12-15: putting the day's streams together
+
+The owner asked for four more things during the day, in this order: use
+parallel work streams to finish while he was away; keep going until the app
+can stand in for the desktop chat apps he uses now; look at using Ghostty's
+library for the terminal, and open Markdown from a terminal; add always-on
+Dashboard and Usage tabs; and find out why the text looked wrong.
+
+How the work was split: thirteen streams, each in its own worktree with
+local commits only, each scoped to its own files. One integration worktree
+cherry-picked every stream onto a single stack of draft pull requests, each
+at most 400 changed lines. Nothing was merged.
+
+| Stream | What it gave the window |
+| --- | --- |
+| Session worktrees | "Start with ..." makes the issue's own worktree first |
+| Agent signals | Real refusal, limit and failure shapes from real turns |
+| Chat history | Closed chats are kept and reopen from the rail |
+| UI tests | iced's simulator, more visual scenes, a session timing |
+| Chat extras | Notifications at a turn's end, files named with @ |
+| Terminal research | Stay on the current engine. Cmd+click a path opens it |
+| Local harnesses | OpenCode added, Qwen Code fixed against real output |
+| Permission prompt | Allow once and Deny in the pane, for Claude Code |
+| Usage | Charts, subscriptions, printed allowance, observations |
+| Dashboard | Briefing, what needs the owner, in progress, ready |
+| Design | Bundled fonts, a six-step type scale, 1 px outlines |
+| Handoff | A brief, a new chat on another agent, a measurement |
+
+Measured, on the finished build (`results.md` in
+`2026-12-15-workbench`), with the caveat below:
+
+| Measure | Baseline | Now |
+| --- | --- | --- |
+| Tests in the library | 221 at the start of the day | 425 passed, 0 failed, 3 ignored |
+| Visual scenes, dark and light | 0 | 26 pictures, two runs matched |
+| Warm start to first frame, median of 5 | 137.5 ms | 309.7 ms on a loaded machine |
+| Idle memory, a new window | 94 MB | 94 MB |
+| Go to another project, median / p99 | 6.02 / 12.40 ms | 3.42 / 12.30 ms |
+| New chat, Send to first agent event | not measured | 97.8 ms with the fake agent |
+| Binary | 25.4 MB | 27.3 MB, of which 2.1 MB is fonts |
+
+The start time is not a fair comparison. The load average was about 390
+when it was taken, from other programs on the Mac, against a quiet machine
+for the baseline. The build now also loads six font files at start, which
+may be part of it. It must be taken again on a quiet machine before any
+claim is made either way.
+
+Subjective, not measured: the text reads better with Inter and a real
+semibold; the focused pane is calmer with a tint than a solid bar; the
+"Hand off to" line is easy to miss, which may be right or wrong.
+
+Got wrong:
+
+- Thirteen streams building at once overloaded the Mac: the load average
+  passed 900 and a window could not open. A shared lock for anything that
+  opens a window, and three build jobs per stream, fixed it. This should
+  have been the rule from the first minute.
+- One stream was told to read a command's help with `--help`. The command
+  took no such flag and ran for real, printing the owner's private
+  briefing into that stream's session. Nothing from it was written
+  anywhere. The rule since: no stream runs the tracker's program at all.
+- A fix to the stack's order pushed a branch level with the one above it,
+  and the host marked that pull request as merged. Nothing reached the
+  integration branch. It was reopened under a new number.
+- Two pull requests are over 400 lines, by 9 and by 12, because stacking
+  one stream on another forced an extra change into the same commit.
+- A title fix hid the pane controls for one pull request, and the visual
+  check let it through at a 0.5% limit. The limit is now 0.05%.
+
+Unverified, and it matters:
+
+- No person has clicked Allow once, seen a notification banner, or held
+  Cmd and clicked a path. Each was driven by a self-test or a unit test.
+- Typed text in a message box is not in the app's own picture, so no
+  picture shows a brief or an issue typed into the composer.
+- The dashboard has only been drawn with a made-up briefing.
+- Attachments by drag and by paste, and completion after `@`, are not
+  built. A stale provider session after reopening a chat is not handled.
