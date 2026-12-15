@@ -949,4 +949,118 @@ mod tests {
         assert!(text.contains("You cannot run commands in this chat."));
         assert!(text.contains("`git status` and `git diff`"));
     }
+
+    #[test]
+    fn the_oldest_middle_turns_go_first_and_the_count_is_said() {
+        let transcript = long_chat(8, 300);
+        let whole = made(&transcript, DEFAULT_LIMIT).unwrap();
+        assert_eq!((whole.turns_carried, whole.turns_dropped), (8, 0));
+        assert!(!whole.text.contains("left out"));
+
+        // Room for the whole text less about three turns.
+        let limit = length(&whole.text) - 900;
+        let brief = made(&transcript, limit).unwrap();
+        assert!(length(&brief.text) <= limit);
+        assert_eq!((brief.turns_carried, brief.turns_dropped), (5, 3));
+        let text = &brief.text;
+        assert!(text.contains("oldest first: 8 turns, 3 left out to fit.\n"));
+        assert!(text.contains("[3 turns left out to fit: turns 2 to 4]\n"));
+        for gone in ["request 2", "reply 2", "reply 3", "request 4", "reply 4"] {
+            assert!(!text.contains(gone), "{gone} was kept");
+        }
+        for kept in [
+            "request 1",
+            "reply 1",
+            "request 5",
+            "reply 7",
+            "request 8",
+            "reply 8",
+        ] {
+            assert!(text.contains(kept), "{kept} was dropped");
+        }
+        assert!(text.contains("Turn 1\n") && text.contains("Turn 5\n"));
+        assert!(
+            text.trim_end()
+                .ends_with("Files may have changed since this was written.")
+        );
+
+        let one = made(&transcript, length(&whole.text) - 1).unwrap();
+        assert_eq!((one.turns_carried, one.turns_dropped), (7, 1));
+        assert!(one.text.contains("[1 turn left out to fit: turn 2]\n"));
+    }
+
+    #[test]
+    fn a_brief_never_runs_past_its_limit() {
+        let mut transcript = long_chat(12, 500);
+        transcript.items.push(tool("Edit", "src/a.rs"));
+        transcript.items.push(Item::Error {
+            text: "e".repeat(900),
+        });
+        transcript.status = Status::Error;
+        let mut dropped_before = 0;
+        for limit in (0..=9000).rev().step_by(37) {
+            let brief = made(&transcript, limit).unwrap();
+            assert!(length(&brief.text) <= limit, "over the limit of {limit}");
+            assert_eq!(brief.turns_carried + brief.turns_dropped, 12);
+            // A smaller limit never carries more.
+            assert!(brief.turns_dropped >= dropped_before);
+            dropped_before = brief.turns_dropped;
+        }
+        // The first and last turn alone do not fit: no record is carried,
+        // and the requests, the error and the closing check still are.
+        let tight = made(&transcript, 1500).unwrap();
+        assert_eq!((tight.turns_carried, tight.turns_dropped), (0, 12));
+        assert!(
+            tight
+                .text
+                .contains("The record of 12 turns was left out to fit.\n")
+        );
+        assert!(tight.text.contains("Latest request:\nrequest 12\n"));
+        assert!(
+            tight
+                .text
+                .contains("The last turn failed with this error:\n")
+        );
+        assert!(tight.text.contains("`git status` and `git diff`"));
+        // Tighter still: the text is cut and the closing check is kept.
+        let cut = made(&transcript, 400).unwrap();
+        assert!(cut.text.contains("[cut to fit]"));
+        assert!(
+            cut.text
+                .ends_with("Files may have changed since this was written.\n")
+        );
+        assert_eq!(made(&transcript, 0).unwrap().text, "");
+    }
+
+    #[test]
+    fn the_same_chat_always_gives_the_same_brief() {
+        let mut transcript = long_chat(9, 400);
+        transcript.items.insert(1, tool("Read", "/Users/demo/a.rs"));
+        for limit in [DEFAULT_LIMIT, 3000, 700] {
+            let first = made(&transcript, limit);
+            for _ in 0..3 {
+                assert_eq!(made(&transcript.clone(), limit), first);
+            }
+        }
+        // The session id and the running totals are not part of it.
+        let mut other = transcript.clone();
+        other.session_id = Some("made-up-session".into());
+        other.total.input_tokens = Some(7);
+        assert_eq!(
+            made(&other, DEFAULT_LIMIT),
+            made(&transcript, DEFAULT_LIMIT)
+        );
+        // The public call reads the real home folder and agrees with itself.
+        let call = || {
+            brief(
+                &transcript,
+                Agent::Gemini,
+                Agent::Qwen,
+                Some("~/src/x"),
+                3000,
+            )
+        };
+        assert_eq!(call(), call());
+        assert!(!call().is_empty());
+    }
 }
