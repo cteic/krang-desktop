@@ -7,6 +7,7 @@ mod feed;
 mod files;
 mod palette;
 mod probe;
+mod projects;
 mod scroll;
 pub mod selftest;
 mod shortcuts;
@@ -33,6 +34,7 @@ use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
+use crate::shell::projects::{self as registry, Projects};
 use crate::shell::{store, tabs};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
@@ -47,6 +49,7 @@ use editor::{EditorMessage, EditorPane, PreviewTarget};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
+use projects::{ProjectMessage, Switcher};
 use shortcuts::Action;
 use terminal::TerminalPane;
 use tool::{Tool, ToolCall};
@@ -102,6 +105,7 @@ pub enum Message {
     NoticeExpired(u64),
     PaletteQuery(String),
     PaletteRun(Option<Command>),
+    Project(ProjectMessage),
     /// Up or down in whichever list is open: the palette or the quick switcher.
     Step(i32),
     Frame(Instant),
@@ -149,6 +153,9 @@ pub struct App {
     web: WebHost,
     vaults: HashMap<PathBuf, Option<Index>>,
     palette: Option<Palette>,
+    /// The projects the person has opened, and the list that opens one.
+    projects: Projects,
+    switcher: Option<Switcher>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -171,6 +178,7 @@ pub struct App {
 
 const PALETTE_INPUT: &str = "palette-input";
 const RENAME_INPUT: &str = "tab-name-input";
+const PROJECT_INPUT: &str = "project-input";
 /// How long a notice stays up.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 const NOWHERE: &str = "no-widget";
@@ -271,6 +279,12 @@ impl App {
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
             palette: None,
+            projects: state_dir
+                .as_deref()
+                .filter(|_| persist)
+                .map(Projects::load)
+                .unwrap_or_default(),
+            switcher: None,
             persist,
             state_dir,
             default_vault,
@@ -332,10 +346,16 @@ impl App {
 
     fn title(&self) -> String {
         let pane = self.focused_id().and_then(|id| self.pane_title(id));
-        match pane {
-            Some(title) => format!("{title} · Krang Shell"),
-            None => String::from("Krang Shell"),
-        }
+        let project = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.project.as_deref());
+        [pane, project.map(registry::name_of)]
+            .into_iter()
+            .flatten()
+            .chain([String::from("Krang Shell")])
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     fn new_tab_spec(&self, kind: NewPane) -> TabSpec {
@@ -354,7 +374,14 @@ impl App {
 
     /// A new pane of a kind, starting where the focused pane is working.
     fn new_pane_spec(&self, kind: NewPane) -> PaneSpec {
-        let directory = self.focused_id().and_then(|id| self.pane_directory(id));
+        let project = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.project.clone());
+        let directory = self
+            .focused_id()
+            .and_then(|id| self.pane_directory(id))
+            .or(project.map(PathBuf::from));
         let kind = match kind {
             NewPane::Terminal => PaneKind::Terminal {
                 directory: directory.map(|dir| dir.to_string_lossy().into_owned()),
@@ -718,7 +745,7 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let shown: Vec<u64> = if self.palette.is_some() {
+        let shown: Vec<u64> = if self.palette.is_some() || self.switcher.is_some() {
             Vec::new()
         } else {
             self.panes
@@ -1215,6 +1242,91 @@ impl App {
         self.show_tab()
     }
 
+    fn save_projects(&self) {
+        if !self.persist {
+            return;
+        }
+        if let Some(dir) = &self.state_dir
+            && let Err(error) = self.projects.save(dir)
+        {
+            eprintln!("krang-shell: could not save the projects: {error}");
+        }
+    }
+
+    /// Opens the list of projects: the known ones, then the repositories
+    /// in the folders `KRANG_PROJECT_ROOTS` names.
+    fn open_switcher(&mut self) -> Task<Message> {
+        let listed = std::env::var(registry::ENV_ROOTS).ok();
+        let roots = registry::roots(listed.as_deref(), dirs::home_dir().as_deref());
+        self.palette = None;
+        self.switcher = Some(Switcher::new(&self.projects, registry::discover(&roots)));
+        self.sync_web();
+        iced::widget::operation::focus(PROJECT_INPUT)
+    }
+
+    /// Goes to a project: its tab when it has one, or else a new tab with
+    /// a chat in the project's folder. Nothing that is open is closed.
+    fn open_project(&mut self, path: &str) -> Task<Message> {
+        let Some(path) = projects::resolve(path) else {
+            return self.say(format!("{path} is not a folder"));
+        };
+        self.projects.open(&path);
+        self.save_projects();
+        let here = |tab: &Tab| tab.project.as_deref() == Some(path.as_str());
+        if self.tabs.get(self.active).is_some_and(here) {
+            return self.focus_task();
+        }
+        if let Some(index) = self.tabs.iter().position(here) {
+            self.active = index;
+            self.save();
+            return self.show_tab();
+        }
+        let chat = PaneKind::Chat {
+            agent: crate::chat::Agent::default(),
+            directory: Some(path.clone()),
+            mode: crate::chat::Mode::ReadOnly,
+            trusted: false,
+            transcript: Default::default(),
+            model: None,
+        };
+        let (tab, task) = self.build_tab(TabSpec {
+            title: registry::name_of(&path),
+            named: false,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: chat,
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: Some(path),
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
+    fn project(&mut self, message: ProjectMessage) -> Task<Message> {
+        match message {
+            ProjectMessage::Open(path) => return self.open_project(&path),
+            ProjectMessage::Query(query) => {
+                if let Some(switcher) = self.switcher.as_mut() {
+                    switcher.query = query;
+                    switcher.filter();
+                }
+            }
+            ProjectMessage::Pick(path) => {
+                let chosen = self.switcher.take().and_then(|switcher| switcher.chosen());
+                self.sync_web();
+                return match path.or(chosen) {
+                    Some(path) => self.open_project(&path),
+                    None => self.focus_task(),
+                };
+            }
+        }
+        Task::none()
+    }
+
     fn new_tab(&mut self, kind: NewPane) -> Task<Message> {
         let spec = self.new_tab_spec(kind);
         let (tab, task) = self.build_tab(spec);
@@ -1348,7 +1460,7 @@ impl App {
                 if self.renaming.take().is_some() {
                     return self.focus_task();
                 }
-                if self.palette.take().is_some() {
+                if self.palette.take().is_some() || self.switcher.take().is_some() {
                     self.sync_web();
                     return self.focus_task();
                 }
@@ -1366,6 +1478,7 @@ impl App {
                 self.sync_web();
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
+            Action::Projects => return self.open_switcher(),
             Action::NewTab => return self.new_tab(NewPane::Terminal),
             Action::SplitRight => return self.split(NewPane::Terminal, false),
             Action::SplitDown => return self.split(NewPane::Terminal, true),
@@ -1639,6 +1752,7 @@ impl App {
             }
             Message::Nav(nav) => {
                 if self.palette.is_none()
+                    && self.switcher.is_none()
                     && self.renaming.is_none()
                     && let Some(id) = self.focused_id()
                 {
@@ -1767,12 +1881,15 @@ impl App {
                     Some(Command::MoveTabLeft) => self.move_tab(-1),
                     Some(Command::MoveTabRight) => self.move_tab(1),
                     Some(Command::SaveLayout) => self.save_layout(),
+                    Some(Command::OpenProject) => self.open_switcher(),
                     None => self.focus_task(),
                 };
             }
             Message::Step(by) => {
                 if let Some(palette) = self.palette.as_mut() {
                     palette.step(by);
+                } else if let Some(switcher) = self.switcher.as_mut() {
+                    switcher.step(by);
                 } else if let Some(id) = self.focused_id()
                     && matches!(
                         self.panes.get(&id).map(|pane| &pane.body),
@@ -1786,6 +1903,7 @@ impl App {
                     return self.files_nav(id, if by < 0 { Nav::Up } else { Nav::Down });
                 }
             }
+            Message::Project(message) => return self.project(message),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
                     return selftest.frame(at);
@@ -2164,7 +2282,9 @@ impl App {
                 format!(
                     "{}, {}",
                     chat.agent.label(),
-                    chat.directory.as_deref().unwrap_or("~")
+                    chat.directory
+                        .as_deref()
+                        .map_or_else(|| "~".into(), |dir| style::tilde(&layout::expand_home(dir)))
                 ),
                 chat.status_note(),
             ),
@@ -2364,6 +2484,48 @@ impl App {
         .into()
     }
 
+    fn switcher_view<'a>(&'a self, switcher: &'a Switcher) -> Element<'a, Message> {
+        let query = text_input(
+            "Open a project: type its name, or a folder",
+            &switcher.query,
+        )
+        .id(PROJECT_INPUT)
+        .size(size::QUERY)
+        .padding(space::NONE)
+        .style(style::bare_input)
+        .on_input(|query| Message::Project(ProjectMessage::Query(query)))
+        .on_submit(Message::Project(ProjectMessage::Pick(None)));
+        let choices = switcher
+            .matches
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let selected = index == switcher.selected;
+                let folder = style::tilde(std::path::Path::new(path));
+                style::choice_row(
+                    registry::name_of(path),
+                    Some(style::choice_note(
+                        style::clip_start(&folder, measure::PROJECT_PATH_CHARS),
+                        selected,
+                    )),
+                    selected,
+                    Message::Project(ProjectMessage::Pick(Some(path.clone()))),
+                )
+            })
+            .collect();
+        mouse_area(style::overlay(
+            style::panel(
+                query,
+                choices,
+                &[("Enter", "open"), ("Up, Down", "choose"), ("Esc", "close")],
+                measure::PALETTE,
+            ),
+            measure::OVERLAY_TOP,
+        ))
+        .on_press(Message::Shortcut(Action::Escape))
+        .into()
+    }
+
     /// What a command just did, or nothing.
     fn notice_line(&self) -> Element<'_, Message> {
         match &self.notice {
@@ -2544,6 +2706,9 @@ impl App {
         ];
         if let Some(palette) = &self.palette {
             layers = layers.push(self.palette_view(palette));
+        }
+        if let Some(switcher) = &self.switcher {
+            layers = layers.push(self.switcher_view(switcher));
         }
         layers.into()
     }

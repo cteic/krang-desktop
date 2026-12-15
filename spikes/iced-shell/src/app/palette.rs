@@ -26,9 +26,11 @@ pub enum Command {
     MoveTabLeft,
     MoveTabRight,
     SaveLayout,
+    OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 31] = [
+pub const COMMANDS: [(Command, &str); 32] = [
+    (Command::OpenProject, "Open a project"),
     (
         Command::Add(NewPane::Terminal, false),
         "Add a terminal pane on the right",
@@ -184,6 +186,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::Magnify => Some("Cmd+Shift+Enter"),
         Command::RefreshFiles => Some("Cmd+R"),
         Command::ToggleHidden => Some("Cmd+Shift+."),
+        Command::OpenProject => Some("Cmd+Shift+O"),
         _ => None,
     }
 }
@@ -244,6 +247,8 @@ mod tests {
         assert_eq!(pressed("t", false), Some(Action::NewTab));
         assert_eq!(pressed("w", false), Some(Action::ClosePane));
         assert_eq!(pressed("w", true), Some(Action::CloseTab));
+        assert_eq!(pressed("o", true), Some(Action::Projects));
+        assert_eq!(keys(Command::OpenProject), Some("Cmd+Shift+O"));
         assert_eq!(keys(Command::Add(NewPane::Web, false)), None);
     }
 }

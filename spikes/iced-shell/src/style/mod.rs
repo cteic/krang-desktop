@@ -135,6 +135,8 @@ pub mod measure {
     /// The longest a tab title and a status line's context may be.
     pub const TAB_TITLE_CHARS: usize = 22;
     pub const CONTEXT_CHARS: usize = 80;
+    /// A project's folder in the switcher, clipped from its start.
+    pub const PROJECT_PATH_CHARS: usize = 44;
 }
 
 /// Font families, tried in order. The first one installed is used.
