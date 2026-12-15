@@ -124,8 +124,22 @@ fn words(meter: &Meter, now: u64) -> String {
     said.join(" · ")
 }
 
+/// When the limits a refused turn ran into end, if the CLI printed that.
+/// Claude Code prints its limits and then the refusal, so the reading just
+/// before the hit names them. None when one of them has no time.
+fn end_of_hit(reading: &Reading, hit: u64) -> Option<u64> {
+    let ends = reading
+        .meters
+        .iter()
+        .filter(|meter| level_of(meter) == Level::Out)
+        .map(reset_of)
+        .filter(|end| end.is_none_or(|end| end > hit));
+    ends.collect::<Option<Vec<u64>>>()?.into_iter().max()
+}
+
 /// When the newest turn that ended at a limit was, if it still counts:
-/// under [`HIT_HOLDS`] old and newer than the agent's last reading.
+/// under [`HIT_HOLDS`] old, newer than the agent's last reading, and not
+/// past the reset that reading printed for the limit.
 fn hit_in_force(agent: Agent, reading: Option<&Reading>, hits: &[Hit], now: u64) -> Option<u64> {
     hits.iter()
         .filter(|hit| hit.agent == agent && hit.at <= now)
@@ -133,6 +147,10 @@ fn hit_in_force(agent: Agent, reading: Option<&Reading>, hits: &[Hit], now: u64)
         .max()
         .filter(|at| now - at < HIT_HOLDS)
         .filter(|at| reading.is_none_or(|reading| reading.at < *at))
+        .filter(|at| {
+            let end = reading.and_then(|reading| end_of_hit(reading, *at));
+            end.is_none_or(|end| end > now)
+        })
 }
 
 /// The tightest limit of a reading that has not reset since.
@@ -150,13 +168,13 @@ fn tightest(reading: &Reading, now: u64) -> Option<&Meter> {
 }
 
 /// When an agent that is out of allowance may work again, if its CLI
-/// printed that. None when the agent is not out, when the limit came
-/// with no reset time, and when a turn was refused since the reading:
-/// a refusal names no time.
+/// printed that. None when the agent is not out and when the limit came
+/// with no reset time. A refusal names no time of its own, so a turn
+/// refused since the reading has one only if the reading gave it.
 pub fn out_until(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64) -> Option<u64> {
     let reading = latest(readings, agent)?;
-    if hit_in_force(agent, Some(reading), hits, now).is_some() {
-        return None;
+    if let Some(hit) = hit_in_force(agent, Some(reading), hits, now) {
+        return end_of_hit(reading, hit);
     }
     let meter = tightest(reading, now).filter(|meter| level_of(meter) == Level::Out)?;
     reset_of(meter)
@@ -173,9 +191,14 @@ pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: boo
     }
     let reading = latest(readings, agent);
     if let Some(at) = hit_in_force(agent, reading, hits, now) {
+        let ended = format!("A turn ended at a usage limit {} ago.", span(now - at));
+        let end = reading.and_then(|reading| end_of_hit(reading, at));
         return Standing {
             level: Level::Out,
-            text: format!("A turn ended at a usage limit {} ago.", span(now - at)),
+            text: match end {
+                Some(end) => format!("{ended} It resets in {}.", span(end - now)),
+                None => ended,
+            },
         };
     }
     let Some(reading) = reading else {
@@ -296,6 +319,39 @@ mod tests {
             of(Agent::Claude, &newer, &hit, NOW, false).level,
             Level::Clear
         );
+    }
+
+    #[test]
+    fn a_refused_turn_takes_the_reset_its_cli_printed_just_before() {
+        let out = |window: &str, reset: Option<i64>| Meter {
+            resets_at: reset,
+            ..meter(window, None, Some(1.0), Some("rejected"))
+        };
+        let reset = NOW + 600;
+        let hits = [Hit {
+            at: NOW - 8,
+            agent: Agent::Claude,
+        }];
+        let known = [read(
+            Agent::Claude,
+            10,
+            vec![out("five_hour", Some(reset as i64))],
+        )];
+        assert_eq!(out_until(Agent::Claude, &known, &hits, NOW), Some(reset));
+        let standing = of(Agent::Claude, &known, &hits, NOW, false);
+        assert_eq!(standing.level, Level::Out);
+        let text = "A turn ended at a usage limit under a minute ago. It resets in 10 min.";
+        assert_eq!(standing.text, text);
+        // Past the reset the refusal no longer counts.
+        let later = of(Agent::Claude, &known, &hits, reset + 1, false);
+        assert_eq!(later.level, Level::Unknown);
+        assert_eq!(out_until(Agent::Claude, &known, &hits, reset + 1), None);
+        // With a second limit that names no time, nothing is known.
+        let both = vec![out("five_hour", Some(reset as i64)), out("seven_day", None)];
+        let unsure = [read(Agent::Claude, 10, both)];
+        assert_eq!(out_until(Agent::Claude, &unsure, &hits, NOW), None);
+        let still = of(Agent::Claude, &unsure, &hits, reset + 1, false);
+        assert_eq!(still.level, Level::Out);
     }
 
     #[test]

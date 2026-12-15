@@ -10,8 +10,8 @@ use crate::chat::Agent;
 use crate::shell::spend::history::{Hit, Reading};
 use crate::shell::spend::standing::{self, Level};
 
-/// What an agent's standing says for a layout. A limit with no printed
-/// reset, or a refused turn, is `Out`: there is nothing to wait for.
+/// What an agent's standing says for a layout. A limit or a refused turn
+/// with no printed reset is `Out`: there is nothing to wait for.
 pub fn allowance(
     agent: Agent,
     readings: &[Reading],
@@ -325,12 +325,15 @@ mod tests {
         let out = [reading(Agent::Antigravity, NOW - 60, out)];
         let until = Allowance::OutUntil(NOW + 7200);
         assert_eq!(of(Agent::Antigravity, &out, &[], false), until);
-        // A turn refused since that reading: the reset no longer counts.
+        // A turn refused since that reading keeps its reset. One refused
+        // after a reading that showed room has none.
         let hit = [Hit {
             at: NOW - 30,
             agent: Agent::Antigravity,
         }];
-        assert_eq!(of(Agent::Antigravity, &out, &hit, false), Allowance::Out);
+        assert_eq!(of(Agent::Antigravity, &out, &hit, false), until);
+        let roomy = read(0.8);
+        assert_eq!(of(Agent::Antigravity, &roomy, &hit, false), Allowance::Out);
     }
 
     #[test]

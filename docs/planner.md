@@ -141,7 +141,7 @@ the window. Different agents run side by side. Each item then says one of:
 | would run past the window end | it starts inside and ends after |
 | starts after the reset printed for HH:MM | the agent is at a limit and its CLI printed when the limit resets |
 | cannot be placed: this agent's allowance is not known | no CLI printed an allowance, and you set no cap for it |
-| cannot be placed: at a usage limit and no reset time was printed | a turn was refused, or a limit came with no time |
+| cannot be placed: at a usage limit and no reset time was printed | a limit came with no time, or a turn was refused and the reading before it named none |
 | not in this window | its turn comes after the end, or it would pass your cap |
 | cannot be placed: it has no size | no estimate and too little history |
 
