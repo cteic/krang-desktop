@@ -1638,3 +1638,71 @@ These are design observations, not measurements. Each came from reading the
 | A short message of yours sat in a box 550 points wide | The box is as wide as its text |
 
 Project names in the rail also moved 2 points, to line up with the rest.
+## 15 December 2026, night: a project's documents
+
+A project's plans, decisions, handoffs and evidence now have one list, in
+the editor pane. `docs/documents.md` describes it.
+
+### What was already there
+
+| Piece | Before | Kept or changed |
+| --- | --- | --- |
+| Editor pane | A renderer, an editor, a tree, search, backlinks | Kept. A project's list is the same tree with other rows |
+| Cmd+click on a Markdown path in a terminal | Opened it rendered | Kept |
+| `kd view plan.md` | Opened the text, in edit mode | Opens it rendered |
+| Cmd+click on an `.html` path | Showed it in the Finder | Opens it in a web pane, as the files pane did |
+| A link to `localhost` | Opened the system's browser | Opens a web pane |
+| Cmd+E | Edit, split, preview, in a circle | Read and edit, one press each way |
+
+### Found in the editor
+
+Five faults were read in the code and fixed:
+
+- A save wrote over whatever was on disk. With an agent and a person in one
+  file, the last to save won and nobody was told. The editor now compares
+  the disk with what it last read.
+- Cmd+S wrote even with no edit, so it could put an old text back.
+- When a save failed, opening another file or closing the pane dropped the
+  edits.
+- A relative link in a rendered note, such as `docs/plan.md`, was handed to
+  the system, read from the wrong folder. Any scheme was handed over too.
+- A picture link with `..` could draw a file from outside the folder, and
+  the search for a picture ran on every frame.
+
+### Measured
+
+| What | Result | How |
+| --- | --- | --- |
+| Opening, editing and saving `one\ntwo\n`, with and without the last line end, and with `\r\n` | Only the typed letter changes | `a_save_changes_nothing_but_the_edit` |
+| The two new scenes | Drawn in dark and light, opened and read | `tests/visual/documents-*.png` |
+| The real window state, with no window | Documents, links, a page, `kd view` and a closed pane's edits do as described | `cargo test -- --ignored project_documents`, on a throwaway state folder |
+
+### Got wrong
+
+- The first pictures cut "Case studies, evidence" at the column's edge and
+  wrote `adr` beside every name under Decisions. The column is 32 pixels
+  wider for a project, and the folder shows only when it adds something.
+- The scene for a changed file took its picture before the question came up.
+  The save waits 0.7 seconds after typing, and the scene now waits longer.
+- The first tests looked for rendered paragraphs with the simulator, which
+  does not find text inside one. They read the parsed paragraphs instead.
+
+### Judgement, not measured
+
+- The groups come from file and folder names. A decision written in
+  `notes.md` is under Other. Reading the files to guess would be slower and
+  would be wrong in ways a person could not predict.
+- Private names are hidden by word, so `keys.md` about the keyboard is
+  hidden too. The list says how many are.
+
+### Unverified, and it matters
+
+- No person has used it. Tests, the self-test and pictures drove it.
+- A web page opened from the list was checked by its address only. Web views
+  are not in the app's own pictures.
+- No large repository was listed. The time for one near the limit of 2,000
+  documents is not known. It runs off the window's thread.
+- The check before a save and the write are two steps. A program that writes
+  in the moment between them is still written over.
+- The edits kept in `unsaved` when a pane closes are never cleared by the
+  app, and the next start does not mention them.

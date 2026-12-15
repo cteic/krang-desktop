@@ -427,9 +427,9 @@ Cmd is the Super key on Linux.
 | Escape                   | Close the palette, switcher, find or completion |
 | Shift+Enter in a terminal | A new line without sending, for agent prompts |
 | Cmd+C, Cmd+V in a terminal | Copy the selection, paste                    |
-| Cmd+O                    | Editor: open a note by name                    |
+| Cmd+O                    | Open a note, or a document of the tab's project, by name |
 | Cmd+F, Cmd+Shift+F       | Editor: find in the note, search the vault     |
-| Cmd+E                    | Editor: edit, split, preview                   |
+| Cmd+E                    | Editor: from reading to editing and back       |
 | Cmd+Z, Cmd+Shift+Z       | Editor: undo, redo                             |
 | Cmd+S                    | Editor: save now (it also saves on a pause)    |
 | Cmd+Enter                | Editor: follow the wikilink at the cursor      |
@@ -469,6 +469,13 @@ A folder as a tree. Add one from the palette (**Add a files pane**), with
   opens to the right of the files.
 - The pane reads its folder again when it gets the keyboard, on Cmd+R, and
   with its **Refresh** button. It does not watch the disk: see [spike-results.md](spike-results.md).
+
+## Project documents
+
+**Documents** under a project's name in the rail lists its plans, decisions,
+handoffs and evidence, and shows each as it reads. Cmd+O finds one by name.
+An edit is never saved over a file that changed on disk: the pane asks.
+`docs/documents.md` has the rules.
 
 ## The work pane
 
@@ -733,6 +740,7 @@ plain click.
 | A Markdown file | The editor pane, showing the note as it reads |
 | Code or other text | The editor pane |
 | A folder | A files pane beside |
+| A web page | A web pane |
 | A picture | The system's viewer |
 | Anything else | Shown in the Finder, never run |
 
@@ -867,7 +875,7 @@ always matches the app.
 
 | Command | What it does | Example |
 | ------- | ------------ | ------- |
-| `kd view <path> [--down]` | Opens a file in an editor, or a folder in a files pane | `kd view src/main.rs` |
+| `kd view <path> [--down]` | Opens a note as it reads, a web page in a web pane, other text in an editor, or a folder in a files pane | `kd view src/main.rs` |
 | `kd web <url-or-path> [--down]` | Opens a web pane | `kd web http://localhost:3000` |
 | `kd term [dir] [--down] [-- command...]` | Opens a terminal, and types a first command into it | `kd term api -- pnpm dev` |
 | `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
