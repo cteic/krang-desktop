@@ -31,6 +31,7 @@ use iced::widget::{
 use iced::{Element, Length, Padding, Size, Subscription, Task, Theme, keyboard, window};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use crate::chat::handoff;
 use crate::chat::runner::RunEvent;
 use crate::files::kind::{Kind, Opens};
 use crate::kd::protocol::{self as kd, Response};
@@ -2554,6 +2555,67 @@ impl App {
         Task::none()
     }
 
+    /// Opens a new chat on another agent beside this one, with a brief of
+    /// this chat typed in and not sent: the person reads what will leave
+    /// for the other provider, then presses Send. The old chat stays.
+    fn hand_off(&mut self, id: u64, to: crate::chat::Agent) -> Task<Message> {
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get(&id)
+        else {
+            return Task::none();
+        };
+        let (from, local_only) = (chat.agent, chat.local_only);
+        let here = crate::chat::harness::runs_on_this_machine;
+        if chat.is_running() || !handoff::allowed(from, to, &self.available, local_only, here) {
+            return self.say(format!("This chat cannot go to {}", to.label()));
+        }
+        let directory = chat.directory.clone();
+        let Some(brief) = handoff::compose(
+            &chat.transcript,
+            from,
+            to,
+            directory.as_deref(),
+            handoff::DEFAULT_LIMIT,
+        ) else {
+            return Task::none();
+        };
+        let old_title = self.pane_title(id);
+        let opened = self.next_id;
+        let spec = PaneSpec {
+            title: Some(handoff::title(from, to, old_title.as_deref())),
+            kind: PaneKind::Chat {
+                agent: to,
+                directory,
+                mode: crate::chat::Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+            },
+        };
+        let task = self.split_beside(id, spec, false, true);
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            if local_only {
+                chat.keep_local();
+            }
+            chat.draft = iced::widget::text_editor::Content::with_text(&brief.text);
+        }
+        if let Some(dir) = store::state_dir() {
+            let record = handoff::Record::of(from, to, ledger::now_seconds(), &brief);
+            let _ = handoff::append(&dir, &record);
+        }
+        let told = self.say(format!(
+            "A new {} chat starts from a brief of this one. Read it, then send.",
+            to.label()
+        ));
+        Task::batch([task, told])
+    }
+
     fn chat(&mut self, id: u64, message: ChatMessage) -> Task<Message> {
         let run = self.next_id;
         let Some(Pane {
@@ -2565,6 +2627,7 @@ impl App {
         };
         match message {
             ChatMessage::Draft(action) => chat.draft.perform(action),
+            ChatMessage::HandOff(to) => return self.hand_off(id, to),
             ChatMessage::Retry => {
                 if chat.retry() {
                     return Task::done(Message::Chat(id, ChatMessage::Send));

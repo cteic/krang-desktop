@@ -7,6 +7,7 @@ use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
+use crate::chat::handoff;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::transcript::{Item, Status, Transcript};
@@ -36,6 +37,8 @@ pub enum ChatMessage {
     Copy(String),
     /// Send the last message again, after a failed or stopped turn.
     Retry,
+    /// Start a new chat on another agent from a brief of this one.
+    HandOff(Agent),
     /// The person's answer to the permission request on show. The number
     /// is the request the buttons were drawn for.
     Permit {
@@ -239,6 +242,45 @@ impl ChatPane {
                 *slot = Some((text.len(), markdown::Content::parse(text)));
             }
         }
+    }
+
+    /// The agents this chat may be handed to. The pane's own list already
+    /// leaves out hosted agents when the chat is held to local models, and
+    /// the window checks again on the click.
+    fn handoff_targets(&self) -> Vec<Agent> {
+        let said = self
+            .transcript
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::User { .. }));
+        if !said || self.is_running() {
+            return Vec::new();
+        }
+        handoff::targets(self.agent, &self.available, false, |_| true)
+    }
+
+    /// One quiet line under a chat that has something to hand on.
+    fn handoff_view(&self) -> Option<Element<'_, ChatMessage>> {
+        let targets = self.handoff_targets();
+        if targets.is_empty() {
+            return None;
+        }
+        let mut line = row![text("Hand off to").size(size::META).style(style::muted)]
+            .spacing(space::S)
+            .align_y(iced::Alignment::Center);
+        for agent in targets {
+            line = line.push(
+                button(text(agent.label()).size(size::META).style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::M]))
+                    .style(style::quiet)
+                    .on_press(ChatMessage::HandOff(agent)),
+            );
+        }
+        Some(
+            container(line.wrap())
+                .padding(Padding::from([space::NONE, space::M]))
+                .into(),
+        )
     }
 
     /// The files a message names with @, read for what each is. A file
@@ -759,6 +801,7 @@ impl ChatPane {
             foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
         }
         foot = foot.extend(self.permit_view());
+        foot = foot.extend(self.handoff_view());
         let total = usage_line(&self.transcript.total);
         foot = foot.push(self.composer(id, focused)).push(
             container(
@@ -895,6 +938,28 @@ mod tests {
         pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
         pane.keep_where(|agent| agent == Agent::Local);
         assert_eq!(pane.available, vec![Agent::Local]);
+    }
+
+    #[test]
+    fn a_chat_with_something_said_offers_the_other_agents_to_hand_to() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        pane.available = vec![Agent::Claude, Agent::Codex, Agent::Local];
+        // Nothing said yet: there is nothing to hand on.
+        assert_eq!(pane.handoff_targets(), Vec::new());
+        pane.transcript.send(String::from("why?"));
+        pane.transcript.items.push(Item::Error {
+            text: String::from("usage limit reached"),
+        });
+        assert_eq!(pane.handoff_targets(), vec![Agent::Codex, Agent::Local]);
+        // A chat held to local models offers no hosted agent.
+        pane.keep_where(|agent| agent.runs_locally());
+        assert_eq!(pane.handoff_targets(), vec![Agent::Local]);
     }
 
     #[test]

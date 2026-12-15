@@ -663,6 +663,14 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        // Hands the first chat to Codex, as the button under it does.
+        Ok("handoff") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
+            Some(id) => {
+                let to = super::chat::ChatMessage::HandOff(crate::chat::Agent::Codex);
+                Task::done(Message::Chat(id, to))
+            }
+            None => Task::none(),
+        },
         // Opens the newest conversation in the chat history.
         Ok("reopen") => match app.recent.first() {
             Some(entry) => Task::done(Message::Reopen(entry.id.clone())),
