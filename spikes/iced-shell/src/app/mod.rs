@@ -3733,7 +3733,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
-                Some(Body::Work(work)) => work.view(id, &self.available),
+                Some(Body::Work(work)) => work.view(id, &self.available, &self.sessions()),
                 Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)

@@ -10,9 +10,15 @@ use crate::chat::Agent;
 use crate::shell::projects::name_of;
 use crate::shell::worktree::Place;
 use crate::style::{self, size, space};
+use crate::work::checkin::Session;
 use crate::work::{self, Issue, Readiness};
 
 use super::Message;
+
+mod plan;
+mod plan_view;
+
+pub use plan::PlanMessage;
 
 #[derive(Debug, Clone)]
 pub enum WorkMessage {
@@ -26,6 +32,8 @@ pub enum WorkMessage {
     Start(String, Agent),
     /// The worktree for a started issue was made, or could not be.
     Placed(String, Agent, Arc<Result<Place, String>>),
+    /// The plan: the queue and what it is laid out from.
+    Plan(PlanMessage),
 }
 
 pub struct WorkPane {
@@ -38,6 +46,7 @@ pub struct WorkPane {
     selected: Option<String>,
     /// The issue whose worktree is being made now.
     starting: Option<String>,
+    pub plan: plan::Plan,
 }
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -54,8 +63,14 @@ impl WorkPane {
             loading: true,
             selected: None,
             starting: None,
+            plan: plan::Plan::new(),
         };
-        (pane, load(id))
+        (pane, Task::batch([load(id), plan::load(id)]))
+    }
+
+    /// The name of the pane's project folder, whatever the list shows.
+    fn folder_name(&self) -> Option<String> {
+        self.directory.as_deref().map(name_of)
     }
 
     fn folder(&self) -> Option<String> {
@@ -82,7 +97,7 @@ impl WorkPane {
         match message {
             WorkMessage::Refresh => {
                 self.loading = true;
-                return load(id);
+                return Task::batch([load(id), plan::load(id)]);
             }
             WorkMessage::Loaded(result) => {
                 self.loading = false;
@@ -98,11 +113,20 @@ impl WorkPane {
                 let open = self.selected.as_deref() == Some(issue.as_str());
                 self.selected = (!open).then_some(issue);
             }
-            WorkMessage::Everything(everything) => self.everything = everything,
+            WorkMessage::Everything(everything) => {
+                self.everything = everything;
+                self.plan.showing = false;
+            }
             // The window makes the worktree and opens the chat, see
             // `App::work`.
             WorkMessage::Start(issue, _) => self.starting = Some(issue),
-            WorkMessage::Placed(..) => self.starting = None,
+            WorkMessage::Placed(issue, agent, place) => {
+                self.starting = None;
+                if let Ok(place) = &*place {
+                    self.plan.started(&issue, agent, place);
+                }
+            }
+            WorkMessage::Plan(message) => self.plan.update(message, &self.issues),
         }
         Task::none()
     }
@@ -172,9 +196,25 @@ impl WorkPane {
                 "The chat opens in a new worktree on its own branch, read only, with the issue typed in. You send it."
             }
         };
-        column![starts.wrap(), label(note).style(style::muted)]
-            .spacing(space::M)
-            .into()
+        let mut queue = row![].spacing(space::M);
+        let queued = self.plan.queue.position(&issue.id);
+        for agent in agents.iter().filter(|_| queued.is_none()) {
+            let add = WorkMessage::Plan(PlanMessage::Add(issue.id.clone(), *agent));
+            queue = queue.push(
+                button(label(format!("Queue for {}", agent.label())).style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::quiet)
+                    .on_press(Message::Work(id, add)),
+            );
+        }
+        let mut actions = column![starts.wrap(), label(note).style(style::muted)];
+        actions = match queued.map(|at| self.plan.queue.items[at].agent) {
+            Some(agent) => actions.push(
+                label(format!("In the plan queue for {}.", agent.label())).style(style::muted),
+            ),
+            None => actions.push(queue.wrap()),
+        };
+        actions.spacing(space::M).into()
     }
 
     fn details<'a>(
@@ -212,19 +252,40 @@ impl WorkPane {
             .into()
     }
 
-    pub fn view(&self, id: u64, available: &[Agent]) -> Element<'_, Message> {
+    /// `sessions` is the chats in the window, for the plan's check-in.
+    pub fn view<'a>(
+        &'a self,
+        id: u64,
+        available: &[Agent],
+        sessions: &[Session],
+    ) -> Element<'a, Message> {
+        let planning = self.plan.showing;
         let scope = |words, everything: bool| {
             button(label(words).style(style::inherit))
                 .padding(Padding::from([space::XXS, space::L]))
-                .style(style::toggle(self.everything == everything))
+                .style(style::toggle(!planning && self.everything == everything))
                 .on_press(Message::Work(id, WorkMessage::Everything(everything)))
         };
         let mut head = row![].spacing(space::M).align_y(iced::Alignment::Center);
         if let Some(directory) = &self.directory {
             head = head.push(scope(name_of(directory), false));
         }
+        let queued = self.plan.queue.items.len();
+        let plan = match queued {
+            0 => String::from("Plan"),
+            queued => format!("Plan · {queued}"),
+        };
         head = head
             .push(scope(String::from("Every project"), true))
+            .push(
+                button(label(plan).style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::toggle(planning))
+                    .on_press(Message::Work(
+                        id,
+                        WorkMessage::Plan(PlanMessage::Show(true)),
+                    )),
+            )
             .push(Space::new().width(Length::Fill))
             .push(
                 button(label("Refresh").style(style::inherit))
@@ -241,8 +302,14 @@ impl WorkPane {
                     .style(style::well_bad),
             );
         }
-        let rows = work::listed(&self.issues, self.folder().as_deref());
-        if rows.is_empty() && self.error.is_none() && !self.loading {
+        if planning {
+            body = body.push(self.plan_view(id, available, sessions));
+        }
+        let rows = match planning {
+            true => Vec::new(),
+            false => work::listed(&self.issues, self.folder().as_deref()),
+        };
+        if rows.is_empty() && self.error.is_none() && !self.loading && !planning {
             body = body.push(label("No open issues here.").style(style::muted));
         }
         let mut heading = None;
@@ -291,26 +358,34 @@ impl WorkPane {
                 .width(Length::Fill)
                 .padding(Padding::from([space::L, space::XL])),
         )
+        .id(Self::scroll_id(id))
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()
     }
+
+    /// The name of the pane's scrolling area, for the self-test.
+    pub fn scroll_id(id: u64) -> iced::widget::Id {
+        iced::widget::Id::from(format!("work-{id}"))
+    }
+}
+
+/// The `krang` program to ask, or why there is none.
+fn krang() -> Result<std::path::PathBuf, String> {
+    let path = crate::chat::runner::agent_path(
+        dirs::home_dir().as_deref(),
+        std::env::var("PATH").ok().as_deref(),
+    );
+    let named = std::env::var_os(work::ENV_BIN).filter(|value| !value.is_empty());
+    work::program(named.map(Into::into), &path)
+        .ok_or_else(|| String::from("the krang command was not found"))
 }
 
 /// Asks `krang` for the issues, off the window's thread.
 fn load(id: u64) -> Task<Message> {
     Task::perform(
         async {
-            let asked = tokio::task::spawn_blocking(|| {
-                let path = crate::chat::runner::agent_path(
-                    dirs::home_dir().as_deref(),
-                    std::env::var("PATH").ok().as_deref(),
-                );
-                let named = std::env::var_os(work::ENV_BIN).filter(|value| !value.is_empty());
-                let program = work::program(named.map(Into::into), &path)
-                    .ok_or_else(|| String::from("the krang command was not found"))?;
-                work::fetch(&program)
-            });
+            let asked = tokio::task::spawn_blocking(|| work::fetch(&krang()?));
             asked.await.unwrap_or_else(|error| Err(error.to_string()))
         },
         move |result| Message::Work(id, WorkMessage::Loaded(Arc::new(result))),
@@ -357,17 +432,20 @@ mod tests {
             loading: false,
             selected: None,
             starting: None,
+            plan: plan::Plan::for_test(),
         }
     }
 
     fn shows(pane: &WorkPane, available: &[Agent], words: &str) -> bool {
-        simulator(pane.view(PANE, available)).find(words).is_ok()
+        simulator(pane.view(PANE, available, &[]))
+            .find(words)
+            .is_ok()
     }
 
     /// Clicks the text that reads `words`, gives the pane every message the
     /// click sent, and returns them.
     fn click(pane: &mut WorkPane, available: &[Agent], words: &str) -> Vec<WorkMessage> {
-        let mut ui = simulator(pane.view(PANE, available));
+        let mut ui = simulator(pane.view(PANE, available, &[]));
         let clicked = ui.click(words);
         assert!(clicked.is_ok(), "nothing to click reads {words:?}");
         let sent: Vec<WorkMessage> = ui
@@ -538,7 +616,7 @@ mod tests {
                 default_text_size: style::default_text_size(),
                 ..Default::default()
             };
-            let view = pane.view(PANE, &AGENTS);
+            let view = pane.view(PANE, &AGENTS, &[]);
             let mut ui = iced_test::Simulator::with_size(settings, (820.0, 600.0), view);
             let before = count();
             let same = ui
