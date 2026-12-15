@@ -10,6 +10,7 @@ pub mod gemini;
 pub mod handoff;
 pub mod harness;
 pub mod local;
+pub mod note;
 pub mod opencode;
 pub mod permit;
 pub mod quota;
