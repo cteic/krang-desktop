@@ -5,6 +5,7 @@
 //! the CLIs printed for their own turns, and stays empty when none printed
 //! one. Nothing is estimated.
 
+pub mod history;
 pub mod plans;
 
 use crate::chat::Agent;
