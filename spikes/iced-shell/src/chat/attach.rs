@@ -7,6 +7,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use super::Agent;
+
 /// The largest picture taken. Bigger is refused, with the size in the reason.
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The largest text file taken.
@@ -356,6 +358,164 @@ pub fn complete(prefix: &str, folder: &Path, limit: usize) -> Vec<String> {
     found
 }
 
+/// How an attachment is written for an agent: under the chat's folder as
+/// a path from it, anywhere else in full.
+fn shown_path(file: &Path, folder: Option<&Path>) -> String {
+    folder
+        .and_then(|folder| file.strip_prefix(folder).ok())
+        .unwrap_or(file)
+        .display()
+        .to_string()
+}
+
+/// The folders of attachments that are outside the chat's folder, each
+/// once. An agent that only reads its own workspace must be given these.
+fn outside_dirs(attachments: &[Attachment], folder: Option<&Path>) -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+    for file in attachments {
+        let inside = folder.is_some_and(|folder| file.path.starts_with(folder));
+        let dir = file.path.parent().map(|dir| dir.display().to_string());
+        if let Some(dir) = dir.filter(|dir| !inside && !dirs.contains(dir)) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// The prompt with the paths of the files listed above it, for an agent
+/// that reads files with its own tools.
+fn with_list(prompt: &str, files: &[&Attachment], folder: Option<&Path>) -> String {
+    if files.is_empty() {
+        return prompt.to_string();
+    }
+    let list: Vec<String> = files
+        .iter()
+        .map(|file| format!("- {}", shown_path(&file.path, folder)))
+        .collect();
+    format!("Attached files:\n{}\n\n{prompt}", list.join("\n"))
+}
+
+/// The prompt with each text file's words above it, for an agent with no
+/// tools. The fence is longer than any run of backticks in the file.
+fn with_text(prompt: &str, files: &[Attachment]) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file.path)
+            .map_err(|error| format!("{} cannot be read as text: {error}", file.name()))?;
+        if text.len() as u64 > MAX_TEXT_BYTES {
+            return Err(format!("{} grew past the text limit", file.name()));
+        }
+        let longest = text
+            .split(|c| c != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or_default();
+        let fence = "`".repeat(longest.max(2) + 1);
+        let end = if text.ends_with('\n') { "" } else { "\n" };
+        parts.push(format!(
+            "Attached file {}:\n{fence}\n{text}{end}{fence}\n\n",
+            file.name()
+        ));
+    }
+    Ok(format!("{}{prompt}", parts.concat()))
+}
+
+/// Flag and value pairs put in front of an agent's own arguments.
+fn in_front(flag: &str, values: Vec<String>, args: Vec<String>) -> Vec<String> {
+    values
+        .into_iter()
+        .flat_map(|value| [flag.to_string(), value])
+        .chain(args)
+        .collect()
+}
+
+/// Turns attachments into what the agent takes: a changed prompt, and
+/// arguments added to the ones `Agent::args` gave. With no attachment both
+/// come back as they were.
+///
+/// What each route rests on is in the journal entry of 15 December 2026.
+/// An `Err` is a line for the person, and the turn must not start:
+///
+/// - `local_only && !is_local`: a local-only chat's files go nowhere but a
+///   model on this Mac. The chat staying on a local agent already makes
+///   sure of that. This refuses again, so a mistake elsewhere cannot leak.
+/// - a picture for an agent with no route for pictures that was seen to
+///   work. It is never dropped without a word.
+///
+/// `folder` is the chat's folder, already made a full path. A file outside
+/// it should first be copied under the state folder's `attachments`, since
+/// Claude Code and Antigravity are given the whole folder such a file is in.
+pub fn apply(
+    agent: Agent,
+    attachments: &[Attachment],
+    prompt: &str,
+    args: Vec<String>,
+    folder: Option<&Path>,
+    is_local: bool,
+    local_only: bool,
+) -> Result<(String, Vec<String>), String> {
+    if local_only && !is_local {
+        return Err(format!(
+            "This chat is local only, and {} is not a model on this Mac. Nothing was sent.",
+            agent.label()
+        ));
+    }
+    if attachments.is_empty() {
+        return Ok((prompt.to_string(), args));
+    }
+    let pictures = attachments.iter().any(|file| file.kind == Kind::Image);
+    let all: Vec<&Attachment> = attachments.iter().collect();
+    match agent {
+        // Both read a text file or a picture named in the prompt with their
+        // own read tool.
+        Agent::Claude | Agent::Antigravity => Ok((
+            with_list(prompt, &all, folder),
+            in_front("--add-dir", outside_dirs(attachments, folder), args),
+        )),
+        // Codex takes a picture with `--image`, on a first turn and on
+        // `resume`, and reads other files itself. `--image` takes every
+        // word up to the next flag, so the pairs go after `--json`, where a
+        // flag always follows, and never before the final `-`.
+        Agent::Codex => {
+            let (images, rest): (Vec<&Attachment>, Vec<&Attachment>) =
+                all.into_iter().partition(|file| file.kind == Kind::Image);
+            let at = args
+                .iter()
+                .position(|arg| arg == "--json")
+                .ok_or("Codex's arguments have no --json to put a picture after")?
+                + 1;
+            let mut args = args;
+            let pairs = images
+                .iter()
+                .flat_map(|file| [String::from("--image"), file.path.display().to_string()]);
+            args.splice(at..at, pairs);
+            Ok((with_list(prompt, &rest, folder), args))
+        }
+        Agent::Qwen | Agent::Gemini if pictures => Err(no_pictures(agent)),
+        Agent::Qwen => Ok((
+            with_list(prompt, &all, folder),
+            in_front(
+                "--include-directories",
+                outside_dirs(attachments, folder),
+                args,
+            ),
+        )),
+        // Not installed on the Mac this was written on, so not seen to work.
+        Agent::Gemini => Ok((with_list(prompt, &all, folder), args)),
+        // No tools, so the app reads a text file and puts its words in the
+        // prompt. Only text can go that way.
+        Agent::Local if attachments.iter().all(|file| file.kind == Kind::Text) => {
+            Ok((with_text(prompt, attachments)?, args))
+        }
+        Agent::Local if pictures => Err(no_pictures(agent)),
+        Agent::Local => Err(format!("{} can only read text files", agent.label())),
+    }
+}
+
+fn no_pictures(agent: Agent) -> String {
+    format!("{} cannot read pictures", agent.label())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -588,6 +748,239 @@ pub(crate) mod tests {
         assert_eq!(complete("r", &folder, 1), ["README.md"]);
         assert_eq!(complete("r", &folder, 0), [] as [String; 0]);
         assert_eq!(complete("nothing", &folder, 10), [] as [String; 0]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn file(path: &str, kind: Kind) -> Attachment {
+        Attachment {
+            path: PathBuf::from(path),
+            kind,
+            bytes: 1,
+        }
+    }
+
+    fn words(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    const FOLDER: &str = "/Users/demo/src/demo-api";
+
+    fn sample() -> Vec<Attachment> {
+        vec![
+            file("/Users/demo/src/demo-api/docs/notes.txt", Kind::Text),
+            file("/Users/demo/state/attachments/0a1b-9.png", Kind::Image),
+        ]
+    }
+
+    #[test]
+    fn nothing_attached_changes_nothing() {
+        let args = words(&["exec", "--json", "-"]);
+        for agent in Agent::ALL {
+            assert_eq!(
+                apply(agent, &[], "hi", args.clone(), None, false, false),
+                Ok((String::from("hi"), args.clone()))
+            );
+        }
+    }
+
+    /// The sensitive rule: a local-only chat's files reach only a model on
+    /// this Mac, whatever the agent and whether or not a file is attached.
+    #[test]
+    fn a_local_only_chat_never_sends_to_an_agent_that_is_not_local() {
+        let dir = scratch("local-only");
+        let notes = dir.join("notes.txt");
+        let _ = std::fs::write(&notes, "made-up notes");
+        let text = [Attachment::from_path(&notes).unwrap_or_else(|why| panic!("{why}"))];
+        for agent in Agent::ALL {
+            let args = words(&["exec", "--json", "-"]);
+            let local = agent.runs_locally();
+            let sent = apply(agent, &text, "hi", args.clone(), None, local, true);
+            assert_eq!(sent.is_ok(), local, "{agent:?}");
+            let refused = apply(agent, &[], "hi", args, None, false, true);
+            assert!(refused.is_err_and(|why| why.contains("local only")));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claude_and_antigravity_get_paths_and_the_outside_folder() {
+        let folder = Some(Path::new(FOLDER));
+        for agent in [Agent::Claude, Agent::Antigravity] {
+            let made = apply(
+                agent,
+                &sample(),
+                "Compare.",
+                words(&["-p"]),
+                folder,
+                false,
+                false,
+            );
+            assert_eq!(
+                made,
+                Ok((
+                    String::from(
+                        "Attached files:\n- docs/notes.txt\n\
+                         - /Users/demo/state/attachments/0a1b-9.png\n\nCompare."
+                    ),
+                    words(&["--add-dir", "/Users/demo/state/attachments", "-p"])
+                ))
+            );
+            // A file in the folder needs no extra folder.
+            let inside = apply(
+                agent,
+                &sample()[..1],
+                "x",
+                words(&["-p"]),
+                folder,
+                false,
+                false,
+            );
+            assert_eq!(inside.map(|(_, args)| args), Ok(words(&["-p"])));
+        }
+    }
+
+    #[test]
+    fn codex_gets_a_picture_by_flag_before_the_final_dash() {
+        let folder = Some(Path::new(FOLDER));
+        let first = words(&[
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "-",
+        ]);
+        let made = apply(
+            Agent::Codex,
+            &sample(),
+            "Compare.",
+            first,
+            folder,
+            false,
+            false,
+        );
+        assert_eq!(
+            made,
+            Ok((
+                String::from("Attached files:\n- docs/notes.txt\n\nCompare."),
+                words(&[
+                    "exec",
+                    "--json",
+                    "--image",
+                    "/Users/demo/state/attachments/0a1b-9.png",
+                    "--skip-git-repo-check",
+                    "-s",
+                    "read-only",
+                    "-"
+                ])
+            ))
+        );
+        // The real arguments, a first turn and a follow-up: a flag always
+        // follows the picture, so `--image` cannot take the `-` as a file.
+        for session in [None, Some(String::from("0199-demo"))] {
+            let request = crate::chat::RunRequest {
+                mode: crate::chat::Mode::ReadOnly,
+                directory: Some(FOLDER.into()),
+                session_id: session,
+                trusted: true,
+                kd: None,
+                model: None,
+            };
+            let picture = &sample()[1..];
+            let args = Agent::Codex.args(&request);
+            let made = apply(
+                Agent::Codex,
+                picture,
+                "What is this?",
+                args,
+                folder,
+                false,
+                false,
+            );
+            let (prompt, args) = made.unwrap_or_default();
+            assert_eq!(prompt, "What is this?");
+            let at = args.iter().position(|arg| arg == "--image").unwrap_or(0);
+            assert!(at > 0 && args[at + 2].starts_with("--"), "{args:?}");
+            assert_eq!(args.last().map(String::as_str), Some("-"));
+        }
+        let odd = apply(
+            Agent::Codex,
+            &sample(),
+            "x",
+            words(&["exec"]),
+            folder,
+            false,
+            false,
+        );
+        assert!(odd.is_err());
+    }
+
+    #[test]
+    fn an_agent_with_no_seen_route_for_pictures_says_so() {
+        for agent in [Agent::Qwen, Agent::Gemini, Agent::Local] {
+            let made = apply(agent, &sample(), "x", Vec::new(), None, true, false);
+            assert_eq!(made, Err(format!("{} cannot read pictures", agent.label())));
+        }
+        let pdf = [file("/Users/demo/paper.pdf", Kind::Other)];
+        let made = apply(Agent::Local, &pdf, "x", Vec::new(), None, true, true);
+        assert_eq!(
+            made,
+            Err(String::from("Local (text only) can only read text files"))
+        );
+        // Qwen Code reads a text file itself, and is given an outside folder.
+        let text = [file("/Users/demo/elsewhere/notes.txt", Kind::Text)];
+        let folder = Some(Path::new(FOLDER));
+        let made = apply(
+            Agent::Qwen,
+            &text,
+            "Read it.",
+            words(&["--safe-mode"]),
+            folder,
+            true,
+            true,
+        );
+        assert_eq!(
+            made,
+            Ok((
+                String::from("Attached files:\n- /Users/demo/elsewhere/notes.txt\n\nRead it."),
+                words(&[
+                    "--include-directories",
+                    "/Users/demo/elsewhere",
+                    "--safe-mode"
+                ])
+            ))
+        );
+    }
+
+    #[test]
+    fn local_gets_a_text_files_words_in_the_prompt() {
+        let dir = scratch("inline");
+        let notes = dir.join("notes.md");
+        let _ = std::fs::write(&notes, "Use ```sh\nmake\n``` to build");
+        let attached = Attachment::from_path(&notes)
+            .map(|file| vec![file])
+            .unwrap_or_default();
+        let made = apply(
+            Agent::Local,
+            &attached,
+            "Sum up.",
+            words(&["--local-agent"]),
+            None,
+            true,
+            true,
+        );
+        assert_eq!(
+            made,
+            Ok((
+                String::from(
+                    "Attached file notes.md:\n````\nUse ```sh\nmake\n``` to build\n````\n\nSum up."
+                ),
+                words(&["--local-agent"])
+            ))
+        );
+        let _ = std::fs::write(&notes, [0xff, 0xfe, 0x00]);
+        let made = apply(Agent::Local, &attached, "x", Vec::new(), None, true, true);
+        assert!(made.is_err_and(|why| why.contains("notes.md cannot be read as text")));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
