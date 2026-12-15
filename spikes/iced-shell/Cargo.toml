@@ -29,6 +29,14 @@ dirs = "6"
 libc = "0.2"
 tokio = { version = "1", features = ["sync", "time", "process", "io-util", "rt", "macros"] }
 
+# The system's notification centre. The web pane's `wry` already builds
+# all of these but the small `objc2-user-notifications` bindings.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+block2 = "0.6.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 

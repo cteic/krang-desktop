@@ -180,6 +180,183 @@ pub fn note(
     }
 }
 
+/// How a note left, or why it did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Nothing was sent: a test run, a self-test or `KRANG_QUIET`.
+    Quiet,
+    /// The system's notification centre, under the app's own name. Only an
+    /// app bundle can use it.
+    Center,
+    /// `osascript`, for a bare binary. macOS shows it as from Script Editor.
+    Script,
+    /// This system has no route yet.
+    Unsupported,
+}
+
+/// The route a note takes. A run that must stay quiet sends nothing.
+pub fn route(quiet: bool, macos: bool, bundled: bool) -> Route {
+    match (quiet, macos, bundled) {
+        (true, _, _) => Route::Quiet,
+        (false, false, _) => Route::Unsupported,
+        (false, true, true) => Route::Center,
+        (false, true, false) => Route::Script,
+    }
+}
+
+/// Whether this run must not post anything: `KRANG_QUIET` or a self-test.
+fn quiet() -> bool {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    cfg!(test) || set("KRANG_QUIET") || set("KRANG_SELFTEST")
+}
+
+/// The `osascript` arguments for a note. The words travel as arguments to
+/// the script, never inside its text, so a title cannot run as AppleScript.
+pub fn script_args(note: &Note) -> Vec<String> {
+    [
+        "-e",
+        "on run argv",
+        "-e",
+        "display notification (item 2 of argv) with title (item 1 of argv)",
+        "-e",
+        "end run",
+        "--",
+        note.title.as_str(),
+        note.body.as_str(),
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+#[cfg(target_os = "macos")]
+fn send_script(note: &Note) {
+    let child = std::process::Command::new("/usr/bin/osascript")
+        .args(script_args(note))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = child {
+        // Waited for on a thread of its own, so no zombie is left.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+/// Posts a note and returns at once. The first note from an app bundle
+/// makes macOS ask the person whether Krang Shell may send notifications.
+/// Returns the route taken, which says nothing of whether macOS showed it.
+pub fn send(note: &Note) -> Route {
+    #[cfg(target_os = "macos")]
+    {
+        let route = route(quiet(), true, center::bundled());
+        match route {
+            Route::Center => center::post(note.clone()),
+            Route::Script => send_script(note),
+            Route::Quiet | Route::Unsupported => {}
+        }
+        route
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = note;
+        route(quiet(), false, false)
+    }
+}
+
+/// `UNUserNotificationCenter`, the notification centre of macOS.
+#[cfg(target_os = "macos")]
+mod center {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+        UNNotificationRequest, UNNotificationSettings, UNUserNotificationCenter,
+    };
+
+    use super::{Note, send_script};
+
+    /// Whether this process runs from an app bundle with an identifier.
+    /// Without one the notification centre raises an exception, so it is
+    /// never asked.
+    pub fn bundled() -> bool {
+        NSBundle::mainBundle().bundleIdentifier().is_some()
+    }
+
+    /// Calls `then` with whether the person has decided, and how.
+    fn status(then: impl Fn(UNAuthorizationStatus) + 'static) {
+        let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+            // SAFETY: the centre hands a valid settings object that lives
+            // for the length of this call.
+            then(unsafe { settings.as_ref() }.authorizationStatus());
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getNotificationSettingsWithCompletionHandler(&block);
+    }
+
+    fn add(note: &Note) {
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(&note.title));
+        content.setBody(&NSString::from_str(&note.body));
+        // A new identifier each time, so one chat's note does not replace
+        // another's.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or_default();
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&format!("krang-{now}")),
+            &content,
+            None,
+        );
+        let fallback = note.clone();
+        let done = RcBlock::new(move |error: *mut NSError| {
+            if !error.is_null() {
+                send_script(&fallback);
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&done));
+    }
+
+    /// Asks once for permission. A bundle macOS will not let ask, such as
+    /// one that is not signed, is refused at once and stays undecided: only
+    /// then does the note go by script. A person's own "no" is respected.
+    fn ask(note: Note) {
+        let asked = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+            if granted.as_bool() {
+                add(&note);
+                return;
+            }
+            let note = note.clone();
+            status(move |status| {
+                if status == UNAuthorizationStatus::NotDetermined {
+                    send_script(&note);
+                }
+            });
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                &asked,
+            );
+    }
+
+    pub fn post(note: Note) {
+        status(move |status| {
+            if status == UNAuthorizationStatus::NotDetermined {
+                ask(note.clone());
+            } else if status != UNAuthorizationStatus::Denied {
+                add(&note);
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +497,31 @@ mod tests {
         let made = note(Kind::Done, Agent::Codex, &long, None, None);
         assert!(made.title.chars().count() <= TITLE_CHARS);
         assert!(made.title.ends_with('…') && !made.title.contains('\n'));
+    }
+
+    #[test]
+    fn a_quiet_run_sends_nothing_and_a_bare_binary_uses_the_script() {
+        assert_eq!(route(true, true, true), Route::Quiet);
+        assert_eq!(route(true, true, false), Route::Quiet);
+        assert_eq!(route(false, true, true), Route::Center);
+        assert_eq!(route(false, true, false), Route::Script);
+        assert_eq!(route(false, false, false), Route::Unsupported);
+        // A test run is always quiet, whatever the environment says.
+        let made = note(Kind::Done, Agent::Codex, "Demo", None, None);
+        assert_eq!(send(&made), Route::Quiet);
+    }
+
+    #[test]
+    fn a_title_travels_as_an_argument_and_never_as_script() {
+        let made = Note {
+            title: String::from("\" & (do shell script \"id\") & \""),
+            body: String::from("Codex finished"),
+            kind: Kind::Done,
+        };
+        let args = script_args(&made);
+        let at = args.iter().position(|arg| arg == "--");
+        assert_eq!(at, Some(6));
+        assert!(args[..6].iter().all(|arg| !arg.contains("shell script")));
+        assert_eq!(args[7..], [made.title, made.body]);
     }
 }
