@@ -38,13 +38,6 @@ fn foreign<'a>(stamp: &'a Stamp, zone: &Zone) -> Option<&'a str> {
     }
 }
 
-fn wall_of(stamp: &Stamp) -> i64 {
-    match stamp {
-        Stamp::Day(day) => day * DAY,
-        Stamp::Utc(wall) | Stamp::Wall { wall, .. } => *wall,
-    }
-}
-
 /// The moment of a wall time written the way `like` was.
 fn moment_like(like: &Stamp, wall: i64, zone: &Zone) -> i64 {
     match like {
@@ -57,7 +50,7 @@ fn moment_like(like: &Stamp, wall: i64, zone: &Zone) -> i64 {
 }
 
 fn moment(stamp: &Stamp, zone: &Zone) -> i64 {
-    moment_like(stamp, wall_of(stamp), zone)
+    moment_like(stamp, stamp.wall(), zone)
 }
 
 /// How long a timed event lasts in seconds, or a whole-day event in days.
@@ -70,14 +63,33 @@ fn length(event: &Event, zone: &Zone) -> i64 {
     }
 }
 
+/// The most events one calendar puts on one day. It keeps a feed that is
+/// wrong, or made to do harm, from stopping the window.
+pub const MOST_A_DAY: usize = 200;
+
+/// Whether an event may touch a day, from the times as they were written:
+/// a quick look that leaves out most of a long calendar.
+fn near(event: &Event, day: i64) -> bool {
+    let first = event.start.wall();
+    let last = match &event.repeat {
+        None => first,
+        Some(rule) => {
+            let until = rule.until.as_ref().map(Stamp::wall);
+            rule.last.or(until).unwrap_or(i64::MAX)
+        }
+    };
+    // Three days hold any zone, and the length of a day with no end.
+    let slack = 3 * DAY;
+    first < day * DAY + slack && last.saturating_add(event.span() + slack) >= day * DAY
+}
+
 impl Feed {
     /// How many events repeat by a rule the app does not read. Each shows
     /// its first time only.
     pub fn unread_rules(&self) -> usize {
         let unread = |event: &&Event| {
-            let rule = event.rule.as_deref();
-            !event.cancelled
-                && (event.extra_dates || rule.is_some_and(|r| recur::rule(r).is_none()))
+            let rule = event.rule.is_some() && event.repeat.is_none();
+            !event.cancelled && (event.extra_dates || rule)
         };
         self.events.iter().filter(unread).count()
     }
@@ -90,7 +102,8 @@ impl Feed {
     }
 
     /// The events that touch a local day, whole-day ones first, then by
-    /// start. A cancelled event is left out.
+    /// start. A cancelled event is left out, and so is every one past
+    /// [`MOST_A_DAY`].
     pub fn on_day(&self, zone: &Zone, day: i64) -> Vec<Shown> {
         let (from, to) = (zone.day_start(day), zone.day_start(day + 1));
         let mut shown = Vec::new();
@@ -102,18 +115,20 @@ impl Feed {
                 replaced.entry(&event.uid).or_default().push(stamp);
             }
         }
-        for event in self.events.iter().filter(|event| !event.cancelled) {
+        let live = self.events.iter().filter(|event| !event.cancelled);
+        for event in live.filter(|event| near(event, day)) {
+            if shown.len() >= MOST_A_DAY {
+                break;
+            }
             let all_day = matches!(event.start, Stamp::Day(_));
             let length = length(event, zone);
-            let first = wall_of(&event.start);
+            let first = event.start.wall();
             // Zones are at most 14 hours from UTC, so two days each side
             // of the day holds every wall time that can touch it.
             let reach = if all_day { length * DAY } else { length };
             let window = (day * DAY - 2 * DAY - reach, day * DAY + 3 * DAY);
-            // Extra dates are not read, so neither is the rule beside them.
-            let rule = event.rule.as_deref().filter(|_| !event.extra_dates);
-            let rule = rule.and_then(recur::rule);
-            let walls = match &rule {
+            let rule = event.repeat.as_ref();
+            let walls = match rule {
                 Some(rule) => {
                     let until = rule.until.as_ref().map(|until| match until {
                         Stamp::Day(last) => zone.day_start(last + 1) - 1,
@@ -133,6 +148,7 @@ impl Feed {
                 .excluded
                 .iter()
                 .chain(replaced)
+                .filter(|stamp| (window.0 - DAY..window.1 + DAY).contains(&stamp.wall()))
                 .map(|stamp| moment(stamp, zone))
                 .collect();
             for wall in walls {
@@ -276,5 +292,30 @@ DTSTART;TZID=Europe/Paris:20260304T110000\nDTEND;TZID=Europe/Paris:20260304T1115
             ["all day Rent", "11:00-11:00 Extra", "13:00-13:00 Daily"]
         );
         assert_eq!(day(&feed, 4, 2), ["13:00-13:00 Daily"], "no Rent in April");
+    }
+
+    #[test]
+    fn a_feed_made_to_do_harm_costs_a_day_only_a_little() {
+        // Each of these asks for the most steps, on the last day of them.
+        let old = event("SUMMARY:Old\nDTSTART:19260302T090000Z\nRRULE:FREQ=DAILY;COUNT=40000");
+        let long =
+            event("SUMMARY:Long\nDTSTART:19260302T090000Z\nDURATION:P36500D\nRRULE:FREQ=DAILY");
+        let feed = read(&[old.repeat(6_000), long.repeat(200)].concat());
+        assert_eq!(feed.events.len(), 6_200);
+        // The last thousand and the long ones show their first time only.
+        assert_eq!(feed.unread_rules(), 1_200);
+        assert!(feed.events.iter().all(|event| {
+            event
+                .repeat
+                .as_ref()
+                .is_none_or(|rule| rule.count.is_none())
+        }));
+        assert_eq!(day(&feed, 3, 2).len(), MOST_A_DAY);
+        // Far from the first time, no step before the day is made.
+        let quiet = read(&event(
+            "SUMMARY:Gone\nDTSTART:20200302T090000Z\nRRULE:FREQ=DAILY;COUNT=5",
+        ));
+        assert!(!near(&quiet.events[0], day_of(2026, 3, 2)));
+        assert!(near(&quiet.events[0], day_of(2020, 3, 6)));
     }
 }

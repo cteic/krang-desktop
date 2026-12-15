@@ -18,6 +18,8 @@ pub struct Rule {
     pub days: Vec<u32>,
     pub until: Option<Stamp>,
     pub count: Option<u64>,
+    /// The last time it gives, as a wall time: [`Rule::bounded`] sets it.
+    pub last: Option<i64>,
     /// The day a week starts on, which matters for every second week.
     pub week_start: u32,
 }
@@ -39,6 +41,7 @@ pub fn rule(text: &str) -> Option<Rule> {
         days: Vec::new(),
         until: None,
         count: None,
+        last: None,
         week_start: 0,
     };
     for part in text.trim().split(';').filter(|part| !part.is_empty()) {
@@ -69,6 +72,23 @@ pub fn rule(text: &str) -> Option<Rule> {
 
 /// The most days one event is stepped through: over 100 years.
 const STEPS: i64 = 40_000;
+
+impl Rule {
+    /// The rule with its count turned into its last time. A count is
+    /// stepped from the first time, which takes long for an old event, so
+    /// it is done once and not for each day that is shown.
+    pub fn bounded(self, first: i64) -> Self {
+        if self.count.is_none() {
+            return self;
+        }
+        let all = starts(&self, first, first, first + STEPS * DAY, |_| false);
+        Self {
+            count: None,
+            last: Some(all.last().copied().unwrap_or(first - 1)),
+            ..self
+        }
+    }
+}
 
 /// The wall times a rule gives from `from` up to but not `to`, for an event
 /// that first starts at `first`. All three are wall times in the event's
@@ -107,7 +127,8 @@ pub fn starts(
     let fitting = (begin..begin + STEPS).filter(|day| fits(*day));
     for (day, made) in fitting.zip(1u64..) {
         let wall = day * DAY + of_day;
-        if wall >= to || ended(wall) || rule.count.is_some_and(|count| made > count) {
+        let past = wall >= to || rule.last.is_some_and(|last| wall > last);
+        if past || ended(wall) || rule.count.is_some_and(|count| made > count) {
             break;
         }
         if wall >= from {
@@ -184,6 +205,23 @@ mod tests {
         // A time before the window is not given.
         let before = starts(&rule, FIRST, FIRST + 1, FIRST + DAY, |_| false);
         assert!(before.is_empty());
+    }
+
+    #[test]
+    fn a_count_becomes_the_same_last_time() {
+        let (from, to) = (FIRST - DAY, FIRST + 400 * DAY);
+        for text in [
+            "FREQ=DAILY;COUNT=4",
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;COUNT=9",
+            "FREQ=WEEKLY;COUNT=0",
+            "FREQ=DAILY;BYDAY=SU;COUNT=1",
+        ] {
+            let counted = rule(text).unwrap();
+            let bounded = counted.clone().bounded(FIRST);
+            assert_eq!(bounded.count, None);
+            let of = |rule| starts(rule, FIRST, from, to, |_| false);
+            assert_eq!(of(&counted), of(&bounded), "{text}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@
 
 use crate::shell::spend::day_of;
 
+use super::recur::{self, Rule};
 use super::zone::DAY;
 
 /// A day or a time as the calendar wrote it.
@@ -33,6 +34,9 @@ pub struct Event {
     pub length: Option<i64>,
     /// The RRULE as written.
     pub rule: Option<String>,
+    /// The RRULE as this app steps through it. None is an event that does
+    /// not repeat, or one with a rule that is not read.
+    pub repeat: Option<Rule>,
     /// Times the rule gives that are left out (EXDATE).
     pub excluded: Vec<Stamp>,
     /// Whether the event names extra times of its own (RDATE).
@@ -40,6 +44,24 @@ pub struct Event {
     /// The time of the repeat this event replaces (RECURRENCE-ID).
     pub replaces: Option<Stamp>,
     pub cancelled: bool,
+}
+
+impl Stamp {
+    /// The time as it was written, in seconds as if it were UTC.
+    pub fn wall(&self) -> i64 {
+        match self {
+            Stamp::Day(day) => day * DAY,
+            Stamp::Utc(wall) | Stamp::Wall { wall, .. } => *wall,
+        }
+    }
+}
+
+impl Event {
+    /// About how long it lasts, in seconds: a zone can move it by hours.
+    pub fn span(&self) -> i64 {
+        let end = self.end.as_ref().map(|end| end.wall() - self.start.wall());
+        end.or(self.length).unwrap_or(0).max(0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -142,10 +164,11 @@ fn day(text: &str) -> Option<i64> {
     if text.len() != 8 {
         return None;
     }
+    // Anyone can write a feed: a letter of two bytes may be where a cut is.
     let (year, month, date) = (
-        number(&text[..4])?,
-        number(&text[4..6])?,
-        number(&text[6..])?,
+        number(text.get(..4)?)?,
+        number(text.get(4..6)?)?,
+        number(text.get(6..)?)?,
     );
     let real = (1..=12).contains(&month) && (1..=31).contains(&date);
     let day = day_of(year, month as u32, date as u32);
@@ -167,9 +190,9 @@ pub fn stamp(text: &str, zone: Option<&str>) -> Option<Stamp> {
         return None;
     }
     let (hour, minute, second) = (
-        number(&time[..2])?,
-        number(&time[2..4])?,
-        number(&time[4..])?,
+        number(time.get(..2)?)?,
+        number(time.get(2..4)?)?,
+        number(time.get(4..)?)?,
     );
     if hour > 23 || minute > 59 || second > 60 {
         return None;
@@ -185,6 +208,9 @@ pub fn stamp(text: &str, zone: Option<&str>) -> Option<Stamp> {
     })
 }
 
+/// The longest DURATION that is read, in seconds: about 100 years.
+const LONGEST: i64 = 36_525 * DAY;
+
 /// A DURATION such as `PT1H30M` or `P1D`, in seconds.
 fn length(text: &str) -> Option<i64> {
     let text = text.trim().to_uppercase();
@@ -192,7 +218,7 @@ fn length(text: &str) -> Option<i64> {
         Some(rest) => (-1, rest),
         None => (1, text.strip_prefix('+').unwrap_or(&text)),
     };
-    let mut seconds = 0;
+    let mut seconds = 0_i64;
     let mut digits = String::new();
     let mut in_time = false;
     for c in text.strip_prefix('P')?.chars() {
@@ -212,7 +238,8 @@ fn length(text: &str) -> Option<i64> {
             ('S', true) => 1,
             _ => return None,
         };
-        seconds += number(&digits)? * unit;
+        let part = number(&digits)?.checked_mul(unit)?;
+        seconds = seconds.checked_add(part).filter(|all| *all <= LONGEST)?;
         digits.clear();
     }
     digits.is_empty().then_some(sign * seconds)
@@ -261,11 +288,38 @@ impl Draft {
             end: self.end,
             length: self.length,
             rule: self.rule,
+            repeat: None,
             excluded: self.excluded,
             extra_dates: self.extra_dates,
             replaces: self.replaces,
             cancelled: self.cancelled,
         })
+    }
+}
+
+/// How many repeating events of one feed are stepped through. Each is worked
+/// out again for every day that is shown.
+const MOST_REPEATS: usize = 5_000;
+
+/// The longest event that may repeat, in seconds. A longer one would be on
+/// many times over on any one day.
+const LONGEST_REPEAT: i64 = 60 * DAY;
+
+/// Reads the rules once, here, so a day needs only a few steps of each. A
+/// repeating event past [`MOST_REPEATS`] keeps its first time only and is
+/// counted with the rules that are not read.
+fn read_rules(events: &mut [Event]) {
+    // Extra dates are not read, so neither is the rule beside them.
+    let repeating = events
+        .iter_mut()
+        .filter(|event| !event.cancelled && !event.extra_dates)
+        .filter(|event| event.span() <= LONGEST_REPEAT);
+    let read = repeating.filter_map(|event| {
+        let rule = recur::rule(event.rule.as_deref()?)?;
+        Some((event, rule))
+    });
+    for (event, rule) in read.take(MOST_REPEATS) {
+        event.repeat = Some(rule.bounded(event.start.wall()));
     }
 }
 
@@ -298,6 +352,7 @@ pub fn read(text: &str) -> Feed {
             _ => {}
         }
     }
+    read_rules(&mut feed.events);
     feed
 }
 
@@ -377,13 +432,26 @@ RDATE:20260305T090000Z\nEND:VEVENT\n";
             "20260302T2500",
             "20260302T250000Z",
             "x",
+            // Eight or six bytes long, with a cut inside a letter.
+            "202\u{e9}0302",
+            "20260302T1\u{20ac}00",
+            "20260302T\u{20ac}\u{20ac}",
         ] {
             assert_eq!(stamp(wrong, None), None, "{wrong}");
         }
         assert_eq!(length("P1W"), Some(7 * DAY));
         assert_eq!(length("P1DT2H3M4S"), Some(DAY + 7384));
         assert_eq!(length("-PT15M"), Some(-900));
-        for wrong in ["1H", "P1H", "PT1D", "PT1", "one"] {
+        for wrong in [
+            "1H",
+            "P1H",
+            "PT1D",
+            "PT1",
+            "one",
+            "P9223372036854775807W",
+            "P99999999999D",
+            "PT9223372036854775807S9S",
+        ] {
             assert_eq!(length(wrong), None, "{wrong}");
         }
         assert_eq!(read("just some words\nand: more").events.len(), 0);
