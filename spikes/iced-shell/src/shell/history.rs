@@ -1378,7 +1378,7 @@ mod change_tests {
         assert_eq!(matching(&entries, "zzz"), []);
     }
 
-    /// A measurement, not a check: `cargo test --release -- --ignored
+    /// A measurement, not a check: `cargo test --lib -- --ignored
     /// --nocapture a_thousand`. It writes 1,000 conversations of 20
     /// messages, about 14 kB each, and times the calls a window makes.
     #[test]
