@@ -7,30 +7,29 @@ panes.
 Written in Rust on [iced](https://github.com/iced-rs/iced). macOS only for
 now.
 
-The app is in [`spikes/iced-shell`](spikes/iced-shell). It began as a Tauri 2
-and React prototype. A native version was built to test whether to move off
-that stack, and its [results](spikes/iced-shell/RESULTS.md) said yes. The
-native version is now the only one. The prototype is in the git history.
+It began as a Tauri 2 and React prototype. A native version was built to test
+whether to move off that stack, and its [results](docs/spike-results.md) said
+yes. The native version is the app now. The prototype is in the git history.
 
 ## See it
 
 A chat streams a reply beside a terminal and a files pane. The agent is a
 scripted stand-in and the folder is a demo, so the answer is not real:
 
-![A chat pane streams a reply beside a terminal and a files pane](spikes/iced-shell/docs/images/chat-stream.gif)
+![A chat pane streams a reply beside a terminal and a files pane](docs/images/chat-stream.gif)
 
 A script in a terminal pane opens a files pane and a second terminal beside
 itself with `kd`:
 
-![A script opens panes beside itself with kd](spikes/iced-shell/docs/images/kd-tour.gif)
+![A script opens panes beside itself with kd](docs/images/kd-tour.gif)
 
 One pane of each kind:
 
-![One pane of each kind, in the dark theme](spikes/iced-shell/docs/images/workspace-dark.png)
+![One pane of each kind, in the dark theme](docs/images/workspace-dark.png)
 
 A chat with a tool step, code, a cost and a failed run:
 
-![A chat pane, in the dark theme](spikes/iced-shell/docs/images/chat-dark.png)
+![A chat pane, in the dark theme](docs/images/chat-dark.png)
 
 ## What it does
 
@@ -51,7 +50,7 @@ palette on Cmd+K adds a pane of any kind.
 
 Measured on a MacBook Pro (M2 Max) on 18 November 2026. Each figure is from
 one run with other apps open, so treat them as indicative. The method and the
-full table are in [RESULTS.md](spikes/iced-shell/RESULTS.md).
+full table are in [spike-results.md](docs/spike-results.md).
 
 | Measure                                      | Native app   |
 | -------------------------------------------- | ------------ |
@@ -70,7 +69,6 @@ version's terminal grew to 12.1 GB in 20 seconds.
 You need Rust 1.90 or later (`rustup default stable`).
 
 ```sh
-cd spikes/iced-shell
 cargo run --release
 ```
 
@@ -84,7 +82,7 @@ Build an app bundle, which the Dock and the app switcher need:
 
 ```sh
 scripts/bundle-macos.sh
-open "target/release/Krang Shell.app"
+open "target/release/Krang Desktop.app"
 ```
 
 ## Chat agents
@@ -125,7 +123,7 @@ claude mcp add krang -- kd mcp
 
 ## The full guide
 
-[spikes/iced-shell/README.md](spikes/iced-shell/README.md) covers shortcuts,
+[docs/guide.md](docs/guide.md) covers shortcuts,
 tabs, layout files, each agent's settings, how `kd` checks a request, and
 where the app keeps its state.
 
@@ -147,19 +145,19 @@ git log --oneline -1 -- apps/desktop
 ## Repository layout
 
 ```text
-spikes/iced-shell           the app: Rust on iced
-spikes/iced-shell/src       the code, one folder per pane kind plus the shell
-spikes/iced-shell/scripts   bundling, measuring and the stand-in agents
-spikes/iced-shell/docs      evidence, pictures and an example layout
-.github/workflows           the checks every pull request runs
+src                 the code, one folder per pane kind plus the shell
+assets              the fonts the app carries
+scripts             bundling, measuring and the stand-in agents
+tests               tests, and the pictures each screen is compared with
+bench               layouts the measuring scripts open
+vendor              two iced crates with small changes: see vendor/README.md
+docs                the guide, evidence, pictures and an example layout
+.github/workflows   the checks every pull request runs
 ```
-
-The folder is still named for the spike it began as.
 
 ## Checks
 
 ```sh
-cd spikes/iced-shell
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
