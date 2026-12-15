@@ -1,8 +1,7 @@
-# A tour of every pane type. Open it with:
+# A tour of six panes. The paths assume the repo is at ~/src/krang-desktop.
+# Change them if yours is elsewhere. From spikes/iced-shell, open it with:
 #
-#   open "krang-desktop://layout/demo"
-#
-# after copying it to the app's layouts folder (see the README).
+#   cargo run --release -- --layout docs/examples/demo.toml
 name = "demo"
 title = "demo"
 color = "blue"
@@ -53,7 +52,7 @@ directory = "~/src/krang-desktop"
 [[panes]]
 id = "page"
 type = "web"
-url = "~/src/krang-desktop/apps/desktop/examples/hello.html"
+url = "~/src/krang-desktop/spikes/iced-shell/docs/examples/hello.html"
 
 [[panes]]
 id = "chat"

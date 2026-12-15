@@ -78,7 +78,7 @@ cargo run --release
 Open a layout file, as the current app does:
 
 ```sh
-cargo run --release -- --layout ../../apps/desktop/examples/demo.toml
+cargo run --release -- --layout docs/examples/demo.toml
 ```
 
 Build an app bundle, which the Dock and the app switcher need:
