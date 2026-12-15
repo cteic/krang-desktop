@@ -53,7 +53,8 @@ pub enum Scope {
     Full,
     /// Commands that only show things: view, web, panes and title. A
     /// read-only chat's agent gets this, so it cannot type into a new
-    /// terminal or start an agent that may edit.
+    /// terminal or start an agent that may edit. It has nothing to ask
+    /// permission for either.
     Safe,
 }
 
@@ -61,7 +62,10 @@ impl Scope {
     pub fn permits(self, command: &Command) -> bool {
         match self {
             Scope::Full => true,
-            Scope::Safe => !matches!(command, Command::Term { .. } | Command::Chat { .. }),
+            Scope::Safe => !matches!(
+                command,
+                Command::Term { .. } | Command::Chat { .. } | Command::Permit { .. }
+            ),
         }
     }
 }
@@ -360,7 +364,7 @@ impl Drop for Slot {
 mod tests {
     use super::*;
     use crate::kd::client;
-    use crate::kd::protocol::{Command, PaneInfo, Panes, TabInfo, VERSION, pane_name};
+    use crate::kd::protocol::{Command, PaneInfo, Panes, TabInfo, VERSION, Verdict, pane_name};
 
     /// What stands in for the app: panes with titles.
     #[derive(Default)]
@@ -543,6 +547,158 @@ mod tests {
             down: false,
         };
         assert_eq!(ask(&running, 5, &token, chat), Ok(refused));
+    }
+
+    /// A stand-in app that holds each permit request until the test, as
+    /// the person, answers it. Nothing but `decide` answers one.
+    fn start_asking(
+        name: &str,
+    ) -> (
+        Running,
+        std::sync::mpsc::Receiver<(u64, std::sync::mpsc::SyncSender<Verdict>)>,
+    ) {
+        let dir = std::env::temp_dir().join(format!("krang-kd-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (listener, socket) = match bind(&dir) {
+            Ok(bound) => bound,
+            Err(error) => panic!("could not open a socket in {}: {error}", dir.display()),
+        };
+        let tokens = Tokens::default();
+        let (asked, asks) = std::sync::mpsc::channel();
+        let asked = Mutex::new(asked);
+        let serving = tokens.clone();
+        std::thread::spawn(move || {
+            serve(listener, serving, move |request| {
+                if !matches!(request.command, Command::Permit { .. }) {
+                    return Response::err("the stand-in only takes permit requests");
+                }
+                let (decide, decided) = std::sync::mpsc::sync_channel(1);
+                if let Ok(asked) = asked.lock() {
+                    let _ = asked.send((request.pane, decide));
+                }
+                decided
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap_or_else(|_| Verdict::deny("Nobody answered in time."))
+                    .response()
+            });
+        });
+        let running = Running {
+            dir,
+            socket,
+            tokens,
+            app: Arc::default(),
+        };
+        (running, asks)
+    }
+
+    fn permit(command: &str) -> Command {
+        Command::Permit {
+            tool: String::from("Bash"),
+            input: serde_json::json!({ "command": command }),
+            id: String::from("toolu_01"),
+        }
+    }
+
+    #[test]
+    fn a_permit_request_waits_for_its_answer_and_gets_only_that() {
+        let (running, asks) = start_asking("permit");
+        let token = running.tokens.issue(3).unwrap_or_default();
+        for verdict in [Verdict::Allow, Verdict::deny("The person said no.")] {
+            let socket = running.socket.clone();
+            let (token, sent) = (token.clone(), verdict.clone());
+            let asking = std::thread::spawn(move || {
+                let request = Request {
+                    v: VERSION,
+                    pane: 3,
+                    token,
+                    command: permit("cat <<EOF\nhi\nEOF"),
+                };
+                client::call(&socket, &request).map(|response| Verdict::read(&response))
+            });
+            let Ok((pane, decide)) = asks.recv_timeout(Duration::from_secs(5)) else {
+                panic!("the request did not reach the app");
+            };
+            assert_eq!(pane, 3);
+            assert!(!asking.is_finished());
+            assert!(decide.send(sent).is_ok());
+            assert_eq!(asking.join().ok(), Some(Ok(verdict)));
+        }
+    }
+
+    #[test]
+    fn a_second_client_cannot_answer_another_panes_request() {
+        let (running, asks) = start_asking("answer");
+        let token = running.tokens.issue(3).unwrap_or_default();
+        let other = running.tokens.issue(4).unwrap_or_default();
+        let (socket, asking_token) = (running.socket.clone(), token.clone());
+        let asking = std::thread::spawn(move || {
+            let request = Request {
+                v: VERSION,
+                pane: 3,
+                token: asking_token,
+                command: permit("rm -rf build"),
+            };
+            client::call(&socket, &request).map(|response| Verdict::read(&response))
+        });
+        let Ok((_, decide)) = asks.recv_timeout(Duration::from_secs(5)) else {
+            panic!("the request did not reach the app");
+        };
+        // The protocol has no command that answers. Each of these is
+        // refused before the app sees it, whoever's secret it carries.
+        for (pane, secret) in [(4, &other), (3, &token)] {
+            for cmd in ["allow", "answer", "permit-answer", "approve"] {
+                let line = serde_json::json!({
+                    "v": VERSION, "pane": pane, "token": secret, "cmd": cmd,
+                    "permit": "allow", "id": "toolu_01", "behavior": "allow",
+                });
+                let answer = client::send(&running.socket, format!("{line}\n").as_bytes());
+                assert!(answer.is_ok_and(|response| {
+                    !response.ok && matches!(Verdict::read(&response), Verdict::Deny(_))
+                }));
+            }
+        }
+        // Another pane asking for itself opens its own question, and its
+        // answer goes to it alone.
+        let Ok(mine) = ask_in_thread(&running, 4, &other) else {
+            panic!("could not start the second client");
+        };
+        let Ok((pane, decide_other)) = asks.recv_timeout(Duration::from_secs(5)) else {
+            panic!("the second request did not reach the app");
+        };
+        assert_eq!(pane, 4);
+        assert!(decide_other.send(Verdict::Allow).is_ok());
+        assert_eq!(mine.join().ok(), Some(Ok(Verdict::Allow)));
+        // The first request is still waiting, and the person says no.
+        assert!(!asking.is_finished());
+        assert!(decide.send(Verdict::deny("The person said no.")).is_ok());
+        assert_eq!(
+            asking.join().ok(),
+            Some(Ok(Verdict::deny("The person said no.")))
+        );
+        // A read-only chat's secret cannot ask at all.
+        let safe = running
+            .tokens
+            .issue_scoped(5, Scope::Safe)
+            .unwrap_or_default();
+        assert!(
+            ask(&running, 5, &safe, permit("ls")).is_ok_and(|response| !response.ok),
+            "a safe secret asked"
+        );
+    }
+
+    type Asking = std::thread::JoinHandle<Result<Verdict, String>>;
+
+    fn ask_in_thread(running: &Running, pane: u64, token: &str) -> std::io::Result<Asking> {
+        let (socket, token) = (running.socket.clone(), token.to_string());
+        std::thread::Builder::new().spawn(move || {
+            let request = Request {
+                v: VERSION,
+                pane,
+                token,
+                command: permit("ls"),
+            };
+            client::call(&socket, &request).map(|response| Verdict::read(&response))
+        })
     }
 
     #[test]
