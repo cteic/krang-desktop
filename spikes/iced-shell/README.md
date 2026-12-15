@@ -96,12 +96,13 @@ so start the binary inside the bundle directly as above.
 ### What a new window opens with
 
 A window with nothing saved opens one chat, on the first agent installed
-that has tools: Claude Code, then Codex, Gemini, Antigravity and Qwen Code.
-With none of them it opens a Local chat. `KRANG_START=terminal` opens a
+that has tools: Claude Code, then Codex, Gemini, Antigravity, Qwen Code
+and OpenCode. With none of them it opens a Local chat. `KRANG_START=terminal` opens a
 terminal instead, as before.
 
 The app looks for each agent's program when it starts. The agent button in
-a chat's footer cycles through the installed ones only, and a chat whose
+a chat's footer cycles through the installed ones only, the palette has an
+"Add a ... chat pane" command only for an installed agent, and a chat whose
 agent is missing says so above the message box before you send.
 
 A program is found in this order:
@@ -116,15 +117,15 @@ A program is found in this order:
    ```
 
 3. The first match in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`,
-   `/usr/local/bin`, then the `PATH`.
+   `/usr/local/bin`, `~/.local/share/mise/shims`, then the `PATH`.
 
 A name under `[agents]` that is no agent is reported on standard error and
 the file is not used. The file is read once, at start.
 
 ### Chat agents
 
-A chat pane talks to one of six agents. The palette has an "Add a ... chat
-pane" command for each, `kd chat --agent` and layouts take the lowercase
+A chat pane talks to one of seven agents. The palette has an "Add a ... chat
+pane" command for each one that is installed, `kd chat --agent` and layouts take the lowercase
 name, and the agent's name in the pane's footer switches an empty chat to
 the next one.
 
@@ -135,11 +136,12 @@ the next one.
 | Gemini      | `gemini` | `gemini --output-format stream-json ...`        | `--approval-mode plan` / `auto_edit` |
 | Antigravity | `antigravity` | `agy --output-format stream-json ... -p=<message>` | `--mode plan` / `accept-edits` |
 | Qwen Code   | `qwen`   | `qwen --output-format stream-json ...` on Ollama | `--approval-mode plan` / `auto-edit` |
+| OpenCode    | `opencode` | `opencode run --format json ...`              | `--agent plan` / `build`          |
 | Local       | `local`  | this app's own binary as `krang-shell --local-agent` | text only, no tools          |
 
 Each one keeps its session between messages: Claude, Gemini and Qwen Code
 with `--resume`, Codex with `exec resume`, Antigravity with
-`--conversation`.
+`--conversation`, OpenCode with `--session`.
 
 A Claude or Codex chat pane picks its model with the model button in its
 footer. Each press moves to the next model in the list, then back to the
@@ -153,6 +155,7 @@ entry records the model it asked for.
 | Claude Code | `KRANG_CLAUDE_MODELS` | `haiku`, `sonnet`, `opus`    | `--model <name>`      |
 | Codex       | `KRANG_CODEX_MODELS`  | none, so no picker           | `-c model="<name>"`   |
 | Antigravity | `KRANG_ANTIGRAVITY_MODELS` | none, so no picker      | `--model <id>`        |
+| OpenCode    | `KRANG_OPENCODE_MODELS` | none, so no picker         | `--model <provider/model>` |
 
 Each variable takes names separated by commas, such as
 `KRANG_CODEX_MODELS=gpt-a,gpt-b`. A layout sets a chat's starting model
@@ -177,6 +180,41 @@ through its OpenAI-style endpoint at `$OLLAMA_HOST/v1`. Install it with
 `npm install -g @qwen-code/qwen-code`. Its turns cost nothing, so the usage
 pane counts them as free. Until you press Trust it runs with `--safe-mode`,
 which keeps the folder's own context files, hooks and MCP servers out.
+Its tokens are counted for each model call, so one reply can add several
+usage lines. An entry under `modelProviders` in `~/.qwen/settings.json`
+whose `id` is the model's name outranks the base URL the app passes, so
+such an entry decides where that model runs.
+
+OpenCode is the `opencode` command. Install it with
+`npm install -g opencode-ai`. The app does not choose its model: OpenCode
+reads its provider and default model from `~/.config/opencode/opencode.json`,
+and `opencode models` prints the names `KRANG_OPENCODE_MODELS` takes. With
+no config it uses its maker's hosted models, so to keep it on this Mac the
+config must name a local provider and enable only that one:
+
+```json
+{
+  "model": "ollama/qwen3.5:9b-q8_0",
+  "enabled_providers": ["ollama"],
+  "share": "disabled",
+  "permission": { "bash": "ask", "webfetch": "ask" },
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://127.0.0.1:11434/v1" },
+      "models": { "qwen3.5:9b-q8_0": {} }
+    }
+  }
+}
+```
+
+Read only is OpenCode's `plan` agent and edit is its `build` agent. `build`
+follows the `permission` rules in that config, and with none it runs shell
+commands unasked. The app never passes `--auto`. OpenCode prints tokens for
+each model call, so one reply can add several usage lines. It gets no `kd`
+yet: it takes an MCP server only from its config. It reads a folder's own
+`opencode.json` and has no flag to leave it out, so the Trust button does
+nothing for it.
 
 Local sends the conversation to Ollama's `/api/chat` with streaming on,
 over plain http with no extra dependency. It costs nothing, and the pane
@@ -190,7 +228,7 @@ model. See [how to import a downloaded GGUF](docs/local-model-setup.md).
 | `OLLAMA_HOST`       | Where Ollama listens, `host:port` or `http://host:port` | `http://127.0.0.1:11434` |
 | `KRANG_LOCAL_MODEL` | The Ollama model the Local agent uses         | `qwen3.5:9b-q8_0`        |
 | `KRANG_QWEN_MODEL`  | The Ollama model Qwen Code uses               | `qwen3.6:35b-a3b-coding-mxfp8` |
-| `KRANG_CLAUDE_BIN`, `KRANG_CODEX_BIN`, `KRANG_GEMINI_BIN`, `KRANG_ANTIGRAVITY_BIN`, `KRANG_QWEN_BIN`, `KRANG_LOCAL_BIN` | Another program to run as that agent, such as the fake agent | the first match on the PATH, or this app for Local |
+| `KRANG_CLAUDE_BIN`, `KRANG_CODEX_BIN`, `KRANG_GEMINI_BIN`, `KRANG_ANTIGRAVITY_BIN`, `KRANG_QWEN_BIN`, `KRANG_OPENCODE_BIN`, `KRANG_LOCAL_BIN` | Another program to run as that agent, such as the fake agent | the first match on the PATH, or this app for Local |
 
 A thinking model such as the default thinks before it writes, and the pane
 shows only the answer, so the first words can take a while.
@@ -437,9 +475,14 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   has a **Start with ...** button per installed agent. It opens a chat
   beside the pane with the issue typed in and not sent. The chat is read
   only until you change that, and you press Send.
-- A sensitive issue is offered only to Local and Qwen Code, which run a
-  model on this Mac, and its chat cannot switch to a hosted agent. An
-  issue with no sensitivity set counts as sensitive.
+- A sensitive issue is offered only to an agent whose model runs on this
+  Mac, and its chat cannot switch to a hosted agent. An issue with no
+  sensitivity set counts as sensitive. Local always counts. Qwen Code
+  counts while `OLLAMA_HOST` is on this Mac and `~/.qwen/settings.json` has
+  no `modelProviders` entry that sends its model elsewhere. OpenCode counts
+  only while its global `opencode.json` enables just providers whose
+  `baseURL` is `localhost`, `127.0.0.1` or `::1`. A config the app cannot
+  read counts as hosted. A project's own `opencode.json` is not checked.
 - The app cannot approve an issue or accept its result. The pane shows the
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
@@ -514,7 +557,7 @@ always matches the app.
 | `kd view <path> [--down]` | Opens a file in an editor, or a folder in a files pane | `kd view src/main.rs` |
 | `kd web <url-or-path> [--down]` | Opens a web pane | `kd web http://localhost:3000` |
 | `kd term [dir] [--down] [-- command...]` | Opens a terminal, and types a first command into it | `kd term api -- pnpm dev` |
-| `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
+| `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
 | `kd mcp` | Serves these commands as MCP tools on standard input and output | `claude mcp add krang -- kd mcp` |
@@ -597,7 +640,7 @@ agent cannot type into a new terminal or start an agent that may edit.
 | Claude Code | no `kd`: plan mode refuses every MCP tool | the four safe tools run unasked |
 | Codex | the four safe tools | the four safe tools run unasked |
 | Qwen Code | the four safe tools, once the folder is trusted | the same |
-| Gemini, Antigravity, Local | no `kd` | no `kd` |
+| Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`
 still need the agent's own approval. A headless agent cannot ask, so they

@@ -660,3 +660,100 @@ runner, `git`, `ls` and `grep` lines. The window does not call it yet.
 Not verified: Ghostty's speed and memory in this app, its render state API,
 a Linux build with Zig, the effect on the macOS CI job, the day estimates,
 and the 1.0 announcement itself, which was found only in press reports.
+## 2026-12-15: Qwen Code and OpenCode on local models
+
+Installed with npm, no sudo:
+`npm install -g @qwen-code/qwen-code@latest opencode-ai@latest`.
+`qwen --version` prints 0.30.1 and `opencode --version` prints 1.19.6. npm
+skipped both packages' install scripts and both programs still run.
+
+Settings written, no secrets in either:
+
+| File | What was added |
+| --- | --- |
+| `~/.qwen/settings.json` | `modelProviders.openai` with three Ollama models at `http://127.0.0.1:11434/v1`, `env.OLLAMA_API_KEY = "ollama"` as the placeholder key, `security.auth.selectedType = "openai"`, `model.name = "qwen3.5:9b-q8_0"`. The keys already there were kept |
+| `~/.config/opencode/opencode.json` | New file. A provider `ollama` on `@ai-sdk/openai-compatible` at the same URL with the same three models, `model` and `small_model` set to `ollama/qwen3.5:9b-q8_0`, `enabled_providers: ["ollama"]`, `share: "disabled"`, `autoupdate: false`, `permission: { bash: "ask", webfetch: "ask" }` |
+
+Every turn below ran in a made-up two-file repo with the model
+`qwen3.5:9b-q8_0`. The turns that finished ran against a second Ollama
+server started for the test on port 11435, for the reason under "Got
+wrong".
+
+### OpenCode, verified
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Headless mode | `opencode run`, prompt on standard input | help, five turns |
+| Stream format | `--format json`: NDJSON with `type` of `step_start`, `tool_use`, `text`, `step_finish`, `error` | the turns |
+| Text | One `text` line for each finished block. No pieces | the turns |
+| Session id | `sessionID` on every line; resume with `--session <id>` | a second turn named the file the first one read |
+| Modes | `--agent plan` and `--agent build` | help, `opencode agent list` |
+| Model choice | `--model provider/model`; `opencode models` lists them | help, command |
+| Tokens | On each `step_finish`: input, output, reasoning, cache. `cost` was 0 | the turns |
+| Default with no config | `opencode models` listed only its maker's hosted models | command, before the config was written |
+| With the config | `opencode models` listed only the three `ollama/` models | command |
+| Shell in `build` | With no permission rule the shell ran unasked. With `bash: "ask"` it was refused: `permission requested: bash (git status --short); auto-rejecting` on standard error and a `tool_use` line with `status: "error"`. Exit code 0 | two turns |
+| Unknown model | One `error` line, `Unexpected server error. Check server logs for details.`, exit code 1 | one run |
+| Unknown session | Nothing on standard output, `Error: Session not found` on standard error, exit code 1 | one run |
+| Prompt size | 21,425 input tokens for a one-line question. This Mac's 63 skills are listed in it | the turn |
+
+### Qwen Code, verified
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Stream format | The shape the adapter expected: `system` init, `assistant`, `user`, `result` | four turns |
+| Streaming | Whole messages by default. `--include-partial-messages` adds `text_delta` and `thinking_delta` pieces in Claude Code's shape | one turn with the flag |
+| Session id | `session_id` on `init`; `--resume <id>` works | a second turn named the file the first one read |
+| Tokens | `result.usage` counts the whole session: 14,737 after the first turn, 22,227 after a second turn whose one call used 7,490 | the two turns |
+| Unknown model | `result` with `is_error: true` and the reason under `error.message`: `[API Error: 404 model 'no-such-model:1b' not found]`. Exit code 1 | one run |
+| Unknown session | Nothing on standard output, `No saved session found with ID ...` on standard error, exit code 1 | one run |
+| Settings against flags | A `modelProviders` entry with the model's id beat `--openai-base-url`: with the entry in place, a turn sent to port 11435 by flag made no request there | one run, the test server's log |
+| Edit mode | `auto-edit` wrote the file. The tool list had no shell tool, and the model's call to `bash` came back "not found in registry" | one turn |
+
+### What changed in the app
+
+- Qwen Code's adapter had drifted in two places. It took the turn's tokens
+  from `result.usage`, which would have counted a resumed chat's earlier
+  turns again on every message. It now counts each call from its own
+  `assistant` line. And it read a failure from `errors`, so a failed turn
+  showed `error_during_execution` in place of the reason.
+- It now passes `--include-partial-messages`, so a reply streams.
+- OpenCode is a seventh agent. Its tokens are counted for each step.
+- The palette offers a chat pane only for an installed agent.
+- A sensitive issue is offered to an agent by where its model runs now,
+  read from the two settings files above, not by the agent's name.
+- Agents are also looked for in `~/.local/share/mise/shims`, where both
+  tools landed. Both started from there with a bare `PATH`.
+
+### Got wrong
+
+- The first OpenCode config used the keys on its docs site today:
+  `providers`, `policies`, `update`. Version 1.19.6 dropped all three
+  without a word, and `opencode debug config` showed them gone. The keys
+  it reads are `provider`, `enabled_providers` and `autoupdate`, which its
+  published schema marks as deprecated.
+- The first turns never answered. The shared Ollama on port 11434 was
+  answering other work on this Mac, the load average was over 700, and a
+  one-line request to it timed out after 110 s. OpenCode gave up waiting
+  for headers after 300 s and tried again. Twenty-five minutes produced no
+  line. A second Ollama server on port 11435 with a 32,768 token context
+  answered the same turn in about seven minutes, and later ones in one to
+  three minutes. It was stopped after the runs.
+- The first Qwen Code turn was sent to port 11435 by flag and hung,
+  because the settings entry written an hour before sent it to 11434.
+  That is the evidence for "settings against flags" above. The entry was
+  taken out for the remaining Qwen Code turns and put back after.
+
+### Not verified
+
+- A finished turn through the two settings files as written, on port
+  11434. OpenCode's first request did reach that server and load the
+  model. No reply came back while the server was busy.
+- Either agent inside the app window. The adapters are tested against
+  the captured lines only.
+- OpenCode's `plan` agent refusing an edit. Asked to write a file, the
+  model asked a question and called no tool.
+- Whether `--safe-mode` keeps a folder's own `.qwen/settings.json` out,
+  and so whether a project can move Qwen Code's model off this Mac.
+- A project's own `opencode.json` is not read by the local-only check. It
+  can change the provider, as the test itself did to reach port 11435.
