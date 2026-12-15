@@ -4,6 +4,8 @@
 //! Every figure says where it came from: counted by this app, printed by a
 //! CLI, or typed by the person. Nothing is estimated.
 
+mod chart;
+
 use iced::alignment::Horizontal;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -11,7 +13,8 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::chat::Agent;
 use crate::shell::ledger::{self, Entry};
 use crate::shell::projects::Projects;
-use crate::shell::spend::{self, Clock, Line, Share, Span, Tally};
+use crate::shell::spend::{self, Clock, Day, Line, Share, Span, Tally};
+use crate::style::chart::{self as marks, End, Series};
 use crate::style::{self, size, space};
 
 use super::Message;
@@ -23,6 +26,8 @@ pub const ENV_NOW: &str = "KRANG_USAGE_NOW";
 #[derive(Debug, Clone)]
 pub enum UsageMessage {
     Span(Span),
+    /// Show or hide the numbers under the daily chart.
+    DailyNumbers(bool),
 }
 
 pub struct UsagePane {
@@ -30,6 +35,9 @@ pub struct UsagePane {
     projects: Vec<String>,
     clock: Clock,
     span: Span,
+    /// None shows the daily numbers for a week or less and hides them for
+    /// 30 days, until the person chooses.
+    daily_numbers: Option<bool>,
     figures: Figures,
 }
 
@@ -42,6 +50,7 @@ struct Figures {
     projects: Vec<Line>,
     share: Share,
     hours: Vec<(usize, u64)>,
+    days: Vec<Day>,
 }
 
 impl Default for UsagePane {
@@ -51,6 +60,7 @@ impl Default for UsagePane {
             projects: Vec::new(),
             clock: clock(),
             span: Span::default(),
+            daily_numbers: None,
             figures: Figures::default(),
         };
         pane.refresh();
@@ -101,6 +111,7 @@ impl UsagePane {
             projects: spend::by_project(&chosen, &self.projects),
             share: spend::local_share(&chosen),
             hours: spend::busiest_hours(&chosen, self.clock),
+            days: spend::by_day(&self.entries, self.clock, Span::Month.days()),
         };
     }
 
@@ -110,6 +121,7 @@ impl UsagePane {
                 self.span = span;
                 self.recount();
             }
+            UsageMessage::DailyNumbers(shown) => self.daily_numbers = Some(shown),
         }
         Task::none()
     }
@@ -179,9 +191,12 @@ impl UsagePane {
 
     /// One bar and one table row for each line, longest first.
     fn breakdown<'a>(title: &'a str, first: &'a str, lines: &'a [Line]) -> Element<'a, Message> {
-        let names = [first, "Tokens", "Turns", "In", "Out", "Printed cost"];
+        let most = lines.iter().map(|line| line.tally.tokens()).max();
+        let names = [first, "", "Tokens", "Turns", "In", "Out", "Printed cost"];
         let mut table = column![cells(names.map(meta))].spacing(space::S);
         for line in lines {
+            let slot = line.agent.and_then(slot_of);
+            let series = slot.map_or(Series::Plain, Series::Agent);
             // A model belongs to an agent, so its row names both.
             let agent = line.agent.map(Agent::label);
             let name = match agent.filter(|agent| *agent != line.name) {
@@ -191,7 +206,11 @@ impl UsagePane {
             let tally = line.tally;
             let cost = tally.cost.map(|cost| money(Some(cost)));
             table = table.push(cells([
-                label(name).into(),
+                row![swatch(series), label(name)]
+                    .spacing(space::M)
+                    .align_y(Alignment::Center)
+                    .into(),
+                chart::bar(series, tally.tokens(), most.unwrap_or(0)),
                 number(thousands(tally.tokens())),
                 number(thousands(tally.turns)),
                 number(thousands(tally.input)),
@@ -205,6 +224,37 @@ impl UsagePane {
             .into()
     }
 
+    fn share(&self) -> Element<'_, Message> {
+        let share = self.figures.share;
+        let line = |name: &'static str, local: u64, all: u64| -> Element<'_, Message> {
+            let words = format!(
+                "{name}: {} on this Mac, {} hosted ({} on this Mac)",
+                thousands(local),
+                thousands(all - local),
+                percent(local, all)
+            );
+            column![chart::split(local, all), meta(words)]
+                .spacing(space::XS)
+                .into()
+        };
+        let key = row![
+            swatch(Series::Local),
+            meta("On this Mac"),
+            swatch(Series::Plain),
+            meta("Hosted"),
+        ]
+        .spacing(space::M)
+        .align_y(Alignment::Center);
+        column![
+            heading("Local and hosted", "counted by this app"),
+            key,
+            line("Turns", share.local_turns, share.turns),
+            line("Tokens", share.local_tokens, share.tokens),
+        ]
+        .spacing(space::M)
+        .into()
+    }
+
     pub fn view(&self, id: u64) -> Element<'_, Message> {
         let mut body = column![self.head(id)].spacing(space::HUGE);
         if self.entries.is_empty() {
@@ -214,8 +264,11 @@ impl UsagePane {
                     .style(style::muted),
             );
         } else {
+            let shown = self.daily_numbers.unwrap_or(self.span.days() <= 7);
             let figures = &self.figures;
-            body = body.push(self.tiles());
+            body = body
+                .push(self.tiles())
+                .push(chart::daily(id, &figures.days, self.span, shown));
             if figures.total.turns == 0 {
                 let window = self.span.label();
                 body = body.push(meta(format!("No turns in this window: {window}.")));
@@ -227,7 +280,8 @@ impl UsagePane {
                         "Model the chat asked for",
                         &figures.models,
                     ))
-                    .push(Self::breakdown("By project", "Project", &figures.projects));
+                    .push(Self::breakdown("By project", "Project", &figures.projects))
+                    .push(self.share());
             }
         }
         scrollable(
@@ -239,6 +293,10 @@ impl UsagePane {
         .height(Length::Fill)
         .into()
     }
+}
+
+fn slot_of(agent: Agent) -> Option<usize> {
+    Agent::ALL.iter().position(|known| *known == agent)
 }
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -263,6 +321,10 @@ fn heading<'a>(title: &'a str, source: &'a str) -> Element<'a, Message> {
         .spacing(space::L)
         .align_y(Alignment::End)
         .into()
+}
+
+fn swatch<'a>(series: Series) -> Element<'a, Message> {
+    marks::mark(series, marks::SWATCH, marks::SWATCH, End::All)
 }
 
 fn tile<'a>(name: &'a str, value: String, source: String) -> Element<'a, Message> {
@@ -347,5 +409,6 @@ mod tests {
         assert_eq!(percent(0, 0), "-");
         assert_eq!(count(1, "turn"), "1 turn");
         assert_eq!(count(1200, "turn"), "1,200 turns");
+        assert_eq!(slot_of(Agent::Codex), Some(1));
     }
 }
