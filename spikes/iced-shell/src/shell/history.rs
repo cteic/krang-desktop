@@ -18,7 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::layout::{PaneKind, PaneSpec};
 use super::ledger::now_seconds;
+use super::projects::name_of;
 use crate::chat::transcript::{Item, Transcript};
 use crate::chat::{Agent, Mode};
 
@@ -67,6 +69,66 @@ pub struct Saved {
     pub turns: usize,
     #[serde(default)]
     pub transcript: Transcript,
+}
+
+impl Saved {
+    /// A chat pane as a conversation to save. `name` is the pane's own
+    /// title when the person gave it one. `project` is the tab's project,
+    /// as a folder or just its name. Not a chat pane: none.
+    pub fn of(
+        id: &str,
+        pane: &PaneSpec,
+        project: Option<&str>,
+        local_only: bool,
+        now: u64,
+    ) -> Option<Self> {
+        let PaneKind::Chat {
+            agent,
+            directory,
+            mode,
+            trusted,
+            transcript,
+            model,
+        } = &pane.kind
+        else {
+            return None;
+        };
+        let name = pane.title.as_deref().map(str::trim).unwrap_or_default();
+        Some(Self {
+            id: id.to_string(),
+            title: title_of(transcript, Some(name)),
+            named: !name.is_empty(),
+            agent: *agent,
+            model: model.clone(),
+            directory: directory.clone(),
+            project: project.map(name_of),
+            mode: *mode,
+            trusted: *trusted,
+            local_only,
+            created: now,
+            updated: now,
+            turns: turns(transcript),
+            transcript: transcript.clone(),
+        })
+    }
+
+    /// The pane that carries the conversation on. The transcript keeps the
+    /// provider's session id, so the next message resumes that session.
+    /// The caller must still read `local_only` and keep the pane off
+    /// hosted agents when it is set.
+    pub fn pane(&self) -> PaneSpec {
+        PaneSpec {
+            title: self.named.then(|| self.title.clone()),
+            kind: PaneKind::Chat {
+                agent: self.agent,
+                directory: self.directory.clone(),
+                mode: self.mode,
+                trusted: self.trusted,
+                transcript: self.transcript.clone().restored(),
+                model: self.model.clone(),
+            },
+        }
+    }
 }
 
 /// How many messages the person sent.
@@ -229,6 +291,7 @@ pub fn save(dir: &Path, saved: &Saved) -> std::io::Result<Option<Saved>> {
 mod tests {
     use super::*;
     use crate::chat::event::{AgentEvent, Usage};
+    use crate::chat::transcript::Status;
 
     /// A folder of its own for one test.
     pub(super) fn temp(name: &str) -> PathBuf {
@@ -371,5 +434,105 @@ mod tests {
         assert!(save(&dir, &later).is_ok());
         assert_eq!(load(&dir, "c-1").map(|saved| saved.updated), Some(200));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_chat_closed_mid_turn_keeps_the_partial_reply_marked_stopped() {
+        let dir = temp("mid-turn");
+        let mut running = chat("c-1", "first", 100);
+        running.transcript.send("write a long answer".into());
+        running
+            .transcript
+            .apply(AgentEvent::TextDelta("Half of the ans".into()));
+        assert_eq!(running.transcript.status, Status::Running);
+        assert!(save(&dir, &running).is_ok());
+        // The pane's own transcript is untouched: its run goes on.
+        assert_eq!(running.transcript.status, Status::Running);
+        let back = load(&dir, "c-1").unwrap_or_default();
+        assert_eq!(back.transcript.status, Status::Idle);
+        assert_eq!(
+            back.transcript.items.last(),
+            Some(&Item::Assistant {
+                text: "Half of the ans".into(),
+                streaming: false,
+                unconfirmed: false,
+                stopped: true,
+            })
+        );
+        assert_eq!(back.transcript.session_id.as_deref(), Some("s-1"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_sensitive_chat_stays_marked_local_only() {
+        let dir = temp("local-only");
+        let mut sensitive = chat("c-1", "the private issue", 100);
+        sensitive.agent = Agent::Qwen;
+        sensitive.local_only = true;
+        assert!(save(&dir, &sensitive).is_ok());
+        assert!(save(&dir, &chat("c-2", "an open issue", 100)).is_ok());
+        let back = load(&dir, "c-1").unwrap_or_default();
+        assert!(back.local_only);
+        assert!(back.agent.runs_locally());
+        assert_eq!(load(&dir, "c-2").map(|saved| saved.local_only), Some(false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_older_file_with_fields_missing_still_loads() {
+        let dir = temp("older");
+        let _ = std::fs::create_dir_all(chats_dir(&dir));
+        let older = r#"{"id":"c-1","transcript":{"items":[{"kind":"user","text":"hi"},
+            {"kind":"assistant","text":"hello"}],"session_id":null,"status":"running"},
+            "a_field_from_the_future":1}"#;
+        let _ = std::fs::write(chat_file(&dir, "c-1"), older);
+        let back = load(&dir, "c-1").unwrap_or_else(|| panic!("the older file loads"));
+        assert_eq!(back.agent, Agent::Claude);
+        assert_eq!(back.mode, Mode::ReadOnly);
+        assert_eq!(
+            (back.created, back.local_only, back.named),
+            (0, false, false)
+        );
+        assert_eq!(back.transcript.status, Status::Idle);
+        // Junk is no conversation.
+        let _ = std::fs::write(chat_file(&dir, "c-2"), "{not json");
+        assert_eq!(load(&dir, "c-2"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_pane_becomes_a_conversation_and_comes_back_as_a_pane() {
+        let pane = PaneSpec {
+            title: None,
+            kind: PaneKind::Chat {
+                agent: Agent::Codex,
+                directory: Some("/Users/demo/src/tonnta/api".into()),
+                mode: Mode::Edit,
+                trusted: true,
+                transcript: said("Tidy the importer", "Done."),
+                model: Some("gpt-x".into()),
+            },
+        };
+        let project = Some("/Users/demo/src/tonnta");
+        let saved = Saved::of("c-1", &pane, project, true, 50).unwrap_or_default();
+        assert_eq!(saved.title, "Tidy the importer");
+        assert_eq!(saved.project.as_deref(), Some("tonnta"));
+        assert_eq!((saved.created, saved.turns, saved.named), (50, 1, false));
+        assert!(saved.local_only);
+        assert_eq!(saved.pane(), pane);
+
+        let named = PaneSpec {
+            title: Some("Importer".into()),
+            ..pane.clone()
+        };
+        let saved = Saved::of("c-1", &named, None, false, 50).unwrap_or_default();
+        assert_eq!((saved.title.as_str(), saved.named), ("Importer", true));
+        assert_eq!(saved.pane(), named);
+
+        let web = PaneSpec {
+            title: None,
+            kind: PaneKind::Usage,
+        };
+        assert_eq!(Saved::of("c-1", &web, None, false, 50), None);
     }
 }
