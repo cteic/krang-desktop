@@ -354,3 +354,182 @@ impl App {
         Task::batch(tasks)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use iced_test::simulator;
+
+    use super::*;
+    use crate::app::shortcuts::Action;
+    use crate::chat::Agent;
+    use crate::shell::worklog::Log;
+    use crate::shell::worklog::session::What;
+
+    /// 09:00 UTC on Monday 2 March 2026.
+    const MONDAY: u64 = 1_772_442_000;
+
+    /// A timer on a new folder, 48 seconds into the break after a
+    /// Pomodoro, as the picture scene makes it.
+    fn on_break(name: &str, settings: &str) -> Breaks {
+        let dir = std::env::temp_dir().join(format!("krang-breaks-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.toml"), settings).unwrap();
+        let mut breaks = Breaks::open(Some(dir), Zone::fixed("UTC", 0), Some(MONDAY));
+        assert!(breaks.every().is_none() && !breaks.blocking());
+        let notices = breaks.update(BreakMessage::Show);
+        assert_eq!(notices, [(Notice::WorkDone, Mode::Pomodoro)]);
+        breaks
+    }
+
+    fn shows(breaks: &Breaks, live: &[Live], words: &str) -> bool {
+        let cover = breaks.overlay(live).expect("no cover is up");
+        simulator(cover).find(words).is_ok()
+    }
+
+    fn click(breaks: &mut Breaks, words: &str) -> usize {
+        let mut ui = simulator(breaks.overlay(&[]).expect("no cover is up"));
+        assert!(ui.click(words).is_ok(), "nothing to click reads {words:?}");
+        let sent: Vec<Message> = ui.into_messages().collect();
+        for message in &sent {
+            if let Message::Break(message) = message {
+                breaks.update(message.clone());
+            }
+        }
+        sent.len()
+    }
+
+    fn kept(breaks: &Breaks) -> Vec<What> {
+        let (rests, _) = session::rests(breaks.dir.as_deref().unwrap());
+        rests.iter().map(|rest| rest.what).collect()
+    }
+
+    fn chat(state: LiveState) -> Live {
+        Live {
+            project: None,
+            title: String::from("Check the import"),
+            agent: Agent::Claude,
+            state,
+        }
+    }
+
+    #[test]
+    fn the_cover_counts_down_names_the_agents_and_holds_the_apps_keys() {
+        let breaks = on_break("cover", "");
+        assert!(breaks.blocking());
+        assert_eq!(breaks.every(), Some(Duration::from_secs(1)));
+        assert!(shows(&breaks, &[], "04:12"));
+        assert!(shows(
+            &breaks,
+            &[],
+            "Pomodoro break on No project, until 09:04. Look away from the screen."
+        ));
+        assert!(shows(&breaks, &[], "No agent is running."));
+        let live = [
+            chat(LiveState::Running),
+            chat(LiveState::Running),
+            chat(LiveState::Waiting),
+            chat(LiveState::Failed),
+        ];
+        assert!(shows(
+            &breaks,
+            &live,
+            "2 agents are still running. 1 agent waits for you: nothing answers until the break ends."
+        ));
+
+        // Keys and commands are held. What agents and timers send is not.
+        assert!(breaks.holds(&Message::Shortcut(Action::Palette)));
+        assert!(breaks.holds(&Message::Step(1)));
+        assert!(breaks.holds(&Message::Terminal(1, Input::Bytes(vec![b'x']))));
+        let size = crate::term::session::GridSize {
+            columns: 80,
+            lines: 24,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        assert!(!breaks.holds(&Message::Terminal(1, Input::Resize(size))));
+        assert!(!breaks.holds(&Message::WorklogTick));
+        assert!(!breaks.holds(&Message::Break(BreakMessage::Tick)));
+        assert!(!breaks.holds(&Message::WindowFocus(true)));
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_skip_and_a_postponement_lift_the_cover_and_are_kept() {
+        let mut breaks = on_break("skip", "");
+        assert_eq!(click(&mut breaks, "Skip (3 left today)"), 1);
+        assert!(breaks.overlay(&[]).is_none() && !breaks.blocking());
+        assert_eq!(breaks.every(), Some(Duration::from_secs(5)));
+        assert!(!breaks.holds(&Message::Shortcut(Action::Palette)));
+
+        // The next Pomodoro runs out, and its break is postponed once.
+        breaks.fixed = Some(MONDAY + 1500);
+        assert_eq!(breaks.update(BreakMessage::Tick).len(), 1);
+        assert!(shows(&breaks, &[], "Skip (2 left today)"));
+        assert_eq!(click(&mut breaks, "Postpone 5 min"), 1);
+        breaks.fixed = Some(MONDAY + 1800);
+        breaks.update(BreakMessage::Tick);
+        assert!(shows(&breaks, &[], "Postponed once already"));
+        assert_eq!(click(&mut breaks, "Postponed once already"), 0);
+        assert_eq!(kept(&breaks), [What::Skipped, What::Postponed]);
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn the_emergency_exit_needs_its_word_and_always_works() {
+        let mut breaks = on_break("exit", "[breaks]\nskips_a_day = 0\n");
+        assert!(shows(&breaks, &[], "No skips left today"));
+        assert_eq!(click(&mut breaks, "No skips left today"), 0);
+        // Enter with the wrong word does nothing.
+        breaks.update(BreakMessage::Typed(String::from("exi")));
+        breaks.update(BreakMessage::Exit);
+        assert!(breaks.blocking());
+        breaks.update(BreakMessage::Typed(String::from(" Exit ")));
+        breaks.update(BreakMessage::Exit);
+        assert!(!breaks.blocking() && breaks.every().is_none());
+        assert_eq!(kept(&breaks), [What::Aborted]);
+        // The 25 minutes before the break are one entry.
+        let log = Log::read(breaks.dir.as_deref().unwrap());
+        let lengths: Vec<u64> = log.entries().map(|entry| entry.seconds(0)).collect();
+        assert_eq!(lengths, [1500]);
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_break_ends_by_itself_and_no_cover_is_drawn_when_it_is_switched_off() {
+        let mut breaks = on_break("off", "[breaks]\noverlay = false\n");
+        assert!(!breaks.blocking() && breaks.overlay(&[]).is_none());
+        assert!(!breaks.holds(&Message::Shortcut(Action::Palette)));
+        assert_eq!(
+            breaks.every(),
+            Some(Duration::from_secs(1)),
+            "it still ends"
+        );
+        breaks.fixed = Some(MONDAY + 100);
+        assert!(breaks.update(BreakMessage::Tick).is_empty());
+        breaks.fixed = Some(MONDAY + 252);
+        let notices = breaks.update(BreakMessage::Tick);
+        assert_eq!(notices, [(Notice::BreakDone, Mode::Pomodoro)]);
+        assert_eq!(kept(&breaks), [What::Taken]);
+        let _ = std::fs::remove_dir_all(breaks.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_notice_says_when_nothing_enforces_the_break() {
+        let (title, body) = words(Notice::WorkDone, Mode::Deep, true);
+        assert_eq!(
+            (title.as_str(), body.as_str()),
+            ("Deep work finished", "Take a 20 min break.")
+        );
+        let (_, body) = words(Notice::WorkDone, Mode::Pomodoro, false);
+        assert_eq!(
+            body,
+            "Take a 5 min break. Nothing enforces it: the cover is off."
+        );
+        assert_eq!(words(Notice::BreakDone, Mode::Deep, true).0, "Break over");
+        assert_eq!(
+            agents_line((1, 2)),
+            "1 agent is still running. 2 agents wait for you: nothing answers until the break ends."
+        );
+    }
+}
