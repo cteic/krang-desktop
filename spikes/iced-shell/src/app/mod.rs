@@ -9,6 +9,7 @@ mod files;
 mod palette;
 mod probe;
 mod projects;
+mod reviews;
 mod scroll;
 pub mod selftest;
 mod shortcuts;
@@ -56,6 +57,7 @@ use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
 use projects::{ProjectMessage, Switcher};
+use reviews::{ReviewsMessage, ReviewsPane};
 use shortcuts::Action;
 use terminal::TerminalPane;
 use tool::{Tool, ToolCall};
@@ -86,6 +88,7 @@ pub enum Message {
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
+    Reviews(u64, ReviewsMessage),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -141,6 +144,7 @@ enum Body {
     Worklog(Box<worklog::WorklogPane>),
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
+    Reviews(Box<ReviewsPane>),
 }
 
 struct Pane {
@@ -445,6 +449,7 @@ impl App {
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
             NewPane::Dashboard => PaneKind::Dashboard,
+            NewPane::Reviews => PaneKind::Reviews,
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -479,6 +484,8 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
+            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
+            Body::Reviews(_) => None,
         }
     }
 
@@ -546,6 +553,11 @@ impl App {
                 let (pane, load) = DashboardPane::new(id);
                 task = load;
                 Body::Dashboard(Box::new(pane))
+            }
+            PaneKind::Reviews => {
+                let (pane, load) = ReviewsPane::new(id, self.review_folders());
+                task = load;
+                Body::Reviews(Box::new(pane))
             }
             PaneKind::Work {
                 directory,
@@ -690,6 +702,7 @@ impl App {
             Body::Usage(_) => PaneKind::Usage,
             Body::Worklog(_) => PaneKind::Worklog,
             Body::Dashboard(_) => PaneKind::Dashboard,
+            Body::Reviews(_) => PaneKind::Reviews,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -821,6 +834,7 @@ impl App {
             Body::Worklog(_) => String::from("worklog"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
+            Body::Reviews(_) => String::from("reviews"),
         })
     }
 
@@ -1367,6 +1381,8 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
+                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
+                Body::Reviews(_) => {}
             }
         }
     }
@@ -1400,6 +1416,7 @@ impl App {
                             Body::Worklog(_) => "worklog",
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
+                            Body::Reviews(_) => "reviews",
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
@@ -1687,6 +1704,7 @@ impl App {
             Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
+            Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             _ => None,
         }
     }
@@ -2336,6 +2354,7 @@ impl App {
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
+            Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => self.window_focused = focused,
@@ -3032,6 +3051,11 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
+            Body::Reviews(reviews) => (
+                "Reviews",
+                String::from("local branches and pull requests"),
+                reviews.status_note(),
+            ),
             Body::Dashboard(dashboard) => {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
@@ -3514,6 +3538,7 @@ impl App {
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
+                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
@@ -3712,12 +3737,18 @@ pub enum Pinned {
 
 impl Pinned {
     const ALL: [Pinned; 3] = [Pinned::Dashboard, Pinned::Usage, Pinned::Worklog];
+    Reviews,
+}
+
+impl Pinned {
+    const ALL: [Pinned; 3] = [Pinned::Dashboard, Pinned::Usage, Pinned::Reviews];
 
     fn label(self) -> &'static str {
         match self {
             Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
             Pinned::Worklog => "Worklog",
+            Pinned::Reviews => "Reviews",
         }
     }
 
@@ -3726,6 +3757,7 @@ impl Pinned {
             Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
             Pinned::Worklog => PaneKind::Worklog,
+            Pinned::Reviews => PaneKind::Reviews,
         }
     }
 }

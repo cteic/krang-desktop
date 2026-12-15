@@ -75,6 +75,8 @@ pub enum PaneKind {
     Usage,
     /// The hours worked on each project, and the day's calendar.
     Worklog,
+    /// Local branches and open pull requests, for review.
+    Reviews,
     /// A project's Krang Work issues.
     Work {
         #[serde(default)]
@@ -187,6 +189,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
         },
         "usage" => PaneKind::Usage,
         "worklog" => PaneKind::Worklog,
+        "reviews" => PaneKind::Reviews,
         "dashboard" => PaneKind::Dashboard,
         "work" => PaneKind::Work {
             directory: text(table, "directory"),
@@ -396,6 +399,7 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         }
         PaneKind::Usage => set("type", Some("usage")),
         PaneKind::Worklog => set("type", Some("worklog")),
+        PaneKind::Reviews => set("type", Some("reviews")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
         PaneKind::Work { directory, .. } => {
             set("type", Some("work"));
