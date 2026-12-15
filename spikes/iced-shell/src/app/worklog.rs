@@ -10,7 +10,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
-use crate::shell::worklog::totals::{self, Totals, project_name, spell};
+use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
 use crate::shell::worklog::zone::{Zone, clock_text};
 use crate::shell::worklog::{Log, Record};
 use crate::style::{self, size, space};
@@ -44,6 +44,7 @@ pub struct WorklogPane {
     /// Why the last change was not made.
     problem: Option<String>,
     totals: Totals,
+    agents: Vec<AgentWork>,
 }
 
 impl Default for WorklogPane {
@@ -64,6 +65,7 @@ impl WorklogPane {
             project: String::new(),
             problem: None,
             totals: Totals::default(),
+            agents: Vec::new(),
         };
         pane.refresh();
         pane
@@ -84,6 +86,9 @@ impl WorklogPane {
             self.project = self.projects.first().cloned().unwrap_or_default();
         }
         self.totals = totals::totals(&self.log, &self.zone, self.now);
+        let turns = dir.map(ledger::read).unwrap_or_default();
+        let today = self.zone.day(self.now as i64);
+        self.agents = totals::agent_work(&turns, &self.projects, &self.zone, today);
     }
 
     /// Writes a change to the worklog, or says why it was not made.
@@ -191,12 +196,65 @@ impl WorklogPane {
         timer.spacing(space::M).into()
     }
 
+    fn hours(&self) -> Element<'_, Message> {
+        let totals = &self.totals;
+        let tiles = row![
+            tile("Today", spell(totals.today)),
+            tile("This week", spell(totals.week)),
+        ]
+        .spacing(space::M);
+        let mut table = column![cells(
+            meta("Project"),
+            number_head("Today"),
+            number_head("This week")
+        )]
+        .spacing(space::S);
+        for hours in &totals.projects {
+            table = table.push(cells(
+                label(project_name(&hours.project)).into(),
+                number(spell(hours.today)),
+                number(spell(hours.week)),
+            ));
+        }
+        let source = "your entries and the timer, weeks from Monday";
+        let mut hours = column![heading("Hours", source), tiles].spacing(space::M);
+        if !totals.projects.is_empty() {
+            hours = hours.push(table);
+        }
+        hours.into()
+    }
+
+    /// What the agents did today. It is a count of turns: the ledger does
+    /// not say how long a turn ran.
+    fn agents(&self) -> Element<'_, Message> {
+        let source = "turns counted from the token ledger, never added to your hours";
+        let mut agents = column![heading("Agents today", source)].spacing(space::S);
+        for work in &self.agents {
+            let (first, last) = (work.first as i64, work.last as i64);
+            let span = if first == last {
+                format!("at {}", clock_text(self.zone.wall(first)))
+            } else {
+                let (first, last) = (self.zone.wall(first), self.zone.wall(last));
+                format!("between {} and {}", clock_text(first), clock_text(last))
+            };
+            let turns = if work.turns == 1 { "turn" } else { "turns" };
+            agents = agents.push(label(format!(
+                "{}: {} {turns} ended {span}",
+                work.project, work.turns
+            )));
+        }
+        agents.into()
+    }
+
     pub fn scroll_id(id: u64) -> iced::widget::Id {
         iced::widget::Id::from(format!("worklog-{id}"))
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        let body = column![self.timer(id)].spacing(space::HUGE);
+        let mut body = column![self.timer(id), self.hours()].spacing(space::HUGE);
+        if !self.agents.is_empty() {
+            body = body.push(self.agents());
+        }
         scrollable(
             container(body)
                 .width(Length::Fill)
@@ -231,6 +289,45 @@ fn heading<'a>(title: &'a str, source: &'a str) -> Element<'a, Message> {
         .spacing(space::L)
         .align_y(Alignment::End)
         .into()
+}
+
+fn tile<'a>(name: &'a str, value: String) -> Element<'a, Message> {
+    let words = column![meta(name), text(value).size(size::SUBTITLE)];
+    container(words.spacing(space::XS))
+        .padding(Padding::from([space::L, space::XL]))
+        .width(Length::Fill)
+        .style(style::well(true))
+        .into()
+}
+
+fn number_head<'a>(name: &'a str) -> Element<'a, Message> {
+    container(meta(name))
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .into()
+}
+
+fn number<'a>(words: String) -> Element<'a, Message> {
+    label(words)
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .into()
+}
+
+/// A table row: a wide name, then two figures.
+fn cells<'a>(
+    name: Element<'a, Message>,
+    today: Element<'a, Message>,
+    week: Element<'a, Message>,
+) -> Element<'a, Message> {
+    row![
+        container(name).width(Length::FillPortion(3)),
+        container(today).width(Length::FillPortion(1)),
+        container(week).width(Length::FillPortion(1)),
+    ]
+    .spacing(space::L)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// These tests lay the pane out without a window, with iced's own test
@@ -314,5 +411,25 @@ pub(super) mod tests {
         assert!(shows(&pane, "Start"), "no timer is shown as running");
         let _ = pane.update(WorklogMessage::Tick);
         assert!(pane.problem.is_some(), "a tick does not hide the problem");
+    }
+
+    #[test]
+    fn agent_turns_are_listed_apart_from_the_hours() {
+        let pane = pane("agents");
+        let dir = pane.dir.clone().unwrap();
+        let turn = |at: u64| {
+            format!(
+                "{{\"at\":{at},\"agent\":\"claude\",\"directory\":\"/Users/demo/src/demo-api\",\"usage\":{{}}}}\n"
+            )
+        };
+        let ledger = [turn(MONDAY - 3600), turn(MONDAY - 900)].concat();
+        std::fs::write(ledger::ledger_file(&dir), ledger).unwrap();
+        let pane = WorklogPane::open(Some(dir.clone()), Zone::fixed("UTC", 0), Some(MONDAY));
+        assert!(shows(
+            &pane,
+            "demo-api: 2 turns ended between 08:00 and 08:45"
+        ));
+        assert_eq!(pane.totals.today, 0, "turns are not hours");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
