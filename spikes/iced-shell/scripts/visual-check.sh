@@ -1,0 +1,89 @@
+#!/bin/sh
+# Visual regression check: draws a fixed set of screens with made-up data
+# and compares each with the picture kept in tests/visual.
+#
+#   scripts/visual-check.sh [binary]            compare, exit 1 on a change
+#   scripts/visual-check.sh --update [binary]   keep the new pictures
+#
+# The app draws its own window to a file, so this needs a GUI session but
+# no screen recording permission. A failed scene leaves its new picture in
+# target/visual for a person to look at.
+set -eu
+cd "$(dirname "$0")/.."
+
+update=no
+if [ "${1:-}" = "--update" ]; then update=yes; shift; fi
+bin=${1:-target/release/krang-shell}
+[ -x "$bin" ] || { echo "no binary at $bin: run cargo build --release" >&2; exit 2; }
+bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+
+golden=tests/visual
+fresh=target/visual
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+rm -rf "$fresh"
+mkdir -p "$golden" "$fresh" "$work/home/src/demo-api/.git" "$work/home/src/tide-times/.git"
+: > "$work/home/.zshrc"
+
+export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
+export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
+export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
+for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN LOCAL; do
+  export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
+done
+
+cat > "$work/chat.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "chat"
+type = "chat"
+agent = "claude"
+directory = "$HOME/src/demo-api"
+TOML
+cat > "$work/work.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "work"
+type = "work"
+directory = "$HOME/src/demo-api"
+TOML
+
+failed=0
+# scene <name> <layout> <seconds> [NAME=value ...]
+scene() {
+  name=$1 layout=$2 seconds=$3
+  shift 3
+  for theme in dark light; do
+    shot="$fresh/$name-$theme.bmp"
+    env "$@" KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-$name-$theme" \
+      KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS="$seconds" KRANG_SELFTEST_SHOT="$shot" \
+      perl -e 'alarm 60; exec @ARGV' "$bin" --layout "$work/$layout.toml" >/dev/null 2>&1 || true
+    if [ ! -s "$shot" ]; then
+      echo "FAIL $name-$theme: the app drew no picture"
+      failed=1
+    elif [ $update = yes ]; then
+      sips -s format png "$shot" --out "$golden/$name-$theme.png" >/dev/null
+      echo "kept $name-$theme"
+    elif [ ! -f "$golden/$name-$theme.png" ]; then
+      echo "FAIL $name-$theme: no kept picture, run with --update"
+      failed=1
+    else
+      sips -s format bmp "$golden/$name-$theme.png" --out "$work/golden.bmp" >/dev/null
+      if result=$(python3 scripts/compare-bmp.py "$work/golden.bmp" "$shot"); then
+        echo "ok   $name-$theme: $result"
+        rm -f "$shot"
+      else
+        echo "FAIL $name-$theme: $result, see $shot"
+        failed=1
+      fi
+    fi
+  done
+}
+
+scene chat-empty chat 2 KRANG_SELFTEST_PROMPTS=' '
+scene chat-turns chat 9
+scene palette chat 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=palette
+scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
+scene work-start work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+exit $failed

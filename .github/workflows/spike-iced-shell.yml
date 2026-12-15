@@ -45,6 +45,18 @@ jobs:
         run: |
           perl -e 'alarm 60; exec @ARGV' "target/release/Krang Shell.app/Contents/MacOS/krang-shell" --fresh | tee selftest.txt
           grep -q first_frame_ms selftest.txt
+      - name: Visual check
+        # Compares each screen with the picture kept in tests/visual. It
+        # reports and does not block until the runner's drawing is known to
+        # match a developer's Mac. Changed screens are uploaded below.
+        continue-on-error: true
+        run: scripts/visual-check.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: visual-check
+          path: spikes/iced-shell/target/visual
+          if-no-files-found: ignore
       - name: Zip the app
         run: ditto -c -k --keepParent "target/release/Krang Shell.app" krang-shell-macos.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

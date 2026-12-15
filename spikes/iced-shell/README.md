@@ -346,6 +346,22 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## Checking the look
+
+`scripts/visual-check.sh` draws six screens in dark and light with made-up
+data and compares each with the picture kept in `tests/visual`. The app
+draws its own window to a file, so the check needs a GUI session and no
+screen recording permission.
+
+- A scene fails when more than 0.5% of its pixels change by more than a
+  small step. Its new picture stays in `target/visual`.
+- After a change you meant, run `scripts/visual-check.sh --update`, look at
+  the pictures, and commit them with the change.
+- Scenes: an empty chat, a chat with a reply, code and a failure, the
+  palette, the work pane, an open issue, and a chat started from an issue.
+- Typed text in a message box is not in the app's own picture, so the
+  check does not cover it.
+
 ## The usage pane
 
 Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
