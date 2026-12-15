@@ -580,6 +580,24 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
         Message::Dashboard(0, DashboardMessage::Link(url))
     }
 
+    fn paragraph(
+        &self,
+        settings: markdown::Settings,
+        text: &markdown::Text,
+    ) -> Element<'a, Message> {
+        style::paragraph(settings, text, Self::on_link_click)
+    }
+
+    fn heading(
+        &self,
+        settings: markdown::Settings,
+        level: &'a markdown::HeadingLevel,
+        text: &'a markdown::Text,
+        index: usize,
+    ) -> Element<'a, Message> {
+        style::heading(settings, level, text, index, Self::on_link_click)
+    }
+
     fn code_block(
         &self,
         settings: markdown::Settings,
