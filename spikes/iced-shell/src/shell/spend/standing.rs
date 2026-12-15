@@ -124,6 +124,44 @@ fn words(meter: &Meter, now: u64) -> String {
     said.join(" · ")
 }
 
+/// When the newest turn that ended at a limit was, if it still counts:
+/// under [`HIT_HOLDS`] old and newer than the agent's last reading.
+fn hit_in_force(agent: Agent, reading: Option<&Reading>, hits: &[Hit], now: u64) -> Option<u64> {
+    hits.iter()
+        .filter(|hit| hit.agent == agent && hit.at <= now)
+        .map(|hit| hit.at)
+        .max()
+        .filter(|at| now - at < HIT_HOLDS)
+        .filter(|at| reading.is_none_or(|reading| reading.at < *at))
+}
+
+/// The tightest limit of a reading that has not reset since.
+fn tightest(reading: &Reading, now: u64) -> Option<&Meter> {
+    // A window that has since reset says nothing about now.
+    let live = reading
+        .meters
+        .iter()
+        .filter(|meter| reset_of(meter).is_none_or(|reset| reset > now));
+    live.max_by(|a, b| {
+        (level_of(a), tightness(a))
+            .partial_cmp(&(level_of(b), tightness(b)))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+/// When an agent that is out of allowance may work again, if its CLI
+/// printed that. None when the agent is not out, when the limit came
+/// with no reset time, and when a turn was refused since the reading:
+/// a refusal names no time.
+pub fn out_until(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64) -> Option<u64> {
+    let reading = latest(readings, agent)?;
+    if hit_in_force(agent, Some(reading), hits, now).is_some() {
+        return None;
+    }
+    let meter = tightest(reading, now).filter(|meter| level_of(meter) == Level::Out)?;
+    reset_of(meter)
+}
+
 /// What is known of one agent's allowance at `now`. `local` is whether
 /// its model runs on this machine.
 pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: bool) -> Standing {
@@ -134,14 +172,7 @@ pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: boo
         };
     }
     let reading = latest(readings, agent);
-    let hit = hits
-        .iter()
-        .filter(|hit| hit.agent == agent && hit.at <= now)
-        .map(|hit| hit.at)
-        .max()
-        .filter(|at| now - at < HIT_HOLDS)
-        .filter(|at| reading.is_none_or(|reading| reading.at < *at));
-    if let Some(at) = hit {
+    if let Some(at) = hit_in_force(agent, reading, hits, now) {
         return Standing {
             level: Level::Out,
             text: format!("A turn ended at a usage limit {} ago.", span(now - at)),
@@ -158,16 +189,7 @@ pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: boo
             text: String::from(text),
         };
     };
-    // A window that has since reset says nothing about now.
-    let live = reading
-        .meters
-        .iter()
-        .filter(|meter| reset_of(meter).is_none_or(|reset| reset > now));
-    let tightest = live.max_by(|a, b| {
-        (level_of(a), tightness(a))
-            .partial_cmp(&(level_of(b), tightness(b)))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let tightest = tightest(reading, now);
     let age = span(now.saturating_sub(reading.at));
     match tightest {
         Some(meter) => Standing {

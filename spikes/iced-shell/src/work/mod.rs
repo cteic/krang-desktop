@@ -13,6 +13,7 @@ use crate::chat::Agent;
 pub mod briefing;
 pub mod estimate;
 pub mod fit;
+pub mod plan;
 pub mod queue;
 pub mod window;
 
