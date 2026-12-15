@@ -414,6 +414,73 @@ pub fn state(path: &Path) -> Result<State, String> {
     })
 }
 
+/// Why a worktree may not be removed. Each one is work that would be lost
+/// or left where nobody looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// This many followed files have changes that are not committed.
+    Uncommitted(usize),
+    /// This many files or folders are not followed by git.
+    Untracked(usize),
+    /// This many commits are on no remote and not in the base branch.
+    Unpushed(usize),
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Uncommitted(count) => write!(
+                f,
+                "{count} changed file(s) are not committed. Commit or discard them first."
+            ),
+            Self::Untracked(count) => write!(
+                f,
+                "{count} new file(s) are not in git. Add and commit them, or delete them first."
+            ),
+            Self::Unpushed(count) => write!(
+                f,
+                "{count} commit(s) are on no remote and not merged. Push or merge the branch first."
+            ),
+        }
+    }
+}
+
+/// Whether removing a worktree in this state loses nothing. There is no
+/// way to overrule a refusal here: the person fixes the cause instead.
+pub fn may_remove(state: &State) -> Result<(), Reason> {
+    if state.dirty_files > 0 {
+        return Err(Reason::Uncommitted(state.dirty_files));
+    }
+    if state.untracked_files > 0 {
+        return Err(Reason::Untracked(state.untracked_files));
+    }
+    if state.unpushed_commits > 0 && !state.merged_into_base {
+        return Err(Reason::Unpushed(state.unpushed_commits));
+    }
+    Ok(())
+}
+
+/// Removes a session's worktree when `may_remove` allows it, and says why
+/// when it does not. The branch is kept. Git is asked plainly, so it still
+/// refuses a locked worktree or a file that changed a moment ago.
+pub fn remove(path: &Path) -> Result<(), String> {
+    let repo = main_checkout(path)?;
+    let top = git(
+        path,
+        &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+    )?;
+    if Path::new(&top) == repo {
+        return Err(format!(
+            "{top} is the project's own checkout, not a session worktree, so it is not removed"
+        ));
+    }
+    may_remove(&state(Path::new(&top))?)
+        .map_err(|reason| format!("{top} was not removed: {reason}"))?;
+    git(&repo, &["worktree", "remove", &top])
+        .map(|_| ())
+        .map_err(|error| format!("{top} was not removed: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -711,5 +778,112 @@ mod tests {
         assert!(found.merged_into_base);
         assert_eq!(found.unpushed_commits, 2);
         assert!(state(&dir).unwrap_err().contains("could not be checked"));
+    }
+
+    #[test]
+    fn only_a_worktree_with_nothing_to_lose_may_be_removed() {
+        let clean = State::default();
+        assert_eq!(may_remove(&clean), Ok(()));
+        let dirty = State {
+            dirty_files: 2,
+            untracked_files: 1,
+            ..clean.clone()
+        };
+        assert_eq!(may_remove(&dirty), Err(Reason::Uncommitted(2)));
+        let untracked = State {
+            untracked_files: 1,
+            merged_into_base: true,
+            ..clean.clone()
+        };
+        assert_eq!(may_remove(&untracked), Err(Reason::Untracked(1)));
+        let unpushed = State {
+            unpushed_commits: 3,
+            has_upstream: true,
+            ..clean.clone()
+        };
+        assert_eq!(may_remove(&unpushed), Err(Reason::Unpushed(3)));
+        let merged = State {
+            unpushed_commits: 3,
+            merged_into_base: true,
+            ..clean
+        };
+        assert_eq!(may_remove(&merged), Ok(()));
+        assert!(
+            Reason::Unpushed(3)
+                .to_string()
+                .starts_with("3 commit(s) are on no remote")
+        );
+    }
+
+    #[test]
+    fn a_dirty_worktree_is_refused_and_left_alone() {
+        let dir = scratch("dirty");
+        let plan = session(&dir);
+        std::fs::write(plan.path.join("a.txt"), "changed\n").unwrap();
+        let error = remove(&plan.path).unwrap_err();
+        assert!(
+            error.contains("1 changed file(s) are not committed"),
+            "{error}"
+        );
+        run(&plan.path, &["checkout", "-q", "a.txt"]);
+        std::fs::write(plan.path.join("new.txt"), "new\n").unwrap();
+        let error = remove(&plan.path).unwrap_err();
+        assert!(error.contains("1 new file(s) are not in git"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(plan.path.join("new.txt")).unwrap(),
+            "new\n"
+        );
+    }
+
+    #[test]
+    fn an_unpushed_commit_is_refused_and_a_pushed_one_is_not() {
+        let dir = scratch("unpushed");
+        let plan = session(&dir);
+        commit(&plan.path, "b.txt");
+        let error = remove(&plan.path).unwrap_err();
+        assert!(error.contains("1 commit(s) are on no remote"), "{error}");
+        assert!(plan.path.join("b.txt").is_file());
+        run(&plan.path, &["push", "-q", "origin", "feat/t"]);
+        remove(&plan.path).unwrap();
+        assert!(!plan.path.exists());
+        assert_eq!(list(&plan.repo).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_merged_clean_worktree_is_removed_and_its_branch_kept() {
+        let dir = scratch("merged");
+        let main = dir.join("my demo/main");
+        repo(&main);
+        let plan = plan_from(&main, "t", &Settings::default(), None).unwrap();
+        create(&plan).unwrap();
+        commit(&plan.path, "b.txt");
+        assert!(remove(&plan.path).is_err());
+        run(&main, &["merge", "-q", "feat/t"]);
+        // Asked from a folder inside it, the whole worktree goes.
+        std::fs::create_dir(plan.path.join("sub")).unwrap();
+        remove(&plan.path.join("sub")).unwrap();
+        assert!(!plan.path.exists());
+        assert_eq!(run(&main, &["branch", "--list", "feat/t"]), "feat/t");
+    }
+
+    #[test]
+    fn the_first_checkout_and_a_locked_worktree_are_never_removed() {
+        let dir = scratch("kept");
+        let plan = session(&dir);
+        let error = remove(&plan.repo).unwrap_err();
+        assert!(error.contains("is the project's own checkout"), "{error}");
+        assert!(plan.repo.join("a.txt").is_file());
+        run(
+            &plan.repo,
+            &["worktree", "lock", plan.path.to_str().unwrap()],
+        );
+        let error = remove(&plan.path).unwrap_err();
+        assert!(error.contains("locked"), "{error}");
+        assert!(plan.path.join("a.txt").is_file());
+        assert!(
+            remove(&dir)
+                .unwrap_err()
+                .contains("is not in a git repository")
+        );
     }
 }
