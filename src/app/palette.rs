@@ -31,14 +31,17 @@ pub enum Command {
     MoveTabRight,
     SaveLayout,
     OpenProject,
+    /// Choose one of the documents of the project on show.
+    OpenDocument,
     NewChat,
     /// Go to one of the tabs that are always in the rail.
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 44] = [
+pub const COMMANDS: [(Command, &str); 45] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
+    (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
@@ -52,16 +55,10 @@ pub const COMMANDS: [(Command, &str); 44] = [
         "New tab with a Markdown editor",
     ),
     (Command::NewTab(NewPane::Files), "New tab with files"),
-    OpenDocument,
-}
-
-pub const COMMANDS: [(Command, &str); 40] = [
     (
         Command::Add(NewPane::Work, false),
         "Add a work pane on the right: Krang Work issues",
     ),
-    (Command::OpenProject, "Open a project"),
-    (Command::OpenDocument, "Open a document of the project"),
     (
         Command::Add(NewPane::Terminal, false),
         "Add a terminal pane on the right",
