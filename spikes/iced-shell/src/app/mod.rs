@@ -1332,6 +1332,28 @@ impl App {
         kd::Panes { tabs }
     }
 
+    /// Hands a permission request to the chat pane that asked, where the
+    /// person answers it. A request from any other pane is refused. The
+    /// window never says yes itself.
+    fn permit(&mut self, call: ToolCall) {
+        let chat = match self.panes.get_mut(&call.request.pane) {
+            Some(Pane {
+                body: Body::Chat(chat),
+                ..
+            }) => chat,
+            _ => {
+                call.answer(kd::Verdict::deny(crate::chat::permit::NO_TURN).response());
+                return;
+            }
+        };
+        if call.lapsed {
+            chat.lapsed(&call);
+        } else if let kd::Command::Permit { tool, input, id } = call.request.command.clone() {
+            chat.ask(crate::chat::permit::Ask { tool, input, id }, call);
+        }
+        self.save();
+    }
+
     /// Does what `kd` asked. The request has already shown its pane's
     /// secret; what it names is checked again here, because the app must
     /// not trust the tool's own checks.
@@ -2182,6 +2204,9 @@ impl App {
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => self.window_focused = focused,
+            Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
+                self.permit(call);
+            }
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2438,6 +2463,10 @@ impl App {
             }
             ChatMessage::Stop => {
                 chat.stop();
+                self.save();
+            }
+            ChatMessage::Permit { number, allow } => {
+                chat.answer(number, allow);
                 self.save();
             }
             ChatMessage::ToggleMode => {
@@ -2786,7 +2815,11 @@ impl App {
                 Body::Chat(chat) => chat.activity(),
                 _ => None,
             });
-        states.max_by_key(|state| *state == style::Step::Running)
+        states.max_by_key(|state| match state {
+            style::Step::Waiting => 2,
+            style::Step::Running => 1,
+            _ => 0,
+        })
     }
 
     fn tab_label(&self, tab: &Tab) -> String {

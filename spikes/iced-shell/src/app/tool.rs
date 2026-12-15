@@ -2,14 +2,17 @@
 //! terminal pane gets, and the hand-over of a request to the window.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::chat::KdLink;
-use crate::kd::protocol::{ENV_CLI, ENV_PANE, ENV_SOCKET, ENV_TOKEN, Request, Response, pane_name};
+use crate::kd::protocol::{
+    Command, ENV_CLI, ENV_PANE, ENV_SOCKET, ENV_TOKEN, PERMIT_ANSWER_WITHIN, Request, Response,
+    Verdict, pane_name,
+};
 use crate::kd::server::{self, Scope, Tokens};
 use crate::kd::shell_env;
 
@@ -21,6 +24,9 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 pub struct ToolCall {
     pub request: Request,
     reply: Arc<Mutex<Option<SyncSender<Response>>>>,
+    /// The time to answer a permit request ran out, and the agent has
+    /// been told no. This is not a request: there is nothing to answer.
+    pub lapsed: bool,
 }
 
 impl std::fmt::Debug for ToolCall {
@@ -35,11 +41,94 @@ impl std::fmt::Debug for ToolCall {
 }
 
 impl ToolCall {
-    pub fn answer(&self, response: Response) {
-        let reply = self.reply.lock().ok().and_then(|mut reply| reply.take());
-        if let Some(reply) = reply {
-            let _ = reply.try_send(response);
+    /// Sends the answer, once. False when the wait for it had ended, or it
+    /// was answered before.
+    pub fn answer(&self, response: Response) -> bool {
+        // The send is inside the lock, so `wait` sees either the sender or
+        // the answer, never neither.
+        self.reply.lock().is_ok_and(|mut reply| {
+            reply
+                .take()
+                .is_some_and(|reply| reply.try_send(response).is_ok())
+        })
+    }
+
+    /// Whether this is the same request, not one that reads the same.
+    pub fn same(&self, other: &ToolCall) -> bool {
+        Arc::ptr_eq(&self.reply, &other.reply)
+    }
+
+    /// Waits for the window's answer. None when the time ran out: from
+    /// then on `answer` returns false, so a late yes is never taken for
+    /// one that arrived.
+    fn wait(&self, answer: &Receiver<Response>, within: Duration) -> Option<Response> {
+        if let Ok(response) = answer.recv_timeout(within) {
+            return Some(response);
         }
+        drop(self.reply.lock().ok().and_then(|mut reply| reply.take()));
+        answer.try_recv().ok()
+    }
+}
+
+#[cfg(test)]
+impl ToolCall {
+    /// A permit request from `pane`, and where its answer arrives.
+    pub fn for_test(pane: u64) -> (Self, Receiver<Response>) {
+        let (reply, answer) = sync_channel(1);
+        let request = Request {
+            v: crate::kd::protocol::VERSION,
+            pane,
+            token: String::new(),
+            command: Command::Permit {
+                tool: String::from("Bash"),
+                input: serde_json::json!({}),
+                id: String::new(),
+            },
+        };
+        let call = Self {
+            request,
+            reply: Arc::new(Mutex::new(Some(reply))),
+            lapsed: false,
+        };
+        (call, answer)
+    }
+}
+
+impl crate::chat::permit::Reply for ToolCall {
+    fn send(&self, verdict: &Verdict) -> bool {
+        self.answer(verdict.response())
+    }
+}
+
+/// Hands a request to the window and waits for the answer. A permit
+/// request waits for a person. When nobody answers in time the answer is
+/// no, and the window is told so the pane stops showing the request.
+fn ask_window(
+    calls: &UnboundedSender<ToolCall>,
+    request: Request,
+    permit_within: Duration,
+) -> Response {
+    let permit = matches!(request.command, Command::Permit { .. });
+    let (reply, answer) = sync_channel(1);
+    let call = ToolCall {
+        request,
+        reply: Arc::new(Mutex::new(Some(reply))),
+        lapsed: false,
+    };
+    if calls.send(call.clone()).is_err() {
+        return Response::err("the app is closing");
+    }
+    let within = if permit { permit_within } else { ANSWER_WITHIN };
+    match call.wait(&answer, within) {
+        Some(response) => response,
+        None if permit => {
+            let _ = calls.send(ToolCall {
+                lapsed: true,
+                ..call
+            });
+            Verdict::deny(crate::chat::permit::TOO_LATE).response()
+        }
+        None => Response::err("the app did not answer in time"),
     }
 }
 
@@ -76,17 +165,7 @@ impl Tool {
             .name(String::from("kd-socket"))
             .spawn(move || {
                 server::serve(listener, serving, move |request| {
-                    let (reply, answer) = sync_channel(1);
-                    let call = ToolCall {
-                        request,
-                        reply: Arc::new(Mutex::new(Some(reply))),
-                    };
-                    if calls.send(call).is_err() {
-                        return Response::err("the app is closing");
-                    }
-                    answer
-                        .recv_timeout(ANSWER_WITHIN)
-                        .unwrap_or_else(|_| Response::err("the app did not answer in time"))
+                    ask_window(&calls, request, PERMIT_ANSWER_WITHIN)
                 });
             })
             .map_err(|error| error.to_string())?;

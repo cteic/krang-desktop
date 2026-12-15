@@ -847,6 +847,8 @@ pub enum Step {
     Failed,
     Running,
     Quiet,
+    /// The agent has stopped to ask the person something.
+    Waiting,
 }
 
 /// The marker in front of a step: a dot, or a square for a failure, so the
@@ -862,7 +864,17 @@ pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
                 Step::Failed => (tokens.bad, radius::XS / 2.0),
                 Step::Running => (tokens.accent, radius::FULL),
                 Step::Quiet => (tokens.muted, radius::FULL),
+                Step::Waiting => (tokens.wait, radius::FULL),
             };
+            if step == Step::Waiting {
+                // A ring, so it differs from a running dot by more than
+                // colour.
+                return container::Style::default().border(
+                    border::rounded(radius)
+                        .color(color)
+                        .width(measure::DOT / 4.0),
+                );
+            }
             container::Style::default()
                 .background(color)
                 .border(border::rounded(radius))
