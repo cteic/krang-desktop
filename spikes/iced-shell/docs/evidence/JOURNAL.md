@@ -1353,6 +1353,14 @@ from one function. The dashboard lists every open chat by urgency. One
 chat can leave a note for another, and the note reaches the other agent
 only when the person presses Send on its card. Built with made-up chats
 only. No real agent was started and no real chat was read.
+## 2026-12-15: breaks, a day plan and hours beside agent run time
+
+The Worklog tab's timer took over what the menu-bar timer Tráth did:
+three modes, pause, breaks with a cover over the window, a day plan and
+an import of Tráth's sessions. A second view puts the person's hours
+beside what the agents ran. All of it was built on made-up entries, a
+made-up Tráth log and a made-up repository. The real Tráth log was never
+opened, by a test, a picture or by hand.
 
 ### Measured
 
@@ -1526,3 +1534,78 @@ Unverified, and it matters:
   `settings.toml` is not matched.
 - Summer time: the window is worked out on the wall clock, and a night
   the clocks change was not tried.
+| Library tests | 530 before, 604 after, 5 ignored as before | `cargo test --locked --offline --all-targets` |
+| `git log --since=@<seconds> --until=@<seconds>` | takes seconds since 1970 as written | a throwaway repository with commits at fixed dates |
+| A worktree's own commits | `git -C <worktree> log -g --format=%H%x09%gs HEAD` lists them as `commit:` lines | the same repository with one extra worktree |
+| The output scene's made-up repository: two commits, one in a session worktree | "2 (1 in sessions)", 2 files, "+4 -1" | read off `worklog-output-dark.png` |
+| Three made-up turns with lengths of 1260 s, 540 s and 95 s, and three older lines with none | "31 min" in all, "6 (3 with no length)" | the same picture |
+| Load average while this was built | between 45 and about 210 | `uptime`, with other streams building |
+
+### What forcing a break means here
+
+The cover is a layer over the app's own window. It holds back clicks,
+shortcuts, the palette and typing into a terminal. Agents run on, and a
+permission request waits under it. There are three ways out: 3 skips a
+day, one 5 minute postponement per break, and typing `exit`. Each is a
+line in `breaks.jsonl`.
+
+A cover over every screen was looked into and not built. iced 0.14 can
+open a window and set it always on top. Three things stopped it:
+
+- `iced::application` draws the same view in every window, so a second
+  window shows the whole app. A cover of its own needs `iced::daemon` and
+  a rewrite of the shared window code.
+- iced gives the size of a window's own screen and no list of screens.
+  The list is in AppKit, and no AppKit crate is a direct dependency.
+- Nothing here could show that such a window always lets go of the
+  keyboard. A break the person cannot leave is the one thing ruled out.
+
+This was read from the vendored iced source. No such window was opened.
+
+### The ledger line
+
+A line of `ledger.jsonl` may now hold `"seconds"`: whole seconds from the
+moment the agent's process was started for a turn to its done event.
+Older lines do not have the key and are read as "length not recorded".
+Such a turn counts as a turn and adds nothing to agent run time.
+
+### Judgement, not measured
+
+- Start and Stop do not end a break here. In Tráth they did. A break that
+  one press of Start ends is not a break.
+- An eye prompt is a notice and covers nothing. A cover every 20 minutes
+  would be skipped by habit within a day.
+- The table shows one ratio, agent run time for each hour of the person's
+  time, and rows in name order. Lines of code are shown as counts and
+  called nothing else.
+
+### Got wrong
+
+- The output rows were first ordered by hours, most first. That is a
+  ranking, which the table was meant not to be. They are in name order now.
+- The first commit of the timer was 549 changed lines, over the limit of
+  400. It was undone before anything was built on it and split in two.
+- The break's three buttons were first in the timer's own row and ran off
+  the side column, so the last could not be pressed. A pane test caught it.
+- A test wrote its expected text for a line of 30 minutes on the timeline.
+  The timeline leaves a short block's note out, so the test now reads the
+  entries list.
+
+### Unverified, and it matters
+
+- No person has sat through a break. Tests, the self-test and two pictures
+  drove the cover. Nobody has typed `exit` into a real window.
+- No notification from the timer was seen on screen. The tests check the
+  words, and the send goes through the same code as a chat's notice.
+- The cover was drawn with no agent running. The line that counts running
+  and waiting agents is checked by tests only.
+- Git was read in a window against one made-up repository of two commits.
+  A large repository's read time is not known. It runs off the window's
+  thread.
+- A session worktree that was removed takes its reflog with it, so its
+  commits fall back to "not attributed". The count of commits "in
+  sessions" is a floor.
+- A turn's length includes the CLI's start-up and any wait on a permission
+  request. It is wall clock, not model time.
+- Tráth's file layout was taken from its README and its source. The import
+  ran on a made-up file of that shape only.
