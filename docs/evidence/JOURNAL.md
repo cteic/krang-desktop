@@ -1839,3 +1839,26 @@ Found while combining:
 - Test data held two real project names. They are made up now.
 - The bundle asks macOS not to apply App Nap, which could slow the timer
   while the window is hidden. Unverified: the effect was not measured.
+
+### Measured on the finished build
+
+The Mac was quiet, with a load average of 7 before the run. The full table is in
+`2026-12-15-main-app/results.md`. The baseline is this morning's, before any
+of the day's work.
+
+| Measure | Baseline | Now |
+| ------- | -------- | --- |
+| Warm start to first frame, median of 5 | 137.5 ms | 112.7 ms |
+| Idle memory, a new window | see the baseline file | 90 MB |
+| Go to another project, median | not in that build | 5.55 ms |
+
+The start is not slower. One run each is too little to call it faster.
+
+One real Claude Code turn ran in the finished app, read only, in a made-up
+folder: "Read README.md and tell me the port in one sentence." It answered
+correctly in 3 seconds. The CLI printed 83,466 input tokens for it. Most of
+that is what the CLI loads before the question, not the question.
+
+Got wrong: a first try used `--fresh`, which opens a chat in the home folder.
+The agent looked for a README there and listed folder names. Use a layout
+file that names the folder for any real turn.
