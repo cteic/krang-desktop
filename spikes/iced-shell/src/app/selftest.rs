@@ -53,6 +53,14 @@
 //! under the folder to click in turn, a folder before what is in it; the
 //! panes of the tab are printed afterwards. `KRANG_SELFTEST_SHOW=restored`
 //! opens nothing new.
+//!
+//! `projects` prints the projects and each tab's project as they are at the
+//! start, so a second run on the same state shows what was restored. It
+//! then opens each folder in `KRANG_SELFTEST_PROJECTS` (separated by
+//! commas) as a project, makes the first a favourite, goes from project to
+//! project twenty times, and prints the time from each request to the
+//! frame that shows it. `KRANG_SELFTEST_SHOW=switcher` leaves the list of
+//! projects open.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -68,10 +76,12 @@ use super::chat::{ChatMessage, ChatPane};
 use super::editor::EditorMessage;
 use super::files::{FilesMessage, Nav};
 use super::palette::{Command, NewPane};
+use super::projects::ProjectMessage;
 use super::scroll::{Locate, Place};
 use super::shortcuts::Action as Shortcut;
 use super::terminal::TerminalPane;
 use super::{App, Body, Message, Pane};
+use crate::shell::projects::name_of;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
@@ -94,6 +104,7 @@ pub enum Plan {
     ChatScroll,
     Tabs,
     Files,
+    Projects,
 }
 
 impl Plan {
@@ -110,6 +121,7 @@ impl Plan {
             "chat-scroll" => Plan::ChatScroll,
             "tabs" => Plan::Tabs,
             "files" => Plan::Files,
+            "projects" => Plan::Projects,
             _ => return None,
         })
     }
@@ -408,6 +420,8 @@ fn run(app: &mut App, step: Step) -> Task<Message> {
             after(Duration::from_secs(seconds()), Step::Finish),
         ]),
         (Plan::Showcase, Step::Show(number)) => showcase(app, number),
+        (Plan::Projects, Step::Begin) => projects(app, 0),
+        (Plan::Projects, Step::Show(number)) => projects(app, number),
         (Plan::Files, Step::Begin) => files(app, 0),
         (Plan::Files, Step::Show(number)) => files(app, number),
         (Plan::Tabs, Step::Begin) => tabs(app, 0),
@@ -857,6 +871,83 @@ fn tabs(app: &mut App, number: u32) -> Task<Message> {
             after(Duration::from_secs(seconds()), Step::Finish)
         }
         _ => Task::none(),
+    }
+}
+
+const PROJECT_SWITCHES: u32 = 20;
+
+fn report_projects(app: &App, name: &str) {
+    let known: Vec<String> = app
+        .projects
+        .ordered()
+        .iter()
+        .map(|project| {
+            format!(
+                "{}{}",
+                project.name(),
+                if project.favourite { "*" } else { "" }
+            )
+        })
+        .collect();
+    report(name, known.join(", "));
+    let of = |tab: &super::Tab| tab.project.as_deref().map_or_else(|| "-".into(), name_of);
+    let tabs: Vec<String> = app.tabs.iter().map(of).collect();
+    report(&format!("{name}_tabs"), tabs.join(", "));
+}
+
+fn projects(app: &mut App, number: u32) -> Task<Message> {
+    let next = |delay: u64| after(Duration::from_millis(delay), Step::Show(number + 1));
+    let folders: Vec<String> = std::env::var("KRANG_SELFTEST_PROJECTS")
+        .map(|list| {
+            list.split(',')
+                .filter(|folder| !folder.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = folders.len() as u32;
+    let open = |folder: &str| Message::Project(ProjectMessage::Open(folder.to_string()));
+    if number == 0 {
+        report_projects(app, "projects_at_start");
+    }
+    match number {
+        opening if opening < count => {
+            Task::batch([Task::done(open(&folders[opening as usize])), next(300)])
+        }
+        starring if starring == count => {
+            let plain =
+                |path: &String| app.projects.get(path).is_some_and(|known| !known.favourite);
+            let first = app
+                .tabs
+                .iter()
+                .find_map(|tab| tab.project.clone())
+                .filter(plain);
+            let star = first.map(|path| Message::Project(ProjectMessage::Favourite(path)));
+            Task::batch([star.map_or_else(Task::none, Task::done), next(300)])
+        }
+        switching if switching <= count + PROJECT_SWITCHES && count > 0 => {
+            let folder = &folders[(switching % count) as usize];
+            if let Some(selftest) = app.selftest.as_mut() {
+                selftest.probe = Some(Probe {
+                    since: Instant::now(),
+                    frames: 0,
+                });
+            }
+            Task::batch([Task::done(open(folder)), next(120)])
+        }
+        _ => {
+            if let Some(selftest) = app.selftest.as_mut() {
+                report_summary("project_switch_to_frame", &mut selftest.key_times);
+            }
+            report_projects(app, "projects_at_end");
+            let show = std::env::var("KRANG_SELFTEST_SHOW").as_deref() == Ok("switcher");
+            let shown = if show {
+                Task::done(Message::Shortcut(Shortcut::Projects))
+            } else {
+                Task::none()
+            };
+            Task::batch([shown, after(Duration::from_secs(seconds()), Step::Finish)])
+        }
     }
 }
 

@@ -1,4 +1,5 @@
-//! Projects in the window: the switcher that opens one by name.
+//! Projects in the window: how the sidebar groups tabs under them, and the
+//! switcher that opens one by name.
 
 use std::path::Path;
 
@@ -10,9 +11,68 @@ use crate::vault::fuzzy;
 pub enum ProjectMessage {
     /// Go to the project's tab, opening one when it has none.
     Open(String),
+    Favourite(String),
     Query(String),
     /// Open the named project, or with none the one the switcher has chosen.
     Pick(Option<String>),
+}
+
+/// How many projects that are neither open nor favourites the sidebar lists.
+pub const RECENT: usize = 5;
+
+/// One heading in the sidebar and the tabs under it, by their place in the
+/// window's tab list. No project is the heading for tabs that have none.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Group<'a> {
+    pub project: Option<&'a str>,
+    pub tabs: Vec<usize>,
+}
+
+/// The sidebar's headings, in order: favourites, then projects by when
+/// they were last opened, then the tabs that belong to none. A project
+/// with no tab is listed while it is a favourite or one of the few most
+/// recent, so it is one click away.
+pub fn groups<'a>(projects: &'a Projects, tabs: &[Option<&'a str>]) -> Vec<Group<'a>> {
+    let of = |project: Option<&str>| -> Vec<usize> {
+        let belongs = |tab: &&Option<&str>| **tab == project;
+        let places = tabs.iter().enumerate();
+        places
+            .filter(|(_, tab)| belongs(tab))
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let mut groups = Vec::new();
+    let mut recent = 0;
+    for project in projects.ordered() {
+        let tabs = of(Some(&project.path));
+        if tabs.is_empty() && !project.favourite {
+            recent += 1;
+            if recent > RECENT {
+                continue;
+            }
+        }
+        groups.push(Group {
+            project: Some(&project.path),
+            tabs,
+        });
+    }
+    // A tab whose project was forgotten still shows under its folder.
+    for path in tabs.iter().flatten() {
+        if !groups.iter().any(|group| group.project == Some(path)) {
+            groups.push(Group {
+                project: Some(path),
+                tabs: of(Some(path)),
+            });
+        }
+    }
+    let loose = of(None);
+    if !loose.is_empty() {
+        groups.push(Group {
+            project: None,
+            tabs: loose,
+        });
+    }
+    groups
 }
 
 /// The list that opens a project: the known ones first, then the
@@ -107,6 +167,44 @@ mod tests {
             projects.open(path);
         }
         projects
+    }
+
+    #[test]
+    fn tabs_sit_under_their_project_and_the_rest_come_last() {
+        let mut projects = known(&["/src/tonnta", "/src/stackr"]);
+        projects.toggle_favourite("/src/stackr");
+        let tabs = [
+            Some("/src/tonnta"),
+            None,
+            Some("/src/gone"),
+            Some("/src/tonnta"),
+        ];
+        let shown: Vec<(Option<&str>, Vec<usize>)> = groups(&projects, &tabs)
+            .into_iter()
+            .map(|group| (group.project, group.tabs))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Some("/src/stackr"), vec![]),
+                (Some("/src/tonnta"), vec![0, 3]),
+                (Some("/src/gone"), vec![2]),
+                (None, vec![1]),
+            ]
+        );
+        assert_eq!(groups(&Projects::default(), &[]), []);
+    }
+
+    #[test]
+    fn only_a_few_closed_projects_are_listed_unless_they_are_favourites() {
+        let paths: Vec<String> = (0..RECENT + 3).map(|n| format!("/src/p{n}")).collect();
+        let mut projects = known(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(groups(&projects, &[]).len(), RECENT);
+        projects.toggle_favourite("/src/p0");
+        assert_eq!(groups(&projects, &[]).len(), RECENT + 1);
+        // An open project is always listed, however old.
+        let open = groups(&projects, &[Some("/src/p1")]);
+        assert!(open.iter().any(|group| group.tabs == [0]));
     }
 
     #[test]

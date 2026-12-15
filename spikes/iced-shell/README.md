@@ -183,6 +183,27 @@ Layouts saved from the app go in the `layouts` folder beside that file.
 A new editor pane opens the folder in `KRANG_VAULT`, or else the folder the
 app was started in.
 
+## Projects
+
+A project is a folder you work in. The rail lists each project with its
+tabs under it, then the tabs that belong to no project.
+
+| To | Do this |
+| -- | ------- |
+| Open a project | Press Cmd+Shift+O, or the **Open project** button. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click its name in the rail. A project with no tab gets one, with a chat in the project's folder. |
+| Keep a project listed | Click its star. Favourites come first, by name. |
+
+- The list offers the projects you have opened, then every git repository
+  directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
+  folders to look in.
+- A new tab or pane in a project starts in the project's folder.
+- The rail shows every project that has a tab, every favourite, and the
+  five opened most recently.
+- Opening a project closes nothing. The projects are kept in
+  `projects.json` beside the saved workspace, and each tab keeps its
+  project across a restart.
+
 ## Tabs
 
 A tab shows the title of the pane that has the keyboard until you name it.
@@ -205,6 +226,7 @@ Cmd is the Super key on Linux.
 | Keys                     | Action                                         |
 | ------------------------ | ---------------------------------------------- |
 | Cmd+T                    | New tab                                        |
+| Cmd+Shift+O              | Open a project                                 |
 | Cmd+D, Cmd+Shift+D       | Split right, split down (a new terminal)       |
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |

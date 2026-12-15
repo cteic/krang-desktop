@@ -23,6 +23,9 @@ mkdir -p "$work/home/src/demo-api/src" "$work/home/notes"
 printf '# Demo API\n\nA small service used for pictures.\n' > "$work/home/src/demo-api/README.md"
 printf 'fn main() {\n    println!("hello");\n}\n' > "$work/home/src/demo-api/src/main.rs"
 printf '# Plan\n\n- [ ] Ship the import fix\n' > "$work/home/notes/plan.md"
+for repo in demo-api tide-times ledger-app design-kit; do
+  mkdir -p "$work/home/src/$repo/.git"
+done
 
 export KRANG_QUIET=1
 export KRANG_WINDOW_SIZE=1280x800
@@ -120,6 +123,36 @@ back=$(value tabs_at_start "$work/tabs2.txt" | sed "s/ | /, /g")
 [ "$left" = "$back" ] && same="all came back" || same="DIFFERENT"
 row "Tabs after a restart" "$same" "\`KRANG_SELFTEST=tabs\` twice on one state folder; left \`$left\`, restored \`$back\`"
 
+# Going from project to project. A build from before projects existed does
+# not know the scenario and would stay open, so the run is given 20 s.
+projects="$work/home/src/demo-api,$work/home/src/tide-times,$work/home/src/ledger-app"
+projects_run() {
+  KRANG_STATE_DIR="$work/state-projects" KRANG_SELFTEST=projects KRANG_SELFTEST_SECONDS=1 \
+    KRANG_SELFTEST_PROJECTS="$projects" "$@" "$bin" > "$work/projects.txt" 2>/dev/null &
+  pid=$!
+  (sleep 20; kill "$pid" 2>/dev/null) &
+  wait "$pid" 2>/dev/null || true
+}
+projects_run env
+if grep -q '^project_switch_to_frame_median_ms' "$work/projects.txt"; then
+  row "Go to another project, request to frame (median / p99)" \
+    "$(value project_switch_to_frame_median_ms "$work/projects.txt") / $(value project_switch_to_frame_p99_ms "$work/projects.txt") ms" \
+    "\`KRANG_SELFTEST=projects\`, $(value project_switch_to_frame_count "$work/projects.txt") switches among 3 projects"
+  left=$(value projects_at_end_tabs "$work/projects.txt")
+  projects_run env
+  back=$(value projects_at_start_tabs "$work/projects.txt")
+  [ "$left" = "$back" ] && same="all came back" || same="DIFFERENT"
+  row "Each tab's project after a restart" "$same" "left \`$left\`, restored \`$back\`"
+  for theme in dark light; do
+    projects_run env KRANG_THEME=$theme KRANG_SELFTEST_SHOT="$work/projects.bmp"
+    picture "$work/projects.bmp" "$out/projects-$theme.png"
+    projects_run env KRANG_THEME=$theme KRANG_SELFTEST_SHOW=switcher KRANG_SELFTEST_SHOT="$work/switcher.bmp"
+    picture "$work/switcher.bmp" "$out/switcher-$theme.png"
+  done
+else
+  row "Go to another project" "not in this build" "\`KRANG_SELFTEST=projects\` printed nothing"
+fi
+
 # Pictures, drawn by the app itself.
 for theme in dark light; do
   KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-shot-$theme" KRANG_SELFTEST=hold KRANG_SELFTEST_SECONDS=2 \
@@ -135,5 +168,5 @@ done
 
 export HOME=$real_home
 echo >> "$results"
-echo "Pictures: \`new-window\`, \`chat\` and \`palette\`, each in dark and light." >> "$results"
+echo "Pictures, each in dark and light: $(ls "$out" | sed -n 's/-dark\.png$//p' | tr '\n' ' ')" >> "$results"
 cat "$results"

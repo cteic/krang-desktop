@@ -1309,6 +1309,10 @@ impl App {
     fn project(&mut self, message: ProjectMessage) -> Task<Message> {
         match message {
             ProjectMessage::Open(path) => return self.open_project(&path),
+            ProjectMessage::Favourite(path) => {
+                self.projects.toggle_favourite(&path);
+                self.save_projects();
+            }
             ProjectMessage::Query(query) => {
                 if let Some(switcher) = self.switcher.as_mut() {
                     switcher.query = query;
@@ -2449,14 +2453,72 @@ impl App {
             .into()
     }
 
-    /// The tabs down the left of a wide window. The shown tab lists its
-    /// panes under it.
+    /// A project's heading in the rail: its name, which goes to it, and a
+    /// star that keeps it listed.
+    fn project_heading(&self, path: &str) -> Element<'_, Message> {
+        let current = self.tab().project.as_deref() == Some(path);
+        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
+        let name = text(style::clip_end(
+            &registry::name_of(path),
+            measure::TAB_TITLE_CHARS,
+        ))
+        .size(size::LABEL)
+        .font(style::ui_strong())
+        .style(style::inherit)
+        .wrapping(text::Wrapping::None);
+        let star = text(if favourite { "★" } else { "☆" })
+            .size(size::LABEL)
+            .style(style::inherit);
+        row![
+            button(name)
+                .width(Length::Fill)
+                .padding(Padding::from([space::S, space::M]))
+                .style(style::tab(current))
+                .on_press(Message::Project(ProjectMessage::Open(path.to_string()))),
+            button(
+                container(star)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+            )
+            .width(measure::CONTROL)
+            .height(measure::CONTROL)
+            .padding(space::NONE)
+            .style(style::quiet)
+            .on_press(Message::Project(ProjectMessage::Favourite(
+                path.to_string()
+            ))),
+        ]
+        .spacing(space::XXS)
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    /// The rail down the left of a wide window: each project with its tabs
+    /// under it, then the tabs that belong to no project. The shown tab
+    /// lists its panes.
     fn rail(&self) -> Element<'_, Message> {
+        let of: Vec<Option<&str>> = self.tabs.iter().map(|tab| tab.project.as_deref()).collect();
+        let groups = projects::groups(&self.projects, &of);
+        let grouped = groups.iter().any(|group| group.project.is_some());
         let mut tabs = column![].spacing(space::XXS);
-        for (index, tab) in self.tabs.iter().enumerate() {
-            tabs = tabs.push(self.tab_button(index, tab, true));
-            if index == self.active {
-                tabs = tabs.push(self.outline());
+        for group in groups {
+            match group.project {
+                Some(path) => tabs = tabs.push(self.project_heading(path)),
+                None if grouped => {
+                    tabs = tabs.push(
+                        container(text("No project").size(size::META).style(style::muted))
+                            .padding(Padding::from([space::S, space::M]).top(space::L)),
+                    );
+                }
+                None => {}
+            }
+            let indent = if grouped { space::L } else { space::NONE };
+            for index in group.tabs {
+                let mut under = column![self.tab_button(index, &self.tabs[index], true)];
+                if index == self.active {
+                    under = under.push(self.outline());
+                }
+                tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
             }
         }
         tabs = tabs.push(
@@ -2466,12 +2528,27 @@ impl App {
                 .style(style::tab(false))
                 .on_press(Message::Shortcut(Action::NewTab)),
         );
+        let open = button(
+            row![
+                text("Open project")
+                    .size(size::BODY)
+                    .font(style::ui_strong())
+                    .style(style::inherit),
+                Space::new().width(Length::Fill),
+                style::keys("Cmd+Shift+O"),
+            ]
+            .align_y(iced::Alignment::Center),
+        )
+        .padding(Padding::from([space::M, space::L]))
+        .style(style::secondary)
+        .on_press(Message::Shortcut(Action::Projects));
         column![
             scrollable(tabs)
                 .direction(style::scroll_direction())
                 .style(style::scrollbar)
                 .height(Length::Fill),
             self.notice_line(),
+            container(open).width(Length::Fill),
             container(self.add_pane_button(true)).width(Length::Fill),
         ]
         .spacing(space::L)
