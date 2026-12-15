@@ -137,6 +137,8 @@ pub enum Message {
     PaletteQuery(String),
     PaletteRun(Option<Command>),
     Project(ProjectMessage),
+    /// Show the documents of the tab's project.
+    Documents,
     /// Up or down in whichever list is open: the palette or the quick switcher.
     Step(i32),
     Frame(Instant),
@@ -606,7 +608,7 @@ impl App {
             .map(|vault| layout::expand_home(&vault))
             // `/` is no vault: a layout saved by an older build may name it.
             .filter(|vault| vault.parent().is_some())
-            .or_else(|| path.as_deref().and_then(vault_root_for))
+            .or_else(|| path.as_deref().and_then(|path| self.vault_root_for(path)))
             .unwrap_or_else(|| self.default_vault.clone());
         let root = std::fs::canonicalize(&root).unwrap_or(root);
         let mut pane = EditorPane::new(root.clone(), mode);
@@ -620,7 +622,8 @@ impl App {
             pane.sync_tree(index);
         } else if !self.vaults.contains_key(&root) {
             self.vaults.insert(root.clone(), None);
-            task = Task::batch([task, open_vault(root)]);
+            let project = self.is_project(&root);
+            task = Task::batch([task, documents::read_folder(root, project)]);
         }
         (Body::Editor(Box::new(pane)), task)
     }
@@ -2269,7 +2272,7 @@ impl App {
                 if let Some(id) = self.focused_id() {
                     self.web.reload(id);
                 }
-                return self.refresh_files();
+                return Task::batch([self.refresh_files(), self.refresh_documents()]);
             }
             Action::ToggleHidden => {
                 if let Some(id) = self.focused_id() {
@@ -2281,6 +2284,13 @@ impl App {
             }
             Action::Find => return self.with_editor(|editor, id, _| editor.open_find(id)),
             Action::QuickSwitcher => {
+                let editing = self
+                    .focused_id()
+                    .and_then(|id| self.panes.get(&id))
+                    .is_some_and(|pane| matches!(pane.body, Body::Editor(_)));
+                if !editing && self.tab().project.is_some() {
+                    return self.open_documents(true);
+                }
                 return self.with_editor(|editor, id, index| editor.open_switcher(id, index));
             }
             Action::VaultSearch => return self.with_editor(|editor, id, _| editor.open_search(id)),
@@ -2691,6 +2701,7 @@ impl App {
                     Some(Command::OpenProject) => self.open_switcher(),
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
+                    Some(Command::OpenDocument) => self.open_documents(true),
                     None => self.focus_task(),
                 };
             }
@@ -2713,6 +2724,7 @@ impl App {
                 }
             }
             Message::Project(message) => return self.project(message),
+            Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
                     return selftest.frame(at);
@@ -3553,7 +3565,18 @@ impl App {
                 continue;
             }
             match group.project {
-                Some(path) => tabs = tabs.push(self.project_heading(path)),
+                Some(path) => {
+                    tabs = tabs.push(self.project_heading(path));
+                    if self.tab().project.as_deref() == Some(path) {
+                        let label = text("Documents").size(size::LABEL).style(style::inherit);
+                        let row = button(label)
+                            .width(Length::Fill)
+                            .padding(Padding::from([space::XS, space::L]))
+                            .style(style::outline_item(false))
+                            .on_press(Message::Documents);
+                        tabs = tabs.push(container(row).padding(Padding::default().left(space::L)));
+                    }
+                }
                 None if grouped => {
                     tabs = tabs.push(
                         container(text("No project").size(size::META).style(style::muted))
@@ -3914,30 +3937,6 @@ fn leaf_ids(grid: &pane_grid::State<u64>, node: &pane_grid::Node) -> Vec<u64> {
         .into_iter()
         .filter_map(|pane| grid.get(pane).copied())
         .collect()
-}
-
-/// The vault a note belongs to: the nearest folder above it that holds
-/// `.obsidian`, or else the note's own folder.
-fn vault_root_for(path: &std::path::Path) -> Option<PathBuf> {
-    let parent = path.parent()?;
-    parent
-        .ancestors()
-        .find(|dir| dir.join(".obsidian").is_dir())
-        .map(PathBuf::from)
-        .or_else(|| Some(parent.to_path_buf()))
-}
-
-fn open_vault(root: PathBuf) -> Task<Message> {
-    let reading = root.clone();
-    Task::perform(
-        async move {
-            let index = tokio::task::spawn_blocking(move || Index::open(&reading))
-                .await
-                .ok();
-            std::sync::Arc::new(std::sync::Mutex::new(index))
-        },
-        move |slot| Message::VaultOpened(root.clone(), slot),
-    )
 }
 
 /// A tab that is always on offer at the top of the rail.

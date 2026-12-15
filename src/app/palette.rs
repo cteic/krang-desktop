@@ -52,10 +52,16 @@ pub const COMMANDS: [(Command, &str); 44] = [
         "New tab with a Markdown editor",
     ),
     (Command::NewTab(NewPane::Files), "New tab with files"),
+    OpenDocument,
+}
+
+pub const COMMANDS: [(Command, &str); 40] = [
     (
         Command::Add(NewPane::Work, false),
         "Add a work pane on the right: Krang Work issues",
     ),
+    (Command::OpenProject, "Open a project"),
+    (Command::OpenDocument, "Open a document of the project"),
     (
         Command::Add(NewPane::Terminal, false),
         "Add a terminal pane on the right",
@@ -253,6 +259,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::ToggleHidden => Some("Cmd+Shift+."),
         Command::OpenProject => Some("Cmd+Shift+O"),
         Command::NewChat => Some("Cmd+N"),
+        Command::OpenDocument => Some("Cmd+O"),
         _ => None,
     }
 }
@@ -366,6 +373,8 @@ mod tests {
         assert_eq!(pressed("o", true), Some(Action::Projects));
         assert_eq!(keys(Command::OpenProject), Some("Cmd+Shift+O"));
         assert_eq!(keys(Command::NewChat), Some("Cmd+N"));
+        assert_eq!(pressed("o", false), Some(Action::QuickSwitcher));
+        assert_eq!(keys(Command::OpenDocument), Some("Cmd+O"));
         assert_eq!(keys(Command::Add(NewPane::Web, false)), None);
     }
 }
