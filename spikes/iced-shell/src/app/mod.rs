@@ -1353,6 +1353,14 @@ impl App {
                     .map_or_else(|error| Response::err(error.to_string()), Response::data);
                 return (response, Task::none());
             }
+            // `Message::Tool` hands a request to its chat pane before it
+            // gets here. Nothing in this function may answer one.
+            kd::Command::Permit { .. } => {
+                return (
+                    Response::err("a permission request is answered in its chat pane"),
+                    Task::none(),
+                );
+            }
             kd::Command::View { path, down } => {
                 let kind = if is_dir(&path) {
                     PaneKind::Files {

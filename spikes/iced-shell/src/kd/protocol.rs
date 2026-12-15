@@ -63,6 +63,59 @@ pub enum Command {
     },
     /// List the window's tabs and panes.
     Panes,
+    /// Ask the person whether an agent may make one tool call. Only the
+    /// asking pane's own Allow once button answers yes. `id` is the agent's
+    /// id for the tool call.
+    Permit {
+        tool: String,
+        input: serde_json::Value,
+        #[serde(default)]
+        id: String,
+    },
+}
+
+/// How long the app waits for the person to answer a permit request before
+/// the answer is no. Claude Code 2.1.347 was still waiting for its prompt
+/// tool after 45 minutes, see `docs/permission-requests.md`.
+pub const PERMIT_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// The app's answer to a permit request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Allow,
+    /// No, and why, in words the agent is given.
+    Deny(String),
+}
+
+impl Verdict {
+    pub fn deny(why: &str) -> Self {
+        Verdict::Deny(why.to_string())
+    }
+
+    /// The answer as it goes over the socket.
+    pub fn response(&self) -> Response {
+        Response::data(match self {
+            Verdict::Allow => serde_json::json!({ "permit": "allow" }),
+            Verdict::Deny(why) => serde_json::json!({ "permit": "deny", "message": why }),
+        })
+    }
+
+    /// Reads an answer. Only the exact allow answer is a yes: a failure,
+    /// an answer to some other command and anything unreadable are a no.
+    pub fn read(response: &Response) -> Self {
+        let data = response.data.as_ref();
+        if response.ok && data == Some(&serde_json::json!({ "permit": "allow" })) {
+            return Verdict::Allow;
+        }
+        let said = data
+            .and_then(|data| data.get("message"))
+            .and_then(serde_json::Value::as_str);
+        Verdict::Deny(match (said, response.error.as_deref()) {
+            (Some(said), _) => said.to_string(),
+            (None, Some(error)) => format!("The request did not reach the person: {error}"),
+            (None, None) => String::from("The app did not allow it."),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +235,9 @@ pub fn decode_request(line: &[u8]) -> Result<Request, String> {
             .as_deref()
             .is_none_or(|text| text_is_plain(text) && text.chars().count() <= MAX_TITLE_CHARS),
         Command::Panes => true,
+        // A command to approve may hold new lines. The pane draws every
+        // control character as text, see `chat::permit::visible`.
+        Command::Permit { tool, id, .. } => text_is_plain(tool) && text_is_plain(id),
     };
     if !plain {
         return Err(String::from(
@@ -244,6 +300,11 @@ mod tests {
             },
             Command::Title { text: None },
             Command::Panes,
+            Command::Permit {
+                tool: String::from("Bash"),
+                input: serde_json::json!({ "command": "cat <<EOF\nhi\nEOF" }),
+                id: String::from("toolu_01"),
+            },
         ];
         for command in commands {
             let sent = request(command);
@@ -306,6 +367,33 @@ mod tests {
         let failed = Response::err("no such pane");
         let line = encode(&failed).unwrap_or_default();
         assert_eq!(decode_response(&line), Ok(failed));
+    }
+
+    #[test]
+    fn only_the_exact_allow_answer_is_a_yes() {
+        assert_eq!(Verdict::read(&Verdict::Allow.response()), Verdict::Allow);
+        let no = Verdict::deny("The person said no.");
+        assert_eq!(Verdict::read(&no.response()), no);
+        let not_yes = [
+            Response::done(),
+            Response::err("the app is busy, try again"),
+            Response::data(serde_json::json!({ "permit": "Allow" })),
+            Response::data(serde_json::json!({ "permit": "allow", "more": 1 })),
+            Response::data(serde_json::json!({ "permit": true })),
+            Response::data(serde_json::json!("allow")),
+            Response::data(serde_json::json!({ "tabs": [] })),
+            Response {
+                ok: false,
+                error: None,
+                data: Some(serde_json::json!({ "permit": "allow" })),
+            },
+        ];
+        for response in not_yes {
+            assert!(
+                matches!(Verdict::read(&response), Verdict::Deny(_)),
+                "{response:?}"
+            );
+        }
     }
 
     #[test]
