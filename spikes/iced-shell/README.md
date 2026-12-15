@@ -531,6 +531,49 @@ made-up issues.
   send a message that the window does not act on yet.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+## Handing a chat to another agent
+
+Krang owns the context. Models and coding harnesses are interchangeable
+workers. A chat can move in two ways, and they are not the same thing.
+
+| | Model switch | Handoff |
+| --- | --- | --- |
+| What changes | The model. The agent stays | The agent |
+| Example | Claude Code on `sonnet`, then on `opus` | Claude Code, then Codex or Local |
+| The session | The same one. The provider still holds it | A new one on the other agent |
+| What the new side knows | The whole conversation | Only the brief the app types in |
+| When to use it | A harder or cheaper step in the same work | A usage limit, or a second opinion |
+
+A handoff opens a new chat with a brief typed in and not sent, so you read
+and edit it before the other agent sees anything. The brief holds:
+
+- one line that says it is a handoff, from which agent, and that the new
+  agent has none of the earlier session;
+- the folder, with your home folder written as `~`;
+- your first request and your latest one;
+- each turn in order: your message, each tool step as one line, and the
+  end of each reply, where its result is;
+- the files the tool steps named, each once;
+- the error, if the last turn failed;
+- a closing line that asks the new agent to check the folder as it is now,
+  for example with `git status` and `git diff`, because files may have
+  changed.
+
+It never holds what a turn cost. It stays within a limit, 12,000
+characters by default. When a chat is too long, the oldest turns between
+the first and the last are left out, and the brief says how many.
+
+A chat opened on a sensitive issue is handed only to an agent whose model
+runs on this Mac. No hosted agent is offered for it, whatever is installed.
+
+Each handoff adds one line to `handoffs.jsonl` in the state folder: the
+two agents, the time, the turns carried and left out, and the length of
+the brief. It holds no text from the chat.
+
+The rules and the brief are in `src/chat/handoff.rs`.
+`scripts/measure-handoff.sh` measures how many of five planted facts a
+model on the local Ollama gets back from a brief. The journal has the
+results.
 
 ## Checking the look
 

@@ -1025,3 +1025,81 @@ owner sees.
 - The `work-start` picture now shows the chat that opens, where the old
   one showed the line before it. Two runs matched, on a loaded machine.
   It may depend on timing.
+## 2026-12-15: handing a chat to another agent
+
+Why: a person on one agent hits a usage limit, or wants a second opinion,
+and should not have to retype the work. The rule: Krang owns the context,
+and models and harnesses are interchangeable workers.
+
+Built in `src/chat/handoff.rs`, with no window code. The control in the
+chat pane is not wired in by this entry.
+
+| Part | What it does | Kind of evidence |
+| --- | --- | --- |
+| `kind` | Same agent is a model switch, any other agent is a handoff | unit test over all 36 pairs |
+| `targets` | Who a chat may go to. A local-only chat goes only to a local agent | unit test over 6 agents and all 64 sets of installed agents |
+| `compose`, `brief` | The first message of the new chat, within a character limit | 12 unit tests |
+| `Record`, `append`, `read` | One line of counts per handoff in `handoffs.jsonl` | unit test: round trip, a broken line, no chat text in the file |
+
+Decided, as design judgement and not measured:
+
+- A reply is carried by its last 600 characters, because a reply ends with
+  its result. A fact at the start of a long reply is lost.
+- When the brief is over its limit, the oldest turns between the first and
+  the last go first. The first request and the latest are always kept.
+- The brief for an agent with no tools asks the person for `git status`,
+  since that agent cannot run it.
+
+### Context carried, measured with local models only
+
+Command: `scripts/measure-handoff.sh`. A made-up chat of six turns holds
+five planted facts: a file, a function, a decision, a constraint and a
+number. The brief goes to a model on the local Ollama, through the app's
+own Local helper, with five questions. A fact counts when its key word is
+on the numbered answer line. No hosted model was called.
+
+Three briefs: whole (4,517 characters, six turns), tight (limit 1,900,
+gives 1,628 characters, four middle turns left out) and none (the
+questions alone, to see what guessing scores).
+
+| Model | Brief | Facts in the brief | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- | --- | --- |
+| `devstral-small-2:24b-instruct-2512-q8_0` | whole | 5 of 5 | 5 | 5 | 5 |
+| `devstral-small-2:24b-instruct-2512-q8_0` | tight | 2 of 5 | 2 | 2 | 2 |
+| `devstral-small-2:24b-instruct-2512-q8_0` | none | 0 of 5 | 0 | 0 | 0 |
+| `qwen3.5:9b-q8_0`, second pass | whole | 5 of 5 | 5 | 5 | 5 |
+| `qwen3.5:9b-q8_0`, second pass | tight | 2 of 5 | 2 | 2 | 2 |
+| `qwen3.5:9b-q8_0`, second pass | none | 0 of 5 | 0 | 0 | 0 |
+| `qwen3.5:9b-q8_0`, first pass | whole | 5 of 5 | failed | failed | failed |
+| `qwen3.5:9b-q8_0`, first pass | tight | 2 of 5 | failed | failed | 2 |
+| `qwen3.5:9b-q8_0`, first pass | none | 0 of 5 | 0 | 0 | 0 |
+
+What the numbers say:
+
+- Both models returned every fact that was in the brief, in every run that
+  finished: 13 of 13 runs with a brief. Neither made up an answer for a
+  fact that was left out. Both wrote "unknown".
+- So what is lost in a handoff is what the brief leaves out. The tight
+  brief lost the function, the decision and the number, which were in the
+  four turns it dropped. The file survived only through the list of files
+  touched, and the constraint because it was in the first request.
+- The first pass on `qwen3.5:9b-q8_0` failed 5 of 9 runs with no reply in
+  900 seconds. The Mac was overloaded at the time (load average over 900,
+  many builds running, another model loaded in Ollama). The second pass,
+  run straight after with the load lower, finished 9 of 9 in 33 to 238 seconds each. The cause of
+  the failures was not isolated: load is the likely one, not proven.
+
+Got wrong or weak:
+
+- On the tight brief both models answered "which file was edited" with
+  two files, `src/ingest/mod.rs` and `src/ingest/ledger_rows.rs`. Only the
+  second was edited. The scorer passed it because the right name was
+  there. The brief lists files touched and does not say which were only
+  read. A fix would be two lists. Not done.
+- The scorer looks for one key word per line. It does not check that the
+  rest of the answer is right.
+
+Unverified: one made-up chat, five facts, two local models, three runs
+each. Nothing here measures a hosted agent, a real session, a chat with
+hundreds of turns, or whether the new agent then does the work well.
+Timings were taken on a loaded machine and are not a benchmark.
