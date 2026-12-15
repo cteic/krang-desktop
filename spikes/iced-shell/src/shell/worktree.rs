@@ -210,6 +210,13 @@ fn worktrees_folder(
     Ok(root.join(name))
 }
 
+/// The folder that holds a project's session worktrees, whether or not
+/// any has been made yet.
+pub fn sessions_folder(project_dir: &Path, settings: &Settings) -> Result<PathBuf, String> {
+    let main = main_checkout(project_dir)?;
+    worktrees_folder(&main, settings, dirs::home_dir().as_deref())
+}
+
 /// True when a folder shows nothing but `main`, so it is a project folder
 /// and not a folder of many projects. Hidden files do not count.
 fn holds_only_main(parent: &Path) -> bool {
