@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod chat;
+pub mod documents;
 pub mod files;
 pub mod kd;
 pub mod review;
