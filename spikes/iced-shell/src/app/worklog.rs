@@ -489,6 +489,96 @@ pub(super) mod tests {
         }
     }
 
+    /// Types into a field of the form, a key at a time as a person does.
+    pub fn type_in(pane: &mut WorklogPane, field: Field, words: &str) {
+        for key in words.chars() {
+            let mut ui = simulator(pane.view(PANE));
+            assert!(ui.click(field.id(PANE)).is_ok(), "no field {field:?}");
+            ui.typewrite(&key.to_string());
+            for message in ui.into_messages() {
+                if let Message::Worklog(PANE, message) = message {
+                    let _ = pane.update(message);
+                }
+            }
+        }
+    }
+
+    fn lines_kept(pane: &WorklogPane) -> usize {
+        let file = crate::shell::worklog::file(pane.dir.as_deref().unwrap());
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    #[test]
+    fn an_entry_is_typed_corrected_and_deleted_without_losing_a_line() {
+        let mut pane = pane("entry");
+        assert!(shows(&pane, "Mon 2 Mar 2026"));
+        assert!(shows(&pane, "No entries on this day."));
+        click(&mut pane, "Add an entry");
+        // The day is filled in. A form that does not read is refused, stays
+        // open with what was typed, and keeps nothing.
+        type_in(&mut pane, Field::Start, "7:15");
+        type_in(&mut pane, Field::End, "7:00");
+        click(&mut pane, "Save");
+        assert!(shows(&pane, "The end is not after the start."));
+        assert_eq!((lines_kept(&pane), pane.totals.today), (0, 0));
+
+        let _ = pane.update(WorklogMessage::Field(Field::End, String::from("1h30")));
+        type_in(&mut pane, Field::Note, "import fix");
+        click(&mut pane, "tide-times");
+        click(&mut pane, "Save");
+        assert!(pane.form.is_none() && pane.problem.is_none());
+        assert!(shows(&pane, "07:15 to 08:45"));
+        assert!(shows(&pane, "import fix"));
+        assert_eq!(pane.status_note(), "1 h 30 min today");
+
+        // A correction is a second line with the same id.
+        click(&mut pane, "Edit");
+        assert!(shows(&pane, "Correct an entry"));
+        let _ = pane.update(WorklogMessage::Field(Field::End, String::from("8:00")));
+        click(&mut pane, "Save");
+        assert!(shows(&pane, "07:15 to 08:00"));
+        assert_eq!((lines_kept(&pane), pane.totals.today), (2, 2700));
+        assert_eq!(pane.log.entries().count(), 1);
+
+        // A deletion is a third line. Nothing was overwritten.
+        click(&mut pane, "Edit");
+        click(&mut pane, "Delete");
+        assert!(shows(&pane, "No entries on this day."));
+        assert_eq!((lines_kept(&pane), pane.totals.today), (3, 0));
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn another_day_shows_its_own_entries_and_the_form_starts_on_it() {
+        let mut pane = pane("days");
+        click(&mut pane, "Previous day");
+        assert!(shows(&pane, "Sun 1 Mar 2026"));
+        click(&mut pane, "Add an entry");
+        let _ = pane.update(WorklogMessage::Field(Field::Start, String::from("22:00")));
+        // Three hours from 22:00 run past midnight into Monday.
+        let _ = pane.update(WorklogMessage::Field(Field::End, String::from("3h")));
+        click(&mut pane, "Save");
+        assert!(shows(&pane, "22:00 to 01:00"));
+        // Sunday is last week: only Monday's hour is in this week.
+        assert_eq!((pane.totals.today, pane.totals.week), (3600, 3600));
+        click(&mut pane, "Today");
+        assert!(shows(&pane, "22:00 to 01:00"), "it touches Monday too");
+        click(&mut pane, "Edit");
+        let form = pane.form.clone().unwrap();
+        assert_eq!(
+            form.draft(&pane.zone).map(|draft| draft.end - draft.start),
+            Ok(10_800)
+        );
+        click(&mut pane, "Cancel");
+        click(&mut pane, "Next day");
+        assert!(shows(&pane, "Tue 3 Mar 2026"));
+        assert!(shows(&pane, "No entries on this day."));
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
     #[test]
     fn the_timer_starts_on_the_chosen_project_and_stops_into_the_totals() {
         let mut pane = pane("timer");
