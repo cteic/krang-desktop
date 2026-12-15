@@ -3,6 +3,8 @@
 //! Hours come only from what the person started, stopped or typed. What the
 //! agents did is listed apart, as a count of turns, and is never added.
 
+mod entries;
+
 use std::path::PathBuf;
 
 use iced::widget::{Space, button, column, container, row, scrollable, text};
@@ -11,11 +13,12 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
 use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
-use crate::shell::worklog::zone::{Zone, clock_text};
-use crate::shell::worklog::{Log, Record};
+use crate::shell::worklog::zone::{Zone, clock_text, day_label};
+use crate::shell::worklog::{Kind, Log, Record};
 use crate::style::{self, size, space};
 
 use super::Message;
+use entries::{Field, Form};
 
 /// A fixed time for pictures and tests, in seconds since 1970.
 pub const ENV_NOW: &str = "KRANG_NOW";
@@ -28,6 +31,17 @@ pub enum WorklogMessage {
     Project(String),
     Start,
     Stop,
+    /// Show another day.
+    Day(i64),
+    /// Open the form for a new entry on the shown day.
+    Add,
+    /// Open the form on a kept entry.
+    Edit(u64),
+    Field(Field, String),
+    FormProject(String),
+    Save,
+    Cancel,
+    Delete(u64),
 }
 
 pub struct WorklogPane {
@@ -44,7 +58,11 @@ pub struct WorklogPane {
     /// Why the last change was not made.
     problem: Option<String>,
     totals: Totals,
+    /// The local day that is shown.
+    day: i64,
+    /// What the agents did on the shown day.
     agents: Vec<AgentWork>,
+    form: Option<Form>,
 }
 
 impl Default for WorklogPane {
@@ -65,9 +83,13 @@ impl WorklogPane {
             project: String::new(),
             problem: None,
             totals: Totals::default(),
+            day: 0,
             agents: Vec::new(),
+            form: None,
         };
         pane.refresh();
+        pane.day = pane.today();
+        pane.recount();
         pane
     }
 
@@ -85,10 +107,34 @@ impl WorklogPane {
         if !self.projects.contains(&self.project) {
             self.project = self.projects.first().cloned().unwrap_or_default();
         }
+        self.recount();
+    }
+
+    fn today(&self) -> i64 {
+        self.zone.day(self.now as i64)
+    }
+
+    /// Works out the totals and what the agents did on the shown day.
+    fn recount(&mut self) {
         self.totals = totals::totals(&self.log, &self.zone, self.now);
-        let turns = dir.map(ledger::read).unwrap_or_default();
-        let today = self.zone.day(self.now as i64);
-        self.agents = totals::agent_work(&turns, &self.projects, &self.zone, today);
+        let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
+        self.agents = totals::agent_work(&turns, &self.projects, &self.zone, self.day);
+    }
+
+    /// Keeps what the form says, as a new entry or as a correction.
+    fn save(&mut self) {
+        let Some(form) = &self.form else {
+            return;
+        };
+        let made = form.draft(&self.zone).and_then(|draft| match form.editing {
+            Some(id) => self.log.change(id, draft, self.now),
+            None => self.log.add(Kind::Entry, draft, self.now),
+        });
+        self.keep(made);
+        // A form that was refused stays open with what was typed.
+        if self.problem.is_none() {
+            self.form = None;
+        }
     }
 
     /// Writes a change to the worklog, or says why it was not made.
@@ -113,8 +159,29 @@ impl WorklogPane {
             WorklogMessage::Project(project) => self.project = project,
             WorklogMessage::Start => self.keep(self.log.start(&self.project, self.now)),
             WorklogMessage::Stop => self.keep(self.log.stop(self.now)),
+            WorklogMessage::Day(day) => self.day = day,
+            WorklogMessage::Add => self.form = Some(Form::new(&self.project, self.day)),
+            WorklogMessage::Edit(id) => {
+                self.form = self.log.get(id).map(|entry| Form::of(entry, &self.zone));
+            }
+            WorklogMessage::Field(field, value) => {
+                if let Some(form) = &mut self.form {
+                    form.set(field, value);
+                }
+            }
+            WorklogMessage::FormProject(project) => {
+                if let Some(form) = &mut self.form {
+                    form.project = project;
+                }
+            }
+            WorklogMessage::Save => self.save(),
+            WorklogMessage::Cancel => self.form = None,
+            WorklogMessage::Delete(id) => {
+                self.keep(self.log.delete(id, self.now));
+                self.form = None;
+            }
         }
-        self.totals = totals::totals(&self.log, &self.zone, self.now);
+        self.recount();
         Task::none()
     }
 
@@ -180,13 +247,6 @@ impl WorklogPane {
             heading("Timer", "one at a time, kept by its start time"),
             line
         ];
-        if let Some(problem) = &self.problem {
-            timer = timer.push(
-                container(label(problem.as_str()))
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::well_bad),
-            );
-        }
         if self.log.unread > 0 {
             timer = timer.push(meta(format!(
                 "{} of the worklog file could not be read and are not counted.",
@@ -194,6 +254,58 @@ impl WorklogPane {
             )));
         }
         timer.spacing(space::M).into()
+    }
+
+    /// The shown day, and the buttons that move it.
+    fn head(&self, id: u64) -> Element<'_, Message> {
+        let today = self.today();
+        let go = |name: &'static str, day: i64, chosen: bool| {
+            button(label(name).style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::toggle(chosen))
+                .on_press(Message::Worklog(id, WorklogMessage::Day(day)))
+        };
+        row![
+            text(day_label(self.day))
+                .size(size::SUBTITLE)
+                .font(style::ui_strong()),
+            Space::new().width(Length::Fill),
+            go("Previous day", self.day - 1, false),
+            go("Today", today, self.day == today),
+            go("Next day", self.day + 1, false),
+        ]
+        .spacing(space::M)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The shown day's entries, the form, and why a change was refused.
+    fn entries(&self, id: u64) -> Element<'_, Message> {
+        let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
+        let editing = self.form.as_ref().and_then(|form| form.editing);
+        let add = button(label("Add an entry").style(style::inherit))
+            .padding(Padding::from([space::XXS, space::L]))
+            .style(style::secondary)
+            .on_press(Message::Worklog(id, WorklogMessage::Add));
+        let head = row![
+            heading("Entries", "what you timed or typed for this day"),
+            Space::new().width(Length::Fill),
+            add
+        ]
+        .align_y(Alignment::Center);
+        let list = entries::list(id, &shown, &self.zone, self.now, editing);
+        let mut entries = column![head, list].spacing(space::M);
+        if let Some(problem) = &self.problem {
+            entries = entries.push(
+                container(label(problem.as_str()))
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::well_bad),
+            );
+        }
+        if let Some(form) = &self.form {
+            entries = entries.push(form.view(id, &self.projects));
+        }
+        entries.into()
     }
 
     fn hours(&self) -> Element<'_, Message> {
@@ -224,11 +336,11 @@ impl WorklogPane {
         hours.into()
     }
 
-    /// What the agents did today. It is a count of turns: the ledger does
-    /// not say how long a turn ran.
+    /// What the agents did on the shown day. It is a count of turns: the
+    /// ledger does not say how long a turn ran.
     fn agents(&self) -> Element<'_, Message> {
         let source = "turns counted from the token ledger, never added to your hours";
-        let mut agents = column![heading("Agents today", source)].spacing(space::S);
+        let mut agents = column![heading("Agents", source)].spacing(space::S);
         for work in &self.agents {
             let (first, last) = (work.first as i64, work.last as i64);
             let span = if first == last {
@@ -251,7 +363,13 @@ impl WorklogPane {
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        let mut body = column![self.timer(id), self.hours()].spacing(space::HUGE);
+        let mut body = column![
+            self.head(id),
+            self.timer(id),
+            self.entries(id),
+            self.hours()
+        ]
+        .spacing(space::HUGE);
         if !self.agents.is_empty() {
             body = body.push(self.agents());
         }
