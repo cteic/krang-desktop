@@ -474,7 +474,12 @@ fn tilde(text: &str, home: Option<&str>) -> String {
         let after = &rest[at + home.len()..];
         shown.push_str(&rest[..at]);
         let starts_path = !shown.ends_with(|c: char| part_of_name(c) || c == '/');
-        let ends_name = !after.starts_with(part_of_name);
+        // A full stop that ends a sentence is not part of a name.
+        let mut next = after.chars();
+        let ends_name = match (next.next(), next.next()) {
+            (Some('.'), then) => !then.is_some_and(part_of_name),
+            (first, _) => !first.is_some_and(part_of_name),
+        };
         shown.push_str(if starts_path && ends_name { "~" } else { home });
         rest = after;
     }
@@ -713,5 +718,235 @@ mod tests {
                 .ends_with("Files may have changed since this was written.")
         );
         assert_eq!((brief.turns_carried, brief.turns_dropped), (1, 0));
+    }
+
+    fn tool(name: &str, summary: &str) -> Item {
+        Item::Tool {
+            tool_id: None,
+            name: name.into(),
+            summary: summary.into(),
+        }
+    }
+
+    fn asked(text: &str) -> Item {
+        Item::User { text: text.into() }
+    }
+
+    /// A chat of `turns` turns. Turn n asks "request n" and gets "reply n",
+    /// padded to `padding` characters.
+    fn long_chat(turns: usize, padding: usize) -> Transcript {
+        let items = (1..=turns)
+            .flat_map(|n| {
+                let reply = format!("{} reply {n}", "x".repeat(padding));
+                [asked(&format!("request {n}")), said(&reply)]
+            })
+            .collect();
+        chat(items)
+    }
+
+    #[test]
+    fn nothing_said_means_nothing_to_hand_over() {
+        assert_eq!(made(&Transcript::default(), DEFAULT_LIMIT), None);
+        let only_noise = chat(vec![
+            Item::Note {
+                text: "a stray line".into(),
+            },
+            said("hello"),
+            asked("   "),
+        ]);
+        assert_eq!(made(&only_noise, DEFAULT_LIMIT), None);
+        let text = brief(
+            &Transcript::default(),
+            Agent::Claude,
+            Agent::Codex,
+            None,
+            500,
+        );
+        assert_eq!(text, "");
+    }
+
+    #[test]
+    fn the_first_and_the_latest_request_are_both_given() {
+        let brief = made(&long_chat(3, 0), DEFAULT_LIMIT).unwrap();
+        let text = &brief.text;
+        assert!(text.contains("Original request:\nrequest 1\n"));
+        assert!(text.contains("Latest request:\nrequest 3\n"));
+        assert!(text.contains("Conversation so far, oldest first: 3 turns.\n"));
+        assert!(
+            text.contains("Turn 1\nPerson: the original request, above.\nClaude Code: reply 1")
+        );
+        assert!(text.contains("Turn 2\nPerson: request 2\n"));
+        assert!(text.contains("Turn 3\nPerson: the latest request, above.\n"));
+        let order: Vec<usize> = ["Turn 1", "Turn 2", "Turn 3", "Before you act"]
+            .iter()
+            .filter_map(|mark| text.find(mark))
+            .collect();
+        assert_eq!(order.len(), 4);
+        assert!(order.is_sorted());
+        assert_eq!((brief.turns_carried, brief.turns_dropped), (3, 0));
+    }
+
+    #[test]
+    fn tool_steps_are_one_line_each_and_files_are_listed_once() {
+        let transcript = chat(vec![
+            asked("Fix the import"),
+            tool("Read", "/Users/demo/src/demo-api/src/import.rs"),
+            tool("Read", "/Users/demo/src/demo-api/src/import.rs"),
+            tool("Bash", "cargo test\n  --locked"),
+            tool("Edit", "src/import.rs, src/dates.rs"),
+            tool("mcp.search", ""),
+            asked("And the docs"),
+            tool("read_file", "/Users/demo/src/demo-api/src/import.rs"),
+            tool("Write", "README.md"),
+        ]);
+        let text = made(&transcript, DEFAULT_LIMIT).unwrap().text;
+        assert_eq!(
+            text.matches("Tool Read: ~/src/demo-api/src/import.rs\n")
+                .count(),
+            1
+        );
+        assert!(text.contains("Tool Bash: cargo test --locked\n"));
+        assert!(text.contains("Tool mcp.search\n"));
+        assert!(text.contains(
+            "Files touched: ~/src/demo-api/src/import.rs, src/import.rs, src/dates.rs, README.md\n"
+        ));
+        assert!(!text.contains(HOME));
+    }
+
+    #[test]
+    fn the_home_folder_is_never_written_out() {
+        let transcript = chat(vec![
+            asked("Look in /Users/demo/notes and /Users/demo."),
+            said("Read /Users/demo/notes/plan.md. /Users/demonstration is another folder."),
+            Item::Error {
+                text: "no such file: /Users/demo/x".into(),
+            },
+        ]);
+        let mut failed = transcript.clone();
+        failed.status = Status::Error;
+        for transcript in [&transcript, &failed] {
+            let text = made(transcript, DEFAULT_LIMIT).unwrap().text;
+            assert!(text.contains("Look in ~/notes and ~."));
+            assert!(text.contains("Read ~/notes/plan.md."));
+            assert!(text.contains("/Users/demonstration is another"));
+            assert!(!text.replace("/Users/demonstration", "").contains(HOME));
+        }
+        // A folder already written with `~` stays as it is.
+        let text = compose_in(
+            &transcript,
+            Agent::Qwen,
+            Agent::Local,
+            Some("~/src/app"),
+            9000,
+            None,
+        );
+        assert!(text.unwrap().text.contains("Folder: ~/src/app\n"));
+        let none = compose_in(
+            &transcript,
+            Agent::Qwen,
+            Agent::Local,
+            None,
+            9000,
+            Some(HOME),
+        );
+        assert!(
+            none.unwrap()
+                .text
+                .contains("Folder: none was set for the chat.\n")
+        );
+        assert_eq!(
+            tilde("/Volumes/Users/demo/a", Some(HOME)),
+            "/Volumes/Users/demo/a"
+        );
+        assert_eq!(tilde("in /Users/demo/", Some("/Users/demo/")), "in ~/");
+    }
+
+    #[test]
+    fn a_failed_turn_carries_its_last_error() {
+        let mut transcript = chat(vec![
+            asked("Run the tests"),
+            Item::Error {
+                text: "an early warning".into(),
+            },
+            asked("Again"),
+            said("Starting."),
+            Item::Error {
+                text: "You have hit your usage limit.\nTry again at 5pm.".into(),
+            },
+        ]);
+        let fine = made(&transcript, DEFAULT_LIMIT).unwrap().text;
+        assert!(!fine.contains("The last turn failed"));
+        assert!(fine.contains("Error: You have hit your usage limit. Try again at 5pm.\n"));
+
+        transcript.status = Status::Error;
+        let text = made(&transcript, DEFAULT_LIMIT).unwrap().text;
+        assert!(text.contains(
+            "The last turn failed with this error:\nYou have hit your usage limit.\nTry again at 5pm.\n"
+        ));
+        assert!(!text.contains("this error:\nan early warning"));
+    }
+
+    #[test]
+    fn what_a_turn_cost_is_never_carried() {
+        let usage = crate::chat::event::Usage {
+            cost_usd: Some(0.4217),
+            input_tokens: Some(98_765),
+            output_tokens: Some(4_321),
+        };
+        let transcript = Transcript {
+            items: vec![asked("Hi"), said("Hello"), Item::Usage { usage }],
+            total: usage,
+            ..Transcript::default()
+        };
+        let text = made(&transcript, DEFAULT_LIMIT)
+            .unwrap()
+            .text
+            .to_lowercase();
+        for banned in [
+            "0.42", "98765", "98,765", "4321", "cost", "token", "usd", "$",
+        ] {
+            assert!(!text.contains(banned), "the brief holds {banned:?}");
+        }
+    }
+
+    #[test]
+    fn long_messages_are_cut_and_say_so() {
+        let request = format!("{} END-OF-REQUEST", "r".repeat(REQUEST_CAP));
+        let reply = format!("START-OF-REPLY {} the result is 42", "a".repeat(REPLY_CAP));
+        let transcript = chat(vec![
+            asked(&request),
+            said(&reply),
+            Item::Note { text: "raw".into() },
+        ]);
+        let text = made(&transcript, DEFAULT_LIMIT).unwrap().text;
+        assert!(!text.contains("END-OF-REQUEST"));
+        assert!(text.contains("[cut: 15 more characters]"));
+        assert!(!text.contains("START-OF-REPLY"));
+        assert!(text.contains("the result is 42\n"));
+        assert!(text.contains("[cut: 32 earlier characters]"));
+        assert!(!text.contains("raw"));
+    }
+
+    #[test]
+    fn a_stopped_reply_and_a_text_only_target_are_said_plainly() {
+        let stopped = |text: &str| Item::Assistant {
+            text: text.into(),
+            streaming: false,
+            unconfirmed: false,
+            stopped: true,
+        };
+        let transcript = chat(vec![
+            asked("One"),
+            stopped("Half a"),
+            asked("Two"),
+            stopped(""),
+        ]);
+        let text = compose_in(&transcript, Agent::Codex, Agent::Local, None, 9000, None)
+            .unwrap()
+            .text;
+        assert!(text.contains("Codex: Half a\n(Stopped by the person before it finished.)\n"));
+        assert!(text.contains("Codex: stopped by the person before a reply.\n"));
+        assert!(text.contains("You cannot run commands in this chat."));
+        assert!(text.contains("`git status` and `git diff`"));
     }
 }
