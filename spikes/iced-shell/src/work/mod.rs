@@ -301,11 +301,10 @@ pub fn section(issue: &Issue, open: &[Issue]) -> usize {
     }
 }
 
-/// The issues of one project, or all of them, by heading and then by
-/// priority. `folder` is a project folder's name such as `tonnta`: it
-/// matches the tracker's `tonnta` and `tonnta-expo-launch`.
-pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a Issue)> {
-    let belongs = |issue: &&Issue| match (folder, issue.project.as_deref()) {
+/// Whether an issue is of the project in this folder. No folder is every
+/// project.
+pub fn belongs(issue: &Issue, folder: Option<&str>) -> bool {
+    match (folder, issue.project.as_deref()) {
         (None, _) => true,
         (Some(folder), Some(slug)) => {
             slug == folder
@@ -314,7 +313,14 @@ pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a 
                     .is_some_and(|rest| rest.starts_with('-'))
         }
         (Some(_), None) => false,
-    };
+    }
+}
+
+/// The issues of one project, or all of them, by heading and then by
+/// priority. `folder` is a project folder's name such as `tonnta`: it
+/// matches the tracker's `tonnta` and `tonnta-expo-launch`.
+pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a Issue)> {
+    let belongs = |issue: &&Issue| belongs(issue, folder);
     let mut rows: Vec<(usize, &Issue)> = issues
         .iter()
         .filter(belongs)
