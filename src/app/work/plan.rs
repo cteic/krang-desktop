@@ -143,6 +143,15 @@ impl Plan {
         }
     }
 
+    /// Reads the queue as the file has it now, so one change never undoes
+    /// another pane's. A file that cannot be read leaves the queue as this
+    /// pane holds it, and `queue::save` keeps that file.
+    fn reload(&mut self) {
+        if let Some(Ok(queue)) = self.dir.as_deref().map(queue::load) {
+            self.queue = queue;
+        }
+    }
+
     fn save(&mut self) {
         let Some(dir) = &self.dir else {
             return;
@@ -159,6 +168,12 @@ impl Plan {
         let find = |id: &str| issues.iter().find(|issue| issue.id == id);
         // The buttons offer only installed agents. The rule for a
         // sensitive issue is checked again here, on the list as it is.
+        if !matches!(
+            message,
+            PlanMessage::Show(_) | PlanMessage::Choose(_) | PlanMessage::Loaded(_)
+        ) {
+            self.reload();
+        }
         let changed = match message {
             PlanMessage::Show(showing) => {
                 self.showing = showing;
@@ -172,6 +187,8 @@ impl Plan {
             PlanMessage::Loaded(loaded) => {
                 if let Some(queue) = &loaded.queue {
                     self.queue = queue.clone();
+                    // The file may have changed since it was read for this.
+                    self.reload();
                 }
                 self.loaded = (*loaded).clone();
                 return;
@@ -211,6 +228,7 @@ impl Plan {
     /// The person pressed Start on an issue and its worktree was made. A
     /// queued issue remembers where, for the check-in.
     pub fn started(&mut self, issue: &str, agent: Agent, place: &Place) {
+        self.reload();
         let Some(at) = self.queue.position(issue) else {
             return;
         };

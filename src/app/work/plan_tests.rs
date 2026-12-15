@@ -310,3 +310,29 @@ fn what_could_not_be_read_is_said_at_the_head_of_the_plan() {
     ));
     assert!(shows(&pane, "23:00 to 01:00, fits in this window."));
 }
+
+#[test]
+fn a_change_in_one_pane_keeps_what_another_pane_changed() {
+    let dir = std::env::temp_dir().join(format!("krang-two-plans-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut one, mut two) = (pane(), pane());
+    for pane in [&mut one, &mut two] {
+        pane.plan.dir = Some(dir.clone());
+    }
+    let add = |id: &str| WorkMessage::Plan(PlanMessage::Add(id.into(), Agent::Claude));
+    let _ = one.update(PANE, add("DEMO-12"));
+    // The second pane has not read the queue, or read it before that.
+    let _ = two.update(PANE, add("DEMO-13"));
+    let _ = one.update(PANE, WorkMessage::Plan(PlanMessage::Up("DEMO-13".into())));
+    let saved = || -> Vec<String> {
+        let queue = crate::work::queue::load(&dir).unwrap_or_default();
+        queue.items.into_iter().map(|item| item.issue).collect()
+    };
+    assert_eq!(saved(), ["DEMO-13", "DEMO-12"]);
+    let _ = two.update(
+        PANE,
+        WorkMessage::Plan(PlanMessage::Remove("DEMO-12".into())),
+    );
+    assert_eq!(saved(), ["DEMO-13"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
