@@ -396,6 +396,8 @@ lists, checks and removes them. The window does not call it yet.
   characters, such as `feat/cte-123-short-title`. A taken name gets `-2`.
 - The branch starts from the remote's default branch (`origin/HEAD`), or
   else from the branch the project is on. No branch name is assumed.
+- Starting an issue fetches first. After 60 seconds the fetch is stopped and
+  the branch starts from what is on disk. The window says so.
 - A worktree is removed only when it has no changed file, no new file and
   no commit that is neither on a remote nor merged. There is no way to
   force it. Ignored files, such as build output, do not stop a removal and

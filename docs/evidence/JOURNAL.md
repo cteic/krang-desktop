@@ -1706,3 +1706,76 @@ Five faults were read in the code and fixed:
   in the moment between them is still written over.
 - The edits kept in `unsaved` when a pane closes are never cleared by the
   app, and the next start does not mention them.
+
+## 15 December 2026, night: a review of the chats, and 14 fixes
+
+A read of the chat, session and planner code for faults found 14. Ten were
+shown to be real by running them, with stand-in agents and a throwaway state
+folder. All 14 are fixed, and each fix has a test.
+
+| Found | Now |
+| ----- | --- |
+| Cmd+Q, the Dock and a logout left every agent running and saved nothing | Every way out stops the agents, refuses waiting requests, saves and removes the socket |
+| A chat on a sensitive issue lost its "stays on this Mac" mark at a restart | The workspace keeps the mark. An older one takes it from the history, and an issue's chat with no answer is held |
+| Such a chat could pick a hosted Ollama model, such as `gpt-oss:120b-cloud` | Ollama is asked where the model runs before each message, and anything unclear is a no |
+| A note from such a chat could be sent on after its chat moved to a hosted agent | The rules run again at Send |
+| `kd panes` gave such a chat's title as its tab's name | Hidden there too |
+| A work pane wrote its own copy of the queue over another pane's | Load, change, save |
+| Retry deleted the message being typed | It sends the old message and leaves the box alone |
+| A message typed and not sent was lost | It is saved with the pane and in the history |
+| A damaged workspace or projects file was saved over | Moved aside under a dated name, and the window says where |
+| A refused turn hid the reset time its CLI had just printed | The printed reset is used |
+| A closed chat lost its project in the history | Kept |
+| A double click on Allow once answered two requests | Allow counts after half a second on show |
+| Closing a tab to the left changed the tab on show | The same tab stays |
+| A work pane could stay on "Making a worktree" for good | Freed on every way out, and the fetch has 60 seconds |
+
+### Quitting, in a real window
+
+A debug build ran with a made-up home, its own state folder and two
+`/bin/sleep` processes as agents. macOS was asked to quit it by process id.
+
+| | Before | After |
+| - | ------ | ----- |
+| Agents still running | 2 of 2 | 0 of 2 |
+| Socket and `kd` folder left | both | neither |
+
+Afterwards the history had all six chats and the workspace all seven tabs.
+
+An app started on that folder was gone 0.17 s after it was asked. With
+`kill -9` both agents ran on, and the next start ended both.
+
+### A save of ten long chats
+
+Ten chats of 500 items each make a `workspace.json` of 4,992 KB. 30 saves
+each, on a Mac with a load average of about 40.
+
+| | Held the window's thread, median | Worst |
+| - | - | - |
+| The write, optimised build | 4.7 ms | 10.4 ms |
+| The write, debug build | 79.3 ms | 80.2 ms |
+| Now, optimised: the copy handed to the writer | 0.3 ms | 0.7 ms |
+
+The worst was over a frame at 120 Hz, so one thread now writes. It holds
+only the newest workspace that waits. The optimised figures are from a test
+build at optimisation level 3, not from the release bundle.
+
+### A break and a waiting request
+
+Time under the break cover no longer counts towards the 25 minutes. The whole
+wait still ends at 28, because Claude Code stops listening at 30. A request
+that had waited 20 minutes when a 15 minute break begins does expire.
+
+### Unverified
+
+- No real Ollama was asked. The checks ran against a stand-in that gives the
+  two kinds of list. The field names `remote_host` and `remote_model` are
+  from Ollama's API and were not seen in a reply on this Mac.
+- A logout and Quit in the Dock were not tried. They call the same method in
+  macOS as the request that was.
+- The agent that ignores a stop, and the request waiting at a quit, are
+  covered by a test of the window's code, not in a real window.
+- Writing one long chat to the history still happens on the window's thread:
+  1.3 ms, and 8.0 ms at worst.
+- A chat whose mark an older build had already lost, and that was closed
+  before this change, is in the history as free. Reopening it trusts that.
