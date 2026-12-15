@@ -229,6 +229,29 @@ JSON
 JSON
 done
 
+# The plan at the dashboard's time, so tonight's window is 23:00 to 07:00
+# UTC. The queue holds an item that fits, one of another project on an
+# agent that prints no allowance, one that became blocked, and one started
+# two hours before the commits on fix/date-range. Every figure is made up.
+for state in "$work/state-plan-dark" "$work/state-plan-light" \
+  "$work/state-plan-end-dark" "$work/state-plan-end-light"; do
+  mkdir -p "$state"
+  cat > "$state/plan-queue.json" <<JSON
+{"items":[
+{"issue":"DEMO-12","agent":"claude"},
+{"issue":"TIDE-3","agent":"codex","note":"after the import fix"},
+{"issue":"DEMO-15","agent":"claude"},
+{"issue":"DEMO-9","agent":"codex","started":{"at":1772359200,"path":"$blank","branch":"fix/date-range"}}
+]}
+JSON
+  cat > "$state/quota-history.jsonl" <<JSON
+{"at":$((dashboard_now - 1800)),"agent":"claude","meters":[{"window":"five_hour","utilization":0.25,"resets_at":$((dashboard_now + 3 * 3600)),"status":"allowed"}]}
+JSON
+  for turn in 1 2 3 4 5 6; do
+    echo "{\"at\":$((dashboard_now - turn * 3600)),\"agent\":\"claude\",\"directory\":\"$HOME/src/demo-api\",\"usage\":{\"input_tokens\":$((turn * 4000 + 9000)),\"output_tokens\":$((turn * 300 + 900))}}"
+  done > "$state/ledger.jsonl"
+done
+
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
@@ -280,6 +303,10 @@ scene reviews-review - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+scene work-start work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+plan="KRANG_NOW=$dashboard_now TZ=UTC"
+scene plan work 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plan $plan
+scene plan-end work 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plan-end $plan
 
 # The same screens in a window under 900 points wide, where the rail
 # becomes a bar across the top.

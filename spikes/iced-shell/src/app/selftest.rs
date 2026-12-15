@@ -38,7 +38,9 @@
 //! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
 //! shows one of those chats with a note from another waiting as a card.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
-//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=reviews`
+//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=plan`
+//! shows a work pane's plan and `plan-end` the end of it.
+//! `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
 //! a failed check, `reviews-branch` its first local branch, and
 //! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=permit`
@@ -736,6 +738,31 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 // The issues have not loaded yet.
                 Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
                 None => Task::none(),
+            }
+        }
+        // Shows the plan of the first work pane, once its issues are read.
+        // `plan-end` then scrolls the plan to its end.
+        Ok(show @ ("plan" | "plan-end")) => {
+            use super::work::{PlanMessage, WorkPane};
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Work(work) => Some((*id, work.first_ready().is_some(), work.plan.showing)),
+                _ => None,
+            });
+            match found {
+                Some((id, true, false)) => {
+                    let plan = WorkMessage::Plan(PlanMessage::Show(true));
+                    let again = after(Duration::from_millis(600), Step::Show(number));
+                    Task::batch([Task::done(Message::Work(id, plan)), again])
+                }
+                Some((id, true, true)) if show == "plan-end" => iced::widget::operation::scroll_to(
+                    WorkPane::scroll_id(id),
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(1e6),
+                    },
+                ),
+                Some((_, false, _)) => after(Duration::from_millis(200), Step::Show(number)),
+                _ => Task::none(),
             }
         }
         // Shows the Reviews tab. `reviews-pull` then opens the first pull
