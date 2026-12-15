@@ -187,10 +187,16 @@ pub fn list<'a>(
                 .width(Length::FillPortion(portion))
                 .clip(true)
         };
+        // A timed block with no note shows its mode there.
+        let mode = entry.mode.filter(|mode| mode.work().is_some());
+        let note = match (entry.note.as_str(), mode) {
+            ("", Some(mode)) => mode.label(),
+            (note, _) => note,
+        };
         let mut line = row![
             cell(span, 4),
             cell(project_name(&entry.project), 3),
-            container(meta(entry.note.as_str())).width(Length::FillPortion(3)),
+            container(meta(note)).width(Length::FillPortion(3)),
             cell(spell(entry.seconds(now)), 3),
         ]
         .spacing(space::L)

@@ -136,7 +136,16 @@ pub fn settings(dir: &Path) -> (Settings, Option<String>) {
     match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
         Ok(text) => match configured(&text) {
             Ok(settings) => (settings, None),
-            Err(refused) => (Settings::default(), Some(refused)),
+            Err(refused) => {
+                // Where it went wrong and what was wrong, on one line.
+                let mut lines = refused.lines().filter(|line| !line.trim().is_empty());
+                let (first, last) = (lines.next().unwrap_or_default(), lines.next_back());
+                let refused = match last {
+                    Some(last) => format!("{first}: {}", last.trim()),
+                    None => first.to_string(),
+                };
+                (Settings::default(), Some(refused))
+            }
         },
         Err(_) => (Settings::default(), None),
     }

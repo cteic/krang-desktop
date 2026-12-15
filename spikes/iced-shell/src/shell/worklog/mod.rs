@@ -147,6 +147,15 @@ impl Log {
         self.live().find(|record| record.id == id)
     }
 
+    /// Shows a running timer with this much of it paused, without writing
+    /// anything: the file gets the pause when the timer stops.
+    pub fn pause(&mut self, id: u64, paused: u64) {
+        let running = self.records.iter_mut().find(|record| record.id == id);
+        if let Some(running) = running.filter(|record| record.end.is_none()) {
+            running.paused = paused;
+        }
+    }
+
     /// The id the next new record gets.
     pub fn next_id(&self) -> u64 {
         self.records

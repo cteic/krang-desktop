@@ -3,6 +3,7 @@
 //! Hours come only from what the person started, stopped or typed. What the
 //! agents did is listed apart, as a count of turns, and is never added.
 
+mod controls;
 mod entries;
 mod timeline;
 
@@ -15,6 +16,8 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
 use crate::shell::worklog::feeds::{self, Cached, Calendar};
+use crate::shell::worklog::session::{self, Request, Stored};
+use crate::shell::worklog::timer::{Mode, Phase};
 use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text, day_label};
 use crate::shell::worklog::{Draft, Kind, Log, Record};
@@ -33,8 +36,10 @@ pub enum WorklogMessage {
     Tick,
     /// Choose the project the timer will run on.
     Project(String),
-    Start,
-    Stop,
+    /// Start, pause, resume or stop the timer, or leave a break.
+    Timer(Request),
+    /// Choose the mode the next block starts in.
+    Mode(Mode),
     /// Show another day.
     Day(i64),
     /// Open the form for a new entry on the shown day.
@@ -66,6 +71,11 @@ pub struct WorklogPane {
     fixed: Option<u64>,
     now: u64,
     log: Log,
+    /// The open block or break, and the mode the next block starts in.
+    timer: Stored,
+    rest_settings: session::Settings,
+    /// Why `[breaks]` in `settings.toml` was not used, when it was not.
+    rest_refused: Option<String>,
     /// The folders of the known projects, favourites first.
     projects: Vec<String>,
     /// The project the timer will run on. Empty is no project.
@@ -128,6 +138,9 @@ impl WorklogPane {
             fixed,
             now: 0,
             log: Log::default(),
+            timer: Stored::default(),
+            rest_settings: session::Settings::default(),
+            rest_refused: None,
             projects: Vec::new(),
             project: String::new(),
             problem: None,
@@ -168,7 +181,36 @@ impl WorklogPane {
         if !self.projects.contains(&self.project) {
             self.project = self.projects.first().cloned().unwrap_or_default();
         }
+        self.read_timer();
         self.recount();
+    }
+
+    /// Reads the timer, and leaves the open block's pauses out of every
+    /// figure drawn from the worklog.
+    fn read_timer(&mut self) {
+        let Some(dir) = self.dir.as_deref() else {
+            return;
+        };
+        self.timer = session::settled(session::load(dir), &self.log);
+        (self.rest_settings, self.rest_refused) = session::settings(dir);
+        if let Phase::Running(running) = &self.timer.timer.phase {
+            let open = running
+                .paused_at
+                .map_or(0, |at| self.now.saturating_sub(at));
+            self.log.pause(running.id, running.paused + open);
+        }
+    }
+
+    /// Sends a request to the timer and reads back what it wrote.
+    fn ask(&mut self, request: Request) {
+        let Some(dir) = self.dir.clone() else {
+            self.problem = Some(String::from("There is no folder to keep the worklog in."));
+            return;
+        };
+        let sent = session::send(&dir, request, self.now, self.today(), &self.rest_settings);
+        self.problem = sent.err();
+        self.log = Log::read(&dir);
+        self.read_timer();
     }
 
     fn today(&self) -> i64 {
@@ -377,8 +419,14 @@ impl WorklogPane {
                 self.read_calendars();
             }
             WorklogMessage::Project(project) => self.project = project,
-            WorklogMessage::Start => self.keep(self.log.start(&self.project, self.now)),
-            WorklogMessage::Stop => self.keep(self.log.stop(self.now)),
+            WorklogMessage::Timer(request) => self.ask(request),
+            WorklogMessage::Mode(mode) => {
+                self.problem = self
+                    .dir
+                    .as_deref()
+                    .and_then(|dir| session::choose(dir, mode).err());
+                self.read_timer();
+            }
             WorklogMessage::Day(day) => {
                 self.day = day;
                 self.agenda();
@@ -405,69 +453,6 @@ impl WorklogPane {
 
     pub fn status_note(&self) -> String {
         format!("{} today", spell(self.totals.today))
-    }
-
-    fn timer(&self, id: u64) -> Element<'_, Message> {
-        let send = move |message| Message::Worklog(id, message);
-        let action = |name: &'static str| {
-            button(label(name).style(style::inherit)).padding(Padding::from([space::XS, space::XL]))
-        };
-        let line: Element<'_, Message> = match self.log.running() {
-            Some(running) => {
-                let since = clock_text(self.zone.wall(running.start as i64));
-                row![
-                    style::dot(style::Step::Running),
-                    label(project_name(&running.project)).font(style::ui_strong()),
-                    meta(format!("since {since}")),
-                    Space::new().width(Length::Fill),
-                    text(spell(running.seconds(self.now))).size(size::SUBTITLE),
-                    action("Stop")
-                        .style(style::danger)
-                        .on_press(send(WorklogMessage::Stop)),
-                ]
-                .spacing(space::L)
-                .align_y(Alignment::Center)
-                .into()
-            }
-            None => {
-                let mut choices = row![].spacing(space::S);
-                for project in &self.projects {
-                    let chosen = *project == self.project;
-                    choices = choices.push(
-                        button(label(project_name(project)).style(style::inherit))
-                            .padding(Padding::from([space::XXS, space::L]))
-                            .style(style::toggle(chosen))
-                            .on_press(send(WorklogMessage::Project(project.clone()))),
-                    );
-                }
-                let none = meta("No projects yet: time is kept under No project.");
-                let choices: Element<'_, Message> = if self.projects.is_empty() {
-                    none
-                } else {
-                    choices.wrap().into()
-                };
-                row![
-                    container(choices).width(Length::Fill),
-                    action("Start")
-                        .style(style::primary)
-                        .on_press(send(WorklogMessage::Start)),
-                ]
-                .spacing(space::L)
-                .align_y(Alignment::Center)
-                .into()
-            }
-        };
-        let mut timer = column![
-            heading("Timer", "one at a time, kept by its start time"),
-            line
-        ];
-        if self.log.unread > 0 {
-            timer = timer.push(meta(format!(
-                "{} of the worklog file could not be read and are not counted.",
-                lines(self.log.unread)
-            )));
-        }
-        timer.spacing(space::M).into()
     }
 
     /// The shown day, and the buttons that move it.
