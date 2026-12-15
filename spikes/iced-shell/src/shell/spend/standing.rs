@@ -47,6 +47,31 @@ pub fn span(seconds: u64) -> String {
     }
 }
 
+/// Reads a time such as "2026-01-08T07:00:00Z", the form `agy` prints, as
+/// seconds since 1970. None for any other form.
+fn instant(time: &str) -> Option<u64> {
+    let digits = |from: usize, to: usize| time.get(from..to)?.parse::<i64>().ok();
+    let marks = time.len() == 20 && time.ends_with('Z') && time.get(10..11) == Some("T");
+    if !marks {
+        return None;
+    }
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
+    let (hour, minute, second) = (digits(11, 13)?, digits(14, 16)?, digits(17, 19)?);
+    // Days from 1970 to a date, by Howard Hinnant's civil-days method.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).ok()
+}
+
+/// When a limit's window ends, if the CLI said so in a form the app reads.
+fn reset_of(meter: &Meter) -> Option<u64> {
+    let stamped = meter.resets_at.and_then(|reset| u64::try_from(reset).ok());
+    stamped.or_else(|| meter.reset_time.as_deref().and_then(instant))
+}
+
 fn level_of(meter: &Meter) -> Level {
     let refused = meter
         .status
@@ -91,11 +116,9 @@ fn words(meter: &Meter, now: u64) -> String {
     {
         said.push(format!("status {}", status.replace('_', " ")));
     }
-    match (&meter.reset_time, meter.resets_at) {
-        (_, Some(reset)) if reset as u64 > now => {
-            said.push(format!("resets in {}", span(reset as u64 - now)));
-        }
-        (Some(reset), None) => said.push(format!("resets {reset}")),
+    match (reset_of(meter), &meter.reset_time) {
+        (Some(reset), _) if reset > now => said.push(format!("resets in {}", span(reset - now))),
+        (None, Some(reset)) => said.push(format!("resets {reset}")),
         _ => {}
     }
     said.join(" · ")
@@ -139,7 +162,7 @@ pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: boo
     let live = reading
         .meters
         .iter()
-        .filter(|meter| meter.resets_at.is_none_or(|reset| reset as u64 > now));
+        .filter(|meter| reset_of(meter).is_none_or(|reset| reset > now));
     let tightest = live.max_by(|a, b| {
         (level_of(a), tightness(a))
             .partial_cmp(&(level_of(b), tightness(b)))
@@ -265,6 +288,27 @@ mod tests {
         assert_eq!(
             of(Agent::Antigravity, &stale, &[], NOW, false).level,
             Level::Unknown
+        );
+    }
+
+    #[test]
+    fn a_reset_time_in_words_is_read_and_a_window_past_it_is_dropped() {
+        assert_eq!(instant("1970-01-02T00:00:01Z"), Some(86_401));
+        assert_eq!(instant("2027-01-15T08:00:00Z"), Some(NOW));
+        assert_eq!(instant("next Tuesday"), None);
+        let mut weekly = meter("weekly", Some(0.05), None, None);
+        weekly.resets_at = None;
+        weekly.reset_time = Some(String::from("2027-01-15T07:00:00Z"));
+        let stale = [read(Agent::Antigravity, 7200, vec![weekly.clone()])];
+        assert_eq!(
+            of(Agent::Antigravity, &stale, &[], NOW, false).level,
+            Level::Unknown
+        );
+        weekly.reset_time = Some(String::from("2027-01-15T11:00:00Z"));
+        let live = [read(Agent::Antigravity, 60, vec![weekly])];
+        assert_eq!(
+            of(Agent::Antigravity, &live, &[], NOW, false).text,
+            "weekly · 5% left · resets in 3 h · read 1 min ago"
         );
     }
 
