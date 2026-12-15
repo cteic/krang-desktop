@@ -25,6 +25,11 @@ pub struct Entry {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// How long the turn ran on the clock, in whole seconds: from when the
+    /// message was sent to when the agent reported the turn done. None is
+    /// a line written before lengths were kept. It is not zero seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
     pub usage: Usage,
 }
 
@@ -40,8 +45,14 @@ impl Entry {
             agent,
             model,
             directory,
+            seconds: None,
             usage,
         }
+    }
+
+    /// The same turn with how long it ran.
+    pub fn lasting(self, seconds: Option<u64>) -> Self {
+        Self { seconds, ..self }
     }
 }
 
@@ -199,6 +210,7 @@ mod tests {
             agent,
             model: None,
             directory: None,
+            seconds: None,
             usage,
         }
     }
@@ -220,6 +232,26 @@ mod tests {
         append(&dir, &first).unwrap();
         append(&dir, &second).unwrap();
         assert_eq!(read(&dir), vec![first, second]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_turns_length_is_kept_and_an_older_line_has_none() {
+        let dir = scratch("seconds");
+        // A line as it was written before lengths were kept.
+        let old = "{\"at\":10,\"agent\":\"claude\",\"usage\":{\"input_tokens\":5}}\n";
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(ledger_file(&dir), old).unwrap();
+        let timed = entry(20, Agent::Codex, usage(None, 50, 5)).lasting(Some(42));
+        append(&dir, &timed).unwrap();
+        let read = read(&dir);
+        assert_eq!(read[0].seconds, None, "not recorded, which is not zero");
+        assert_eq!(read[1], timed);
+        let text = std::fs::read_to_string(ledger_file(&dir)).unwrap();
+        assert!(text.lines().nth(1).unwrap().contains("\"seconds\":42"));
+        // A turn with no length writes no key, as an older build did.
+        let untimed = serde_json::to_string(&entry(1, Agent::Claude, Usage::default())).unwrap();
+        assert!(!untimed.contains("seconds"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

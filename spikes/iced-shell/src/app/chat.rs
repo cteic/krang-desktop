@@ -345,7 +345,8 @@ impl ChatPane {
 
     fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
         let model = self.runtime_model().map(String::from);
-        ledger::Entry::now(self.agent, model, self.directory.clone(), usage)
+        let seconds = self.turn_began.map(|began| began.elapsed().as_secs());
+        ledger::Entry::now(self.agent, model, self.directory.clone(), usage).lasting(seconds)
     }
 
     fn refresh(&mut self) {
@@ -1244,6 +1245,12 @@ mod tests {
             assert_eq!(pane.model_label(), None, "{agent:?}");
             assert_eq!(pane.run_request(None).model, None, "{agent:?}");
             assert_eq!(pane.ledger_entry(Usage::default()).model, None, "{agent:?}");
+            // No turn has begun, so there is no length to keep.
+            assert_eq!(pane.ledger_entry(Usage::default()).seconds, None);
+            let began = std::time::Instant::now() - std::time::Duration::from_secs(90);
+            pane.turn_began = Some(began);
+            let kept = pane.ledger_entry(Usage::default()).seconds;
+            assert!(kept.is_some_and(|seconds| (90..95).contains(&seconds)));
         }
     }
 

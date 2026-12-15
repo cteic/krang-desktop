@@ -560,6 +560,7 @@ mod tests {
             agent,
             model: None,
             directory: None,
+            seconds: None,
             usage,
         }
     }
