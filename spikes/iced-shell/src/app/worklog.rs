@@ -337,6 +337,19 @@ impl WorklogPane {
     }
 
     pub fn update(&mut self, id: u64, message: WorklogMessage) -> Task<Message> {
+        // Typing in the form changes only the form: no file is read again
+        // for a key.
+        let message = match (message, &mut self.form) {
+            (WorklogMessage::Field(field, value), Some(form)) => {
+                form.set(field, value);
+                return Task::none();
+            }
+            (WorklogMessage::FormProject(project), Some(form)) => {
+                form.project = project;
+                return Task::none();
+            }
+            (message, _) => message,
+        };
         let problem = self.problem.take();
         self.refresh();
         let mut task = Task::none();
@@ -374,16 +387,7 @@ impl WorklogPane {
             WorklogMessage::Edit(id) => {
                 self.form = self.log.get(id).map(|entry| Form::of(entry, &self.zone));
             }
-            WorklogMessage::Field(field, value) => {
-                if let Some(form) = &mut self.form {
-                    form.set(field, value);
-                }
-            }
-            WorklogMessage::FormProject(project) => {
-                if let Some(form) = &mut self.form {
-                    form.project = project;
-                }
-            }
+            WorklogMessage::Field(..) | WorklogMessage::FormProject(_) => {}
             WorklogMessage::Save => self.save(),
             WorklogMessage::Cancel => self.form = None,
             WorklogMessage::Delete(id) => {
