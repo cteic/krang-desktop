@@ -298,3 +298,119 @@ pub fn keep_agreed(dir: Option<&Path>, agreed: &[String]) {
     all.agreed = agreed.to_vec();
     save(dir, &all);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/fake-coderabbit")
+    }
+
+    fn here() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    #[tokio::test]
+    async fn a_review_is_read_into_findings_by_file() {
+        assert_eq!(
+            review_arguments("origin/trunk"),
+            ["review", "--agent", "--committed", "--base", "origin/trunk"]
+        );
+        let findings = review(&fake(), &here(), "origin/trunk").await;
+        let findings = findings.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(findings.len(), 3);
+        assert_eq!(
+            findings[0],
+            Finding {
+                file: "src/import/rows.rs".into(),
+                line: Some(88),
+                severity: "major".into(),
+                text: "A blank date still reaches the range check.".into(),
+            }
+        );
+        // Code marks are dropped: the pane shows plain text.
+        assert_eq!(
+            findings[2].text,
+            "The report says kept for a row that was skipped."
+        );
+        let files: Vec<(&str, usize)> = by_file(&findings)
+            .iter()
+            .map(|(path, found)| (*path, found.len()))
+            .collect();
+        assert_eq!(
+            files,
+            [("src/import/rows.rs", 2), ("src/import/report.rs", 1)]
+        );
+    }
+
+    #[test]
+    fn a_review_that_did_not_complete_is_an_error_in_the_tools_words() {
+        let refused = "{\"type\":\"heartbeat\",\"status\":\"reviewing\"}\n{\"type\":\"error\",\"message\":\"Review limit reached.\"}\n";
+        assert_eq!(parse_review(refused), Err("Review limit reached.".into()));
+        assert_eq!(
+            parse_review("error: not signed in\n"),
+            Err("error: not signed in".into())
+        );
+        assert_eq!(
+            parse_review("{\"type\":\"heartbeat\"}\n"),
+            Err("the review did not finish".into())
+        );
+        let clean = "{\"type\":\"complete\",\"status\":\"review_completed\",\"findings\":0}\n";
+        assert_eq!(parse_review(clean), Ok(Vec::new()));
+        assert_eq!(
+            (count(0), count(1), count(3)),
+            ("Nothing".into(), "1 finding".into(), "3 findings".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn reviews_left_are_the_tools_own_figures_and_nothing_else() {
+        let line = usage(&fake(), &here()).await;
+        assert_eq!(
+            line,
+            Ok("7 of 10 included reviews left in a rolling 60 minutes for cteic/demo-api".into())
+        );
+        let unknown = "{\"type\":\"status\",\"includedReviews\":{\"state\":\"unavailable\"}}\n";
+        assert_eq!(
+            parse_usage(unknown),
+            Ok("Included reviews: unavailable".into())
+        );
+        assert_eq!(
+            parse_usage("Not signed in.\n"),
+            Err("Not signed in.".into())
+        );
+        assert_eq!(parse_usage(""), Err("coderabbit printed nothing".into()));
+    }
+
+    #[test]
+    fn a_review_and_an_agreement_are_kept_by_project_and_branch() {
+        let dir = std::env::temp_dir().join(format!("krang-rabbit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stored = Stored {
+            head: "abc1234def".into(),
+            at: "09:00".into(),
+            findings: vec![Finding {
+                file: "src/a.rs".into(),
+                line: None,
+                severity: "minor".into(),
+                text: "Name it.".into(),
+            }],
+        };
+        assert_eq!(kept(Some(&dir), "/src/demo-api", "fix/a"), None);
+        keep(Some(&dir), "/src/demo-api", "fix/a", &stored);
+        keep_agreed(Some(&dir), &["/src/demo-api".to_string()]);
+        assert_eq!(
+            kept(Some(&dir), "/src/demo-api", "fix/a"),
+            Some(stored.clone())
+        );
+        assert_eq!(kept(Some(&dir), "/src/demo-api", "fix/b"), None);
+        assert_eq!(kept(Some(&dir), "/src/other", "fix/a"), None);
+        assert_eq!(agreed(Some(&dir)), ["/src/demo-api"]);
+        let brief = brief("fix/a", "origin/trunk", &stored);
+        assert!(brief.contains("branch fix/a against origin/trunk, run on commit abc1234."));
+        assert!(brief.contains("src/a.rs\n- minor: Name it.\n"));
+        assert!(brief.contains("Do not push or open a pull request."));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
