@@ -170,3 +170,118 @@ impl WorklogPane {
         timer.spacing(space::M).into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{MONDAY, PANE, click, pane, shows};
+    use super::*;
+    use crate::shell::worklog::session;
+    use crate::shell::worklog::zone::Zone;
+
+    fn later(pane: &mut WorklogPane, seconds: u64) {
+        pane.fixed = Some(MONDAY + seconds);
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+    }
+
+    /// The window's own clock, which the pane does not have: one tick of
+    /// the timer at the pane's time.
+    fn tick(pane: &mut WorklogPane, seconds: u64) {
+        let dir = pane.dir.clone().unwrap();
+        let (at, day) = (MONDAY + seconds, pane.today());
+        session::send(&dir, Request::Tick, at, day, &pane.rest_settings).unwrap();
+        later(pane, seconds);
+    }
+
+    #[test]
+    fn a_mode_is_chosen_and_a_block_is_paused_resumed_and_kept_as_one_entry() {
+        let mut pane = pane("modes");
+        assert!(shows(&pane, "counts up until you stop it, with no break"));
+        click(&mut pane, "Pomodoro");
+        assert!(shows(&pane, "25 min of work, then a 5 min break"));
+        click(&mut pane, "Start");
+        assert!(shows(&pane, "Pomodoro · 25 min left"));
+
+        later(&mut pane, 600);
+        assert!(shows(&pane, "Pomodoro · 15 min left"));
+        click(&mut pane, "Pause");
+        later(&mut pane, 1500);
+        // Fifteen minutes of pause are in no total.
+        assert!(shows(&pane, "Pomodoro · paused") && shows(&pane, "Resume"));
+        assert_eq!(pane.status_note(), "10 min today");
+        click(&mut pane, "Resume");
+        later(&mut pane, 1800);
+        assert!(shows(&pane, "Pomodoro · 10 min left"));
+        click(&mut pane, "Stop");
+        // One entry, with the pause left out of its length.
+        assert!(shows(&pane, "09:00 to 09:30") && shows(&pane, "15 min"));
+        assert!(
+            shows(&pane, "Pomodoro"),
+            "its mode stands where a note would"
+        );
+        let entry = pane.log.entries().next().cloned().unwrap();
+        assert_eq!((entry.paused, entry.mode), (900, Some(Mode::Pomodoro)));
+        assert_eq!(pane.log.entries().count(), 1);
+        // The mode is remembered for the next block, and over a restart.
+        let dir = pane.dir.clone();
+        let pane = WorklogPane::open(dir, Zone::fixed("UTC", 0), Some(MONDAY + 1900));
+        assert!(shows(&pane, "25 min of work, then a 5 min break"));
+        let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_break_is_shown_with_its_ways_out_and_each_is_kept() {
+        let mut pane = pane("break");
+        click(&mut pane, "Pomodoro");
+        click(&mut pane, "Start");
+        tick(&mut pane, 1500);
+        assert!(shows(&pane, "until 09:30 · Pomodoro"));
+        assert!(shows(&pane, "09:00 to 09:25") && shows(&pane, "25 min"));
+        assert!(!shows(&pane, "Start"), "a break is not left by starting");
+
+        click(&mut pane, "Postpone 5 min");
+        assert!(shows(&pane, "Pomodoro · break back after 5 min of work"));
+        tick(&mut pane, 1800);
+        assert!(shows(&pane, "until 09:35 · Pomodoro"));
+        let mut ui = iced_test::simulator(pane.view(PANE));
+        assert!(ui.click("Postpone 5 min").is_ok());
+        assert_eq!(ui.into_messages().count(), 0, "once for each break");
+
+        click(&mut pane, "Skip (3 left today)");
+        assert!(shows(&pane, "Pomodoro · 25 min left"));
+        tick(&mut pane, 3300);
+        assert!(shows(&pane, "Skip (2 left today)"));
+        click(&mut pane, "End break");
+        assert!(shows(&pane, "Start"));
+        let dir = pane.dir.clone().unwrap();
+        let kept: Vec<_> = session::rests(&dir)
+            .0
+            .iter()
+            .map(|rest| rest.what)
+            .collect();
+        use session::What::{Aborted, Postponed, Skipped};
+        assert_eq!(kept, [Postponed, Skipped, Aborted]);
+        assert_eq!(pane.log.entries().count(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_pane_says_when_breaks_are_not_enforced_or_the_settings_are_wrong() {
+        let mut pane = pane("unenforced");
+        let off = "Breaks are not enforced: overlay is off under [breaks] in settings.toml.";
+        assert!(!shows(&pane, off));
+        let dir = pane.dir.clone().unwrap();
+        std::fs::write(dir.join("settings.toml"), "[breaks]\noverlay = false\n").unwrap();
+        later(&mut pane, 0);
+        assert!(shows(&pane, off));
+        std::fs::write(dir.join("settings.toml"), "[breaks]\ncover = false\n").unwrap();
+        later(&mut pane, 0);
+        let refused = pane.rest_refused.clone().unwrap();
+        assert!(refused.contains("line 2") && refused.contains("unknown field `cover`"));
+        assert!(!refused.contains('\n'));
+        assert!(shows(
+            &pane,
+            &format!("[breaks] in settings.toml was not used: {refused}.")
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
