@@ -10,7 +10,7 @@ use super::Record;
 use super::dayplan::Plan;
 use super::output::Row;
 use super::session::{Rest, What};
-use super::totals::{overlap, project_name, spell};
+use super::totals::{Names, overlap, spell};
 use super::zone::{Zone, clock_text, day_text, weekday};
 
 /// The columns of the output table.
@@ -157,6 +157,8 @@ pub struct Day<'a> {
     pub rests: &'a [Rest],
     pub rows: &'a [Row],
     pub plan: Option<&'a Plan>,
+    /// What to call each entry's project.
+    pub names: &'a Names,
 }
 
 /// The day as Markdown. A section with nothing in it is left out.
@@ -191,7 +193,7 @@ pub fn render(day: &Day) -> String {
                     .map(|mode| mode.label())
                     .unwrap_or_default()
                     .to_string(),
-                project_name(&record.project),
+                day.names.name(&record.project),
                 record.note.clone(),
             ]
         });
@@ -289,6 +291,7 @@ mod tests {
 
     fn row() -> Row {
         Row {
+            folder: String::from("/Users/demo/src/demo-api"),
             project: String::from("demo-api"),
             hours: 3000,
             agent_seconds: 1500,
@@ -374,6 +377,7 @@ mod tests {
             rests: &rests,
             rows: &rows,
             plan: plan.as_ref().ok(),
+            names: &Names::default(),
         };
         let text = render(&day);
         let expected = [
@@ -419,6 +423,7 @@ mod tests {
             rests: &[],
             rows: &[],
             plan: None,
+            names: &Names::default(),
         };
         assert_eq!(
             render(&day),

@@ -3,11 +3,14 @@
 //! Only entries count: a planned block counts for nothing until it is
 //! marked done, and what the agents did is listed apart and never added.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
+
 use super::zone::{self, DAY, Zone};
 use super::{Kind, Log, Record};
 use crate::shell::ledger;
 use crate::shell::projects::name_of;
-use crate::shell::spend::project_of;
+use crate::shell::spend::project_folder;
 
 /// The hours on one project, in seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +87,68 @@ pub fn project_name(project: &str) -> String {
     }
 }
 
+/// What to call each project's folder where several are shown together.
+/// Folders with the same name get as many of the folders above them as
+/// tell them apart: `demo-api/main` and `tide-times/main`.
+#[derive(Debug, Clone, Default)]
+pub struct Names(BTreeMap<String, String>);
+
+impl Names {
+    pub fn of<'a>(folders: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut alike: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        for folder in folders {
+            alike
+                .entry(project_name(folder))
+                .or_default()
+                .insert(folder);
+        }
+        let end = |folder: &str, parts: usize| {
+            let all = Path::new(folder)
+                .components()
+                .filter_map(|part| match part {
+                    Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                    _ => None,
+                });
+            let all: Vec<String> = all.collect();
+            (parts <= all.len()).then(|| all[all.len() - parts..].join("/"))
+        };
+        let mut names = BTreeMap::new();
+        for folders in alike.values().filter(|folders| folders.len() > 1) {
+            for folder in folders {
+                let alone = |name: &String| {
+                    let parts = name.split('/').count();
+                    let same = |other: &&&str| end(other, parts).as_ref() == Some(name);
+                    folders.iter().filter(same).count() == 1
+                };
+                let mut longer = (2..).map_while(|parts| end(folder, parts));
+                let name = longer.find(alone).unwrap_or_else(|| folder.to_string());
+                names.insert(folder.to_string(), name);
+            }
+        }
+        Self(names)
+    }
+
+    /// The names of every project the worklog, the ledger and the rail
+    /// know, so one project has one name wherever it is shown.
+    pub fn all(log: &Log, turns: &[ledger::Entry], projects: &[String]) -> Self {
+        let folders: BTreeSet<Option<&str>> =
+            turns.iter().map(|turn| turn.directory.as_deref()).collect();
+        let ran: Vec<String> = folders
+            .into_iter()
+            .map(|folder| project_folder(folder, projects))
+            .collect();
+        let logged = log.entries().chain(log.plans());
+        let logged = logged.map(|record| record.project.as_str());
+        let known = projects.iter().chain(&ran).map(String::as_str);
+        Self::of(known.chain(logged))
+    }
+
+    pub fn name(&self, project: &str) -> String {
+        let known = self.0.get(project).cloned();
+        known.unwrap_or_else(|| project_name(project))
+    }
+}
+
 /// A length of time in hours and whole minutes: `1 h 20 min`, `45 min`.
 pub fn spell(seconds: u64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
@@ -126,12 +191,13 @@ pub struct AgentWork {
 pub fn agent_work(
     turns: &[ledger::Entry],
     projects: &[String],
+    names: &Names,
     zone: &Zone,
     day: i64,
 ) -> Vec<AgentWork> {
     let mut work: Vec<AgentWork> = Vec::new();
     for turn in turns.iter().filter(|turn| zone.day(turn.at as i64) == day) {
-        let project = project_of(turn.directory.as_deref(), projects);
+        let project = project_folder(turn.directory.as_deref(), projects);
         match work.iter_mut().find(|known| known.project == project) {
             Some(known) => {
                 known.turns += 1;
@@ -146,6 +212,8 @@ pub fn agent_work(
             }),
         }
     }
+    work.iter_mut()
+        .for_each(|known| known.project = names.name(&known.project));
     work.sort_by_key(|known| (std::cmp::Reverse(known.turns), known.project.clone()));
     work
 }
@@ -369,6 +437,32 @@ mod tests {
     }
 
     #[test]
+    fn folders_with_one_name_are_told_apart_by_the_folders_above_them() {
+        let names = Names::of([
+            "/Users/demo/src/demo-api/main",
+            "/Users/demo/src/tide-times/main",
+            "/Users/demo/old/tide-times/main",
+            "/Users/demo/src/notes",
+            "",
+        ]);
+        assert_eq!(names.name("/Users/demo/src/demo-api/main"), "demo-api/main");
+        assert_eq!(
+            names.name("/Users/demo/src/tide-times/main"),
+            "src/tide-times/main"
+        );
+        assert_eq!(
+            names.name("/Users/demo/old/tide-times/main"),
+            "old/tide-times/main"
+        );
+        assert_eq!(names.name("/Users/demo/src/notes"), "notes");
+        assert_eq!(names.name(""), "No project");
+        // One folder is the end of the other.
+        let names = Names::of(["/a/main", "/b/a/main"]);
+        assert_eq!(names.name("/a/main"), "/a/main");
+        assert_eq!(names.name("/b/a/main"), "b/a/main");
+    }
+
+    #[test]
     fn agent_turns_are_counted_by_project_and_never_as_hours() {
         let projects = [String::from("/Users/demo/src/demo-api")];
         let at = |at: u64, folder: &str| ledger::Entry {
@@ -382,7 +476,13 @@ mod tests {
             at(MONDAY - 12 * HOUR, "/Users/demo/src/demo-api"),
         ];
         let zone = utc();
-        let work = agent_work(&turns, &projects, &zone, zone.day(MONDAY as i64));
+        let work = agent_work(
+            &turns,
+            &projects,
+            &Names::default(),
+            &zone,
+            zone.day(MONDAY as i64),
+        );
         assert_eq!(work.len(), 2);
         assert_eq!(work[0].project, "demo-api");
         assert_eq!(

@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::shell::worklog::REFUSED;
 use crate::shell::worklog::session::{self, Request};
 use crate::shell::worklog::timer::{Break, Gap, Mode, Phase, Running, skips};
-use crate::shell::worklog::totals::{project_name, spell};
+use crate::shell::worklog::totals::spell;
 use crate::shell::worklog::zone::{clock_text, day_label};
 use crate::style::{self, size, space};
 
@@ -53,7 +53,7 @@ impl WorklogPane {
         };
         let line = row![
             style::dot(step),
-            label(project_name(&running.project)).font(style::ui_strong()),
+            label(self.names.name(&running.project)).font(style::ui_strong()),
             meta(format!("since {since}")),
             Space::new().width(Length::Fill),
             text(spell(running.active(self.now))).size(size::SUBTITLE),
@@ -118,7 +118,7 @@ impl WorklogPane {
         for project in &self.projects {
             let chosen = *project == self.project;
             let message = WorklogMessage::Project(project.clone());
-            choices = choices.push(toggle(project_name(project), chosen, message));
+            choices = choices.push(toggle(self.names.name(project), chosen, message));
         }
         let none = meta("No projects yet: time is kept under No project.");
         let choices: Element<'_, Message> = if self.projects.is_empty() {

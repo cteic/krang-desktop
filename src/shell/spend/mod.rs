@@ -204,6 +204,12 @@ pub fn by_model(entries: &[&Entry]) -> Vec<Line> {
 /// worktree kept under `.krang-worktrees/<project>/<task>` counts for its
 /// project.
 pub fn project_of(directory: Option<&str>, projects: &[String]) -> String {
+    super::projects::name_of(&project_folder(directory, projects))
+}
+
+/// The folder of the project [`project_of`] names. Two projects may have
+/// the same name, so sums are kept by folder.
+pub fn project_folder(directory: Option<&str>, projects: &[String]) -> String {
     let Some(directory) = directory.filter(|directory| !directory.is_empty()) else {
         return String::from("No folder");
     };
@@ -213,15 +219,26 @@ pub fn project_of(directory: Option<&str>, projects: &[String]) -> String {
         .filter(|project| path.starts_with(project))
         .max_by_key(|project| project.len());
     if let Some(project) = holding {
-        return super::projects::name_of(project);
+        return project.clone();
     }
-    let mut parts = path.components().map(|part| part.as_os_str());
-    if parts.any(|part| part == ".krang-worktrees")
-        && let Some(project) = parts.next()
-    {
-        return project.to_string_lossy().into_owned();
+    let mut folders = path.ancestors();
+    let in_root = |folder: &&std::path::Path| {
+        let root = folder.parent().and_then(|root| root.file_name());
+        root.is_some_and(|root| root == ".krang-worktrees")
+    };
+    let Some(session) = folders.find(in_root) else {
+        return directory.to_string();
+    };
+    // The worktree's folder has only the project's name. When two known
+    // projects have it, nothing says which one this is.
+    let session = session.to_string_lossy().into_owned();
+    let name = super::projects::name_of(&session);
+    let named = |project: &&String| super::projects::name_of(project) == name;
+    let mut known = projects.iter().filter(named);
+    match (known.next(), known.next()) {
+        (Some(project), None) => project.clone(),
+        _ => session,
     }
-    super::projects::name_of(directory)
 }
 
 pub fn by_project(entries: &[&Entry], projects: &[String]) -> Vec<Line> {
@@ -399,6 +416,16 @@ pub(crate) mod tests {
         );
         assert_eq!(of("/Users/demo/src/notes"), "notes");
         assert_eq!(project_of(None, &projects), "No folder");
+        let session = "/Users/demo/.krang-worktrees/demo-api/low/src";
+        assert_eq!(project_folder(Some(session), &projects), projects[0]);
+        let twice = [
+            projects[0].clone(),
+            String::from("/Users/demo/old/demo-api"),
+        ];
+        assert_eq!(
+            project_folder(Some(session), &twice),
+            "/Users/demo/.krang-worktrees/demo-api"
+        );
         let mut there = turn(1, Agent::Claude, 10, 1, None);
         there.directory = Some(String::from("/Users/demo/src/demo-api/worktrees/a"));
         let elsewhere = turn(2, Agent::Local, 50, 5, None);

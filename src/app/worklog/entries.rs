@@ -3,7 +3,7 @@
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::shell::worklog::totals::{self, project_name, spell};
+use crate::shell::worklog::totals::{self, Names, spell};
 use crate::shell::worklog::zone::{Zone, clock_text, day_text};
 use crate::shell::worklog::{Draft, Record};
 use crate::style::{self, size, space};
@@ -118,7 +118,12 @@ impl Form {
         })
     }
 
-    pub fn view<'a>(&'a self, id: u64, projects: &'a [String]) -> Element<'a, Message> {
+    pub fn view<'a>(
+        &'a self,
+        id: u64,
+        projects: &'a [String],
+        names: &Names,
+    ) -> Element<'a, Message> {
         let send = move |message| Message::Worklog(id, message);
         let field = |field: Field, hint: &'static str, value: &'a str| {
             text_input(hint, value)
@@ -132,7 +137,7 @@ impl Form {
         let mut choices = row![].spacing(space::S);
         for project in projects {
             choices = choices.push(
-                button(label(project_name(project)).style(style::inherit))
+                button(label(names.name(project)).style(style::inherit))
                     .padding(Padding::from([space::XXS, space::L]))
                     .style(style::toggle(*project == self.project))
                     .on_press(send(WorklogMessage::FormProject(project.clone()))),
@@ -195,6 +200,7 @@ impl Form {
 pub fn list<'a>(
     id: u64,
     entries: &[&'a Record],
+    names: &Names,
     zone: &Zone,
     now: u64,
     editing: Option<u64>,
@@ -220,7 +226,7 @@ pub fn list<'a>(
         };
         let mut line = row![
             cell(span, 4),
-            cell(project_name(&entry.project), 3),
+            cell(names.name(&entry.project), 3),
             container(meta(note)).width(Length::FillPortion(3)),
             cell(spell(entry.seconds(now)), 3),
         ]

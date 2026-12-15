@@ -13,7 +13,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::shell::ledger;
 use crate::shell::worklog::gitlog::{self, Counted};
 use crate::shell::worklog::output::{self, Row};
-use crate::shell::worklog::totals::{self, project_name};
+use crate::shell::worklog::totals::{self, Names};
 use crate::shell::worklog::zone::{Zone, weekday};
 use crate::shell::worklog::{Kind, dayplan, export, session};
 use crate::shell::worktree;
@@ -32,7 +32,7 @@ pub enum OutputMessage {
     Export,
 }
 
-/// What git counted for one day and its week, by project name.
+/// What git counted for one day and its week, by project folder.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Git {
     /// The day that was counted. None is nothing counted yet.
@@ -57,17 +57,21 @@ pub fn count(projects: &[String], zone: &Zone, day: i64, settings: &worktree::Se
         ..Git::default()
     };
     let (monday, next) = week(day);
+    let names = Names::of(projects.iter().map(String::as_str));
     for project in projects {
-        let (path, name) = (Path::new(project), project_name(project));
+        let path = Path::new(project);
         let read = |from: i64, to: i64| {
             gitlog::read(path, zone.day_start(from), zone.day_start(to), settings)
         };
         match (read(day, day + 1), read(monday, next)) {
             (Ok(on_day), Ok(in_week)) => {
-                git.on_day.push((name.clone(), on_day));
-                git.in_week.push((name, in_week));
+                git.on_day.push((project.clone(), on_day));
+                git.in_week.push((project.clone(), in_week));
             }
-            (Err(why), _) | (_, Err(why)) => git.failed.push(format!("{name}: {why}")),
+            (Err(why), _) | (_, Err(why)) => {
+                let name = names.name(project);
+                git.failed.push(format!("{name}: {why}"));
+            }
         }
     }
     git
@@ -147,6 +151,7 @@ impl WorklogPane {
             rests: &rests,
             rows: &self.out_day,
             plan: plan.as_ref(),
+            names: &self.names,
         };
         match export::write(&dir, self.day, &export::render(&day)) {
             Ok(file) => self.exported = Some(format!("Kept as {}.", file.display())),
@@ -295,7 +300,7 @@ mod tests {
         let counted = Git {
             day: Some(pane.day),
             on_day: vec![(
-                String::from("demo-api"),
+                String::from("/Users/demo/src/demo-api"),
                 Counted {
                     commits: 2,
                     files: 3,
@@ -305,7 +310,7 @@ mod tests {
                 },
             )],
             in_week: vec![(
-                String::from("demo-api"),
+                String::from("/Users/demo/src/demo-api"),
                 Counted {
                     commits: 5,
                     files: 9,

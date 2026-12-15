@@ -8,16 +8,18 @@
 //! CLI printed. Lines of code are shown as what git counted and are not a
 //! measure of how much was done.
 
-use super::totals::{overlap, project_name};
+use super::totals::{Names, overlap};
 use super::zone::Zone;
 use super::{Log, gitlog};
 use crate::shell::ledger;
-use crate::shell::spend::project_of;
+use crate::shell::spend::project_folder;
 
 /// One project on one stretch of days.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Row {
-    /// The project's name, as the rail shows it.
+    /// The project's folder. Two projects may have the same name.
+    pub folder: String,
+    /// The project's name, as the worklog pane shows it.
     pub project: String,
     /// The person's hours, in seconds.
     pub hours: u64,
@@ -63,11 +65,11 @@ impl Row {
     }
 }
 
-fn row<'a>(rows: &'a mut Vec<Row>, project: &str) -> &'a mut Row {
-    let found = rows.iter().position(|row| row.project == project);
+fn row<'a>(rows: &'a mut Vec<Row>, folder: &str) -> &'a mut Row {
+    let found = rows.iter().position(|row| row.folder == folder);
     let at = found.unwrap_or_else(|| {
         rows.push(Row {
-            project: project.to_string(),
+            folder: folder.to_string(),
             ..Row::default()
         });
         rows.len() - 1
@@ -76,8 +78,8 @@ fn row<'a>(rows: &'a mut Vec<Row>, project: &str) -> &'a mut Row {
 }
 
 /// Each project with hours or turns on the local days `from` up to but not
-/// including `to`, most hours first. `git` holds what was counted in each
-/// project's repository, by the project's name.
+/// including `to`, by name. `git` holds what was counted in each
+/// project's repository, by the project's folder.
 pub fn rows(
     log: &Log,
     turns: &[ledger::Entry],
@@ -92,12 +94,15 @@ pub fn rows(
     for record in log.entries() {
         let seconds = overlap(record, start, end, now);
         if seconds > 0 {
-            row(&mut rows, &project_name(&record.project)).hours += seconds;
+            row(&mut rows, &record.project).hours += seconds;
         }
     }
     let on_days = |turn: &&ledger::Entry| (from..to).contains(&zone.day(turn.at as i64));
     for turn in turns.iter().filter(on_days) {
-        let row = row(&mut rows, &project_of(turn.directory.as_deref(), projects));
+        let row = row(
+            &mut rows,
+            &project_folder(turn.directory.as_deref(), projects),
+        );
         row.turns += 1;
         match turn.seconds {
             Some(seconds) => row.agent_seconds += seconds,
@@ -110,9 +115,13 @@ pub fn rows(
         }
     }
     for (project, counted) in git {
-        if counted.commits > 0 || rows.iter().any(|row| row.project == *project) {
+        if counted.commits > 0 || rows.iter().any(|row| row.folder == *project) {
             row(&mut rows, project).git = Some(counted.clone());
         }
+    }
+    let names = Names::all(log, turns, projects);
+    for row in &mut rows {
+        row.project = names.name(&row.folder);
     }
     rows.sort_by(|a, b| a.project.cmp(&b.project));
     rows
@@ -204,6 +213,47 @@ mod tests {
     }
 
     #[test]
+    fn two_projects_in_folders_with_one_name_have_a_row_each() {
+        let mut log = Log::default();
+        let projects =
+            ["demo-api", "tide-times"].map(|name| format!("/Users/demo/src/{name}/main"));
+        for (project, hours) in projects.iter().zip([1, 2]) {
+            let draft = Draft {
+                project: project.clone(),
+                start: MONDAY,
+                end: MONDAY + hours * 3600,
+                note: String::new(),
+            };
+            let record = log.add(Kind::Entry, draft, MONDAY).unwrap();
+            log.put(record);
+        }
+        let zone = Zone::fixed("UTC", 0);
+        let day = zone.day(MONDAY as i64);
+        let turns = [turn(600, &projects[1], Some(60), None)];
+        let counted = |commits| gitlog::Counted {
+            commits,
+            ..gitlog::Counted::default()
+        };
+        let git = [
+            (projects[0].clone(), counted(3)),
+            (projects[1].clone(), counted(4)),
+        ];
+        let days = (day, day + 1);
+        let rows = rows(&log, &turns, &projects, &zone, days, MONDAY, &git);
+        let shown = |row: &Row| {
+            let commits = row.git.as_ref().map_or(0, |git| git.commits);
+            (row.project.clone(), row.hours, row.turns, commits)
+        };
+        assert_eq!(
+            rows.iter().map(shown).collect::<Vec<_>>(),
+            [
+                (String::from("demo-api/main"), 3600, 0, 3),
+                (String::from("tide-times/main"), 7200, 1, 4),
+            ]
+        );
+    }
+
+    #[test]
     fn a_turn_with_no_length_is_counted_apart_and_never_as_zero() {
         let turns = [
             turn(600, API, None, None),
@@ -229,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn a_week_adds_its_days_and_git_counts_join_by_project_name() {
+    fn a_week_adds_its_days_and_git_counts_join_by_project_folder() {
         let zone = Zone::fixed("UTC", 0);
         let day = zone.day(MONDAY as i64);
         let projects = [API.to_string(), TIDES.to_string()];
@@ -241,8 +291,11 @@ mod tests {
             in_sessions: 2,
         };
         let git = [
-            (String::from("demo-api"), counted.clone()),
-            (String::from("quiet-repo"), gitlog::Counted::default()),
+            (String::from(API), counted.clone()),
+            (
+                String::from("/Users/demo/src/quiet-repo"),
+                gitlog::Counted::default(),
+            ),
         ];
         let turns = [turn(86_400 + 60, API, Some(300), None)];
         let week = (day, day + 7);

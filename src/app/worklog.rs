@@ -21,7 +21,7 @@ use crate::shell::worklog::feeds::{self, Cached, Calendar};
 use crate::shell::worklog::import;
 use crate::shell::worklog::session::{self, Request, Stored};
 use crate::shell::worklog::timer::{Mode, Phase};
-use crate::shell::worklog::totals::{self, AgentWork, Totals, project_name, spell};
+use crate::shell::worklog::totals::{self, AgentWork, Names, Totals, spell};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text, day_label};
 use crate::shell::worklog::{Draft, Kind, Log, Record};
 use crate::style::{self, size, space};
@@ -104,6 +104,8 @@ pub struct WorklogPane {
     exported: Option<String>,
     /// The folders of the known projects, favourites first.
     projects: Vec<String>,
+    /// What to call each project's folder.
+    names: Names,
     /// The project the timer will run on. Empty is no project.
     project: String,
     /// Why the last change was not made.
@@ -188,6 +190,7 @@ impl WorklogPane {
             out_week: Vec::new(),
             exported: None,
             projects: Vec::new(),
+            names: Names::default(),
             project: String::new(),
             problem: None,
             totals: Totals::default(),
@@ -268,7 +271,9 @@ impl WorklogPane {
     fn recount(&mut self) {
         self.totals = totals::totals(&self.log, &self.zone, self.now);
         let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
-        self.agents = totals::agent_work(&turns, &self.projects, &self.zone, self.day);
+        self.names = Names::all(&self.log, &turns, &self.projects);
+        let names = &self.names;
+        self.agents = totals::agent_work(&turns, &self.projects, names, &self.zone, self.day);
         if self.output {
             self.recount_output(&turns);
         }
@@ -303,7 +308,7 @@ impl WorklogPane {
         };
         Item {
             what,
-            title: project_name(&record.project),
+            title: self.names.name(&record.project),
             note,
             start: self.minute(start),
             end: self.minute(end),
@@ -603,7 +608,7 @@ impl WorklogPane {
         ]
         .spacing(space::M)
         .align_y(Alignment::Center);
-        let list = entries::list(id, &shown, &self.zone, self.now, editing);
+        let list = entries::list(id, &shown, &self.names, &self.zone, self.now, editing);
         let mut entries = column![head, list].spacing(space::M);
         if let Some(imported) = &self.imported {
             entries = entries.push(meta(imported.as_str()));
@@ -616,7 +621,7 @@ impl WorklogPane {
             );
         }
         if let Some(form) = &self.form {
-            entries = entries.push(form.view(id, &self.projects));
+            entries = entries.push(form.view(id, &self.projects, &self.names));
         }
         entries.into()
     }
@@ -636,7 +641,7 @@ impl WorklogPane {
         .spacing(space::S);
         for hours in &totals.projects {
             table = table.push(cells(
-                label(project_name(&hours.project)).into(),
+                label(self.names.name(&hours.project)).into(),
                 number(spell(hours.today)),
                 number(spell(hours.week)),
             ));
@@ -763,7 +768,7 @@ impl WorklogPane {
             now: today.then(|| self.minute(self.now as i64)),
             whole: self.whole,
         };
-        let project = project_name(&self.project);
+        let project = self.names.name(&self.project);
         let how = format!(
             "Click a free time under Your hours and plan to plan an hour of {project}. A planned block counts for nothing until it is done, and nothing is written to a calendar."
         );
@@ -1013,6 +1018,36 @@ pub(super) mod tests {
         assert!(shows(&pane, "Tue 3 Mar 2026"));
         assert!(shows(&pane, "No entries on this day."));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn projects_in_folders_with_one_name_are_told_apart_everywhere() {
+        let mut pane = pane("alike");
+        let dir = pane.dir.clone().unwrap();
+        let projects = r#"{"list":[{"path":"/Users/demo/src/tide-times/main","opened":5},
+            {"path":"/Users/demo/src/demo-api/main","favourite":true,"opened":1}]}"#;
+        std::fs::write(dir.join("projects.json"), projects).unwrap();
+        let entry = |id: u64, name: &str, hours: u64| {
+            format!(
+                "{{\"id\":{id},\"project\":\"/Users/demo/src/{name}/main\",\"start\":{},\"end\":{MONDAY}}}\n",
+                MONDAY - hours * 3600
+            )
+        };
+        let entries = [entry(1, "tide-times", 1), entry(2, "demo-api", 2)].concat();
+        std::fs::write(crate::shell::worklog::file(&dir), entries).unwrap();
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+        // Nothing on the pane reads only "main": no button, entry or total.
+        assert!(shows(&pane, "tide-times/main") && shows(&pane, "demo-api/main"));
+        assert!(!shows(&pane, "main"));
+        click(&mut pane, "Add an entry");
+        assert!(!shows(&pane, "main"));
+        click(&mut pane, "Output");
+        assert!(shows(&pane, "demo-api/main") && !shows(&pane, "main"));
+        click(&mut pane, "Export this day as Markdown");
+        let file = dir.join("exports/worklog-2026-03-02.md");
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.contains("| tide-times/main |") && !text.contains("| main |"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
