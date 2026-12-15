@@ -4,6 +4,7 @@
 #
 #   scripts/visual-check.sh [binary]            compare, exit 1 on a change
 #   scripts/visual-check.sh --update [binary]   keep the new pictures
+#   KRANG_VISUAL_ONLY=worklog scripts/visual-check.sh   draw one scene only
 #
 # The app draws its own window to a file, so this needs a GUI session but
 # no screen recording permission. A failed scene leaves its new picture in
@@ -96,6 +97,91 @@ for state in usage usage-plans usage-end; do
   done
 done
 
+# The worklog at 14:00 UTC on Wednesday 4 March 2026: made-up entries from
+# Monday on, a running timer, a planned hour, and a made-up calendar in a
+# local file. The
+# app fetches that file as it would a private link, so the scene takes
+# longer than the others.
+worklog_now=$((dashboard_now + 2 * 86400 + 5 * 3600))
+midnight=$((worklog_now - 14 * 3600))
+cat > "$work/made-up.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:standup@example.com
+SUMMARY:Stand-up
+DTSTART:20260302T093000Z
+DTEND:20260302T094500Z
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+END:VEVENT
+BEGIN:VEVENT
+UID:review@example.com
+SUMMARY:Design review: tide tables
+DTSTART:20260304T110000Z
+DTEND:20260304T120000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:lunch@example.com
+SUMMARY:Lunch walk
+DTSTART:20260304T123000Z
+DTEND:20260304T131500Z
+END:VEVENT
+BEGIN:VEVENT
+UID:sam@example.com
+SUMMARY:Catch-up with Sam
+DTSTART:20260304T130000Z
+DTEND:20260304T133000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:supplier@example.com
+SUMMARY:Supplier call
+DTSTART;TZID=Asia/Tokyo:20260304T170000
+DURATION:PT1H
+END:VEVENT
+BEGIN:VEVENT
+UID:freeze@example.com
+SUMMARY:Release freeze
+DTSTART;VALUE=DATE:20260304
+DTEND;VALUE=DATE:20260306
+END:VEVENT
+BEGIN:VEVENT
+UID:invoices@example.com
+SUMMARY:Send invoices
+DTSTART;VALUE=DATE:20260304
+RRULE:FREQ=MONTHLY;BYMONTHDAY=4
+END:VEVENT
+END:VCALENDAR
+ICS
+for theme in dark light; do
+  state="$work/state-worklog-$theme"
+  mkdir -p "$state"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Worklog","named":true,"tree":{"pane":{"type":"worklog"}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((worklog_now - 7200))},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((worklog_now - 86400))}]}
+JSON
+  cat > "$state/settings.toml" <<TOML
+[[calendars]]
+name = "Work"
+url = "file://$work/made-up.ics"
+TOML
+  cat > "$state/ledger.jsonl" <<JSON
+{"at":$((midnight + 8 * 3600 + 2400)),"agent":"claude","directory":"$HOME/src/demo-api","usage":{"input_tokens":18400,"output_tokens":2100}}
+{"at":$((midnight + 9 * 3600 + 1200)),"agent":"codex","directory":"$HOME/src/demo-api","usage":{"input_tokens":9200,"output_tokens":800}}
+{"at":$((midnight + 10 * 3600 + 1800)),"agent":"qwen","directory":"$HOME/src/tide-times","usage":{"input_tokens":11000,"output_tokens":1300}}
+JSON
+  cat > "$state/worklog.jsonl" <<JSON
+{"id":1,"project":"$HOME/src/demo-api","start":$((midnight - 2 * 86400 + 9 * 3600)),"end":$((midnight - 2 * 86400 + 12 * 3600 + 1800)),"written":1}
+{"id":2,"project":"$HOME/src/tide-times","start":$((midnight - 86400 + 13 * 3600)),"end":$((midnight - 86400 + 15 * 3600 + 900)),"written":2}
+{"id":3,"project":"$HOME/src/demo-api","start":$((midnight + 8 * 3600)),"end":$((midnight + 9 * 3600 + 1200)),"note":"import fix","written":3}
+{"id":4,"project":"$HOME/src/tide-times","start":$((midnight + 10 * 3600)),"end":$((midnight + 10 * 3600 + 2700)),"written":4}
+{"id":5,"project":"$HOME/src/demo-api","start":$((midnight + 13 * 3600 + 1800)),"written":5}
+{"id":6,"kind":"plan","project":"$HOME/src/tide-times","start":$((midnight + 15 * 3600)),"end":$((midnight + 16 * 3600)),"written":6}
+JSON
+done
+
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
@@ -105,6 +191,7 @@ failed=0
 scene() {
   name=$1 layout=$2 seconds=$3
   shift 3
+  [ -z "${KRANG_VISUAL_ONLY:-}" ] || [ "$KRANG_VISUAL_ONLY" = "$name" ] || return 0
   for theme in dark light; do
     shot="$fresh/$name-$theme.bmp"
     with=""
@@ -156,4 +243,5 @@ scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
 scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
 scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
 scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
+scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
 exit $failed
