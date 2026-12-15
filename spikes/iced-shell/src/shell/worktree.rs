@@ -282,6 +282,138 @@ fn plan_from(
     ))
 }
 
+/// The key in the repository's own git settings that keeps the branch a
+/// session branch started from, so a later check judges it against that.
+fn base_key(branch: &str) -> String {
+    format!("branch.{branch}.krangBase")
+}
+
+fn text_of(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("{} is not a name git can be given here", path.display()))
+}
+
+/// Makes the planned worktree on its new branch. The branch follows no
+/// remote branch, so its first push has to say where it goes. Nothing is
+/// fetched first: the base is as fresh as the last fetch.
+pub fn create(plan: &Plan) -> Result<(), String> {
+    if let Some(parent) = plan.path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{} could not be made: {error}", parent.display()))?;
+    }
+    let path = text_of(&plan.path)?;
+    git(
+        &plan.repo,
+        &[
+            "worktree",
+            "add",
+            "--no-track",
+            "-b",
+            &plan.branch,
+            path,
+            &plan.base,
+        ],
+    )
+    .map_err(|error| format!("no worktree was made at {path}: {error}"))?;
+    git(&plan.repo, &["config", &base_key(&plan.branch), &plan.base])?;
+    Ok(())
+}
+
+/// One working folder of a repository, as git lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// The branch's short name. `None` is a bare repository or no branch.
+    pub branch: Option<String>,
+    /// The commit it is on. Empty for a bare repository.
+    pub head: String,
+    /// Locked, so git will not remove or prune it.
+    pub locked: bool,
+    /// Its folder is gone, so `git worktree prune` would forget it.
+    pub prunable: bool,
+}
+
+/// Reads what `git worktree list --porcelain` prints: a block of lines for
+/// each folder, with an empty line between blocks.
+pub fn parse_list(text: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for line in text.lines() {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        if word == "worktree" {
+            entries.push(Entry {
+                path: PathBuf::from(rest),
+                ..Entry::default()
+            });
+            continue;
+        }
+        let Some(entry) = entries.last_mut() else {
+            continue;
+        };
+        match word {
+            "HEAD" => entry.head = rest.to_string(),
+            "branch" => {
+                let name = rest.strip_prefix("refs/heads/").unwrap_or(rest);
+                entry.branch = Some(name.to_string());
+            }
+            "locked" => entry.locked = true,
+            "prunable" => entry.prunable = true,
+            _ => {}
+        }
+    }
+    entries
+}
+
+/// Every working folder of the project's repository. The first is the
+/// repository's own checkout.
+pub fn list(project_dir: &Path) -> Result<Vec<Entry>, String> {
+    let repo = main_checkout(project_dir)?;
+    git(&repo, &["worktree", "list", "--porcelain"]).map(|text| parse_list(&text))
+}
+
+/// What a worktree holds that removing it could lose.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// Files git follows that are changed, staged or not.
+    pub dirty_files: usize,
+    /// Files and folders git does not follow. Ignored ones are not counted.
+    pub untracked_files: usize,
+    /// Commits on this branch that are on no remote.
+    pub unpushed_commits: usize,
+    /// The branch follows a remote branch.
+    pub has_upstream: bool,
+    /// Every commit here is already in the base branch.
+    pub merged_into_base: bool,
+}
+
+/// Looks at a worktree. The base is the one `create` wrote down for the
+/// branch, or else what `base` finds now. A squashed merge is not seen as
+/// merged, because its commits differ.
+pub fn state(path: &Path) -> Result<State, String> {
+    let status = git(path, &["status", "--porcelain"])
+        .map_err(|error| format!("{} could not be checked: {error}", path.display()))?;
+    let untracked_files = status.lines().filter(|line| line.starts_with("??")).count();
+    let dirty_files = status.lines().count() - untracked_files;
+    let count = git(path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
+    let unpushed_commits = count
+        .parse()
+        .map_err(|_| format!("git counted `{count}` commits"))?;
+    let has_upstream = git(path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok();
+    let noted = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .and_then(|branch| git(path, &["config", "--get", &base_key(&branch)]));
+    let base = match noted {
+        Ok(base) => base,
+        Err(_) => base(path)?,
+    };
+    let merged_into_base = git(path, &["merge-base", "--is-ancestor", "HEAD", &base]).is_ok();
+    Ok(State {
+        dirty_files,
+        untracked_files,
+        unpushed_commits,
+        has_upstream,
+        merged_into_base,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +578,138 @@ mod tests {
         assert!(error.contains("git init"), "{error}");
         let error = main_checkout(&dir.join("missing")).unwrap_err();
         assert!(error.contains("is not a folder"), "{error}");
+    }
+
+    /// A clone of a one-commit repository, with a session worktree in it.
+    fn session(dir: &Path) -> Plan {
+        repo(&dir.join("upstream"));
+        run(dir, &["clone", "-q", "upstream", "my demo/main"]);
+        let plan = plan_from(&dir.join("my demo/main"), "t", &Settings::default(), None).unwrap();
+        create(&plan).unwrap();
+        plan
+    }
+
+    fn commit(dir: &Path, file: &str) {
+        std::fs::write(dir.join(file), "more\n").unwrap();
+        run(dir, &["add", file]);
+        run(dir, &["commit", "-q", "-m", file]);
+    }
+
+    #[test]
+    fn create_makes_the_worktree_on_its_branch_in_a_path_with_spaces() {
+        let dir = scratch("create");
+        let plan = session(&dir);
+        assert_eq!(plan.path, dir.join("my demo/worktrees/t"));
+        assert_eq!(plan.base, "origin/trunk");
+        assert!(plan.path.join("a.txt").is_file());
+        assert_eq!(run(&plan.path, &["branch", "--show-current"]), "feat/t");
+        let entries = list(&plan.path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].path, plan.repo);
+        assert_eq!(entries[1].path, plan.path);
+        assert_eq!(entries[1].branch.as_deref(), Some("feat/t"));
+        assert_eq!(entries[1].head, run(&plan.repo, &["rev-parse", "HEAD"]));
+        // The next plan for the same task does not reuse the name.
+        let next = plan_from(&plan.repo, "t", &Settings::default(), None).unwrap();
+        assert_eq!(next.branch, "feat/t-2");
+    }
+
+    #[test]
+    fn create_says_why_git_refused() {
+        let dir = scratch("refused");
+        let mut plan = session(&dir);
+        plan.path = dir.join("my demo/worktrees/other");
+        let error = create(&plan).unwrap_err();
+        assert!(error.starts_with("no worktree was made at"), "{error}");
+        assert!(error.contains("already exists"), "{error}");
+        assert!(!plan.path.exists());
+    }
+
+    #[test]
+    fn the_list_is_read_with_locks_and_missing_folders() {
+        let text = "worktree /Users/demo/src/my demo/main\nHEAD 1111\nbranch refs/heads/trunk\n\n\
+            worktree /Users/demo/src/my demo/worktrees/a\nHEAD 2222\nbranch refs/heads/feat/a\nlocked agent running\n\n\
+            worktree /Users/demo/src/my demo/worktrees/b\nHEAD 3333\ndetached\nprunable gitdir file points to non-existent location\n\n\
+            worktree /Users/demo/src/store.git\nbare\n";
+        let entries = parse_list(text);
+        assert_eq!(entries.len(), 4);
+        assert_eq!(
+            entries[0].path,
+            PathBuf::from("/Users/demo/src/my demo/main")
+        );
+        assert_eq!(entries[0].branch.as_deref(), Some("trunk"));
+        assert!(!entries[0].locked && !entries[0].prunable);
+        assert_eq!(entries[1].branch.as_deref(), Some("feat/a"));
+        assert!(entries[1].locked && !entries[1].prunable);
+        assert_eq!(
+            (entries[2].branch.as_deref(), entries[2].head.as_str()),
+            (None, "3333")
+        );
+        assert!(entries[2].prunable && !entries[2].locked);
+        assert_eq!(
+            (entries[3].branch.as_deref(), entries[3].head.as_str()),
+            (None, "")
+        );
+    }
+
+    #[test]
+    fn git_reports_a_lock_and_a_missing_folder() {
+        let dir = scratch("locked");
+        let plan = session(&dir);
+        run(
+            &plan.repo,
+            &["worktree", "lock", plan.path.to_str().unwrap()],
+        );
+        assert!(list(&plan.repo).unwrap()[1].locked);
+        run(
+            &plan.repo,
+            &["worktree", "unlock", plan.path.to_str().unwrap()],
+        );
+        std::fs::remove_dir_all(&plan.path).unwrap();
+        let entries = list(&plan.repo).unwrap();
+        assert!(entries[1].prunable && !entries[1].locked);
+    }
+
+    #[test]
+    fn state_counts_changed_untracked_and_unpushed() {
+        let dir = scratch("state");
+        let plan = session(&dir);
+        let clean = State {
+            merged_into_base: true,
+            ..State::default()
+        };
+        assert_eq!(state(&plan.path).unwrap(), clean);
+        std::fs::write(plan.path.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(plan.path.join("new.txt"), "new\n").unwrap();
+        std::fs::write(plan.path.join("staged.txt"), "new\n").unwrap();
+        run(&plan.path, &["add", "staged.txt"]);
+        let found = state(&plan.path).unwrap();
+        assert_eq!((found.dirty_files, found.untracked_files), (2, 1));
+        run(&plan.path, &["commit", "-q", "-a", "-m", "work"]);
+        let found = state(&plan.path).unwrap();
+        assert_eq!((found.dirty_files, found.unpushed_commits), (0, 1));
+        assert!(!found.has_upstream && !found.merged_into_base);
+        run(&plan.path, &["push", "-q", "-u", "origin", "feat/t"]);
+        let found = state(&plan.path).unwrap();
+        assert_eq!(found.unpushed_commits, 0);
+        assert!(found.has_upstream && !found.merged_into_base);
+    }
+
+    #[test]
+    fn state_judges_against_the_base_the_branch_started_from() {
+        let dir = scratch("noted");
+        let main = dir.join("demo/main");
+        repo(&main);
+        let plan = plan_from(&main, "t", &Settings::default(), None).unwrap();
+        create(&plan).unwrap();
+        commit(&plan.path, "b.txt");
+        assert!(!state(&plan.path).unwrap().merged_into_base);
+        run(&main, &["merge", "-q", "feat/t"]);
+        // The first checkout moves to another branch. The base stays trunk.
+        run(&main, &["checkout", "-q", "-b", "elsewhere", "HEAD~1"]);
+        let found = state(&plan.path).unwrap();
+        assert!(found.merged_into_base);
+        assert_eq!(found.unpushed_commits, 2);
+        assert!(state(&dir).unwrap_err().contains("could not be checked"));
     }
 }
