@@ -5,9 +5,9 @@ use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::worklog::session::Request;
-use crate::shell::worklog::timer::{Break, Mode, Phase, Running, skips};
+use crate::shell::worklog::timer::{Break, Gap, Mode, Phase, Running, skips};
 use crate::shell::worklog::totals::{project_name, spell};
-use crate::shell::worklog::zone::clock_text;
+use crate::shell::worklog::zone::{clock_text, day_label};
 use crate::style::{self, size, space};
 
 use super::{Message, WorklogMessage, WorklogPane, heading, label, lines, meta};
@@ -143,6 +143,33 @@ impl WorklogPane {
         column![line, modes.wrap()].spacing(space::M).into()
     }
 
+    /// A moment in a gap's line: `18:00`, with its day when that is not
+    /// today, such as `Fri 18:00`.
+    fn gap_end(&self, moment: u64) -> String {
+        let day = self.zone.day(moment as i64);
+        let clock = self.clock(moment as i64);
+        match day_label(day).split_whitespace().next() {
+            Some(name) if day != self.today() => format!("{name} {clock}"),
+            _ => clock,
+        }
+    }
+
+    /// A time the timer saw nothing of, and the way to count it after all.
+    fn gap(&self, id: u64, gap: &Gap) -> Element<'_, Message> {
+        let (from, to) = (self.gap_end(gap.from), self.gap_end(gap.to));
+        let count = Request::Count { from: gap.from };
+        row![
+            meta(format!("Asleep or closed {from} to {to}, left out.")),
+            button(label("Count it").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::secondary)
+                .on_press(Message::Worklog(id, WorklogMessage::Timer(count))),
+        ]
+        .spacing(space::L)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
     pub(super) fn timer(&self, id: u64) -> Element<'_, Message> {
         let line = match &self.timer.timer.phase {
             Phase::Running(running) => self.open_block(id, running),
@@ -153,6 +180,9 @@ impl WorklogPane {
             heading("Timer", "one at a time, kept by its start time"),
             line
         ];
+        for left in self.timer.timer.left.iter().rev() {
+            timer = timer.push(self.gap(id, left));
+        }
         if !self.rest_settings.overlay {
             let off = "Breaks are not enforced: overlay is off under [breaks] in settings.toml.";
             timer = timer.push(meta(off));
@@ -230,6 +260,34 @@ mod tests {
         let pane = WorklogPane::open(dir, Zone::fixed("UTC", 0), Some(MONDAY + 1900));
         assert!(shows(&pane, "25 min of work, then a 5 min break"));
         let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+    }
+
+    #[test]
+    fn a_night_asleep_is_left_out_and_one_press_counts_it() {
+        let mut pane = pane("asleep");
+        click(&mut pane, "Start");
+        // Nine hours of work, then nothing until 08:00 the next day. The
+        // person presses Stop before the first tick.
+        later(&mut pane, 9 * 3600);
+        pane.fixed = Some(MONDAY + 23 * 3600);
+        let _ = pane.update(PANE, WorklogMessage::Tick);
+        click(&mut pane, "Stop");
+        // The last minute may be in the gap: the app keeps a time a minute.
+        let left = pane.timer.timer.left[0];
+        assert!(MONDAY + 9 * 3600 - left.from <= 60);
+        assert_eq!(pane.totals.week, left.from - MONDAY);
+        assert_eq!(pane.totals.today, 0, "none of it was today");
+        // It is offered after a restart too.
+        let (dir, now) = (pane.dir.clone(), pane.fixed);
+        let mut pane = WorklogPane::open(dir.clone(), Zone::fixed("UTC", 0), now);
+        assert!(shows(
+            &pane,
+            "Asleep or closed Mon 17:59 to 08:00, left out."
+        ));
+        click(&mut pane, "Count it");
+        assert_eq!(pane.totals.week, 23 * 3600);
+        assert!(pane.timer.timer.left.is_empty() && pane.problem.is_none());
+        let _ = std::fs::remove_dir_all(dir.unwrap());
     }
 
     #[test]
