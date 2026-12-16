@@ -179,6 +179,76 @@ fn a_note_is_kept_on_its_line_and_a_question_is_typed_with_its_hunk() {
 }
 
 #[test]
+fn a_review_takes_a_look_before_it_can_be_posted() {
+    let mut screen = screen(None, &diff());
+    let author = |screen: &mut Screen, name: &str| {
+        if let Work::Pull(pull) = &mut screen.target.change {
+            pull.author = name.into();
+        }
+    };
+    author(&mut screen, "demo-helper");
+    press(&mut screen, Act::Review);
+    assert!(shows(&screen, "Approve"));
+    assert!(shows(&screen, "Show what will be posted"));
+    // Nothing to say, so GitHub is not even asked.
+    let _ = screen.update(PANE, ScreenMessage::Post(PostMessage::Look));
+    assert!(shows(&screen, "Show what will be posted"));
+    // The press that posts does nothing before the page that shows it.
+    let _ = screen.update(PANE, ScreenMessage::Post(PostMessage::Send));
+    let posting = screen.posting.as_ref().map(|posting| &posting.stage);
+    assert!(matches!(posting, Some(posting::Stage::Writing)));
+    // Letters do not act on the diff below.
+    press(&mut screen, Act::File(1));
+    assert_eq!(on_show(&screen), None);
+    assert!(screen.posting.is_some());
+    press(&mut screen, Act::Back);
+    assert!(screen.posting.is_none());
+    author(&mut screen, "Demo-Owner");
+    press(&mut screen, Act::Review);
+    assert!(!shows(&screen, "Approve"));
+    assert!(shows(&screen, "Comment"));
+}
+
+#[test]
+fn notes_are_kept_until_they_are_posted_for_certain() {
+    let mut screen = screen(None, &diff());
+    let note = |line, on: &str| crate::review::marks::Note {
+        path: "src/rows.rs".into(),
+        old: false,
+        line,
+        on: on.into(),
+        text: "Why?".into(),
+    };
+    let notes = vec![note(11, "let b = 2;"), note(90, "a line that is gone")];
+    screen.record.notes = notes;
+    let sent = |screen: &mut Screen, sent| {
+        screen.posting = Some(Posting {
+            stage: posting::Stage::Posting,
+            ..Posting::default()
+        });
+        // Escape does not walk away from what is on its way to GitHub.
+        press(screen, Act::Back);
+        assert!(screen.posting.is_some());
+        let sent = PostMessage::Sent(Arc::new(sent));
+        let _ = screen.update(PANE, ScreenMessage::Post(sent));
+    };
+    let lost = crate::review::post::Failed::Unknown("no answer".into());
+    sent(&mut screen, Err(lost));
+    assert_eq!(screen.record.notes.len(), 2);
+    assert!(shows(
+        &screen,
+        "It may have been posted: no answer. Look at the pull request on GitHub before you press again."
+    ));
+    sent(
+        &mut screen,
+        Ok("https://github.com/cteic/demo-api/pull/41#r1".into()),
+    );
+    assert!(shows(&screen, "Posted"));
+    let left: Vec<u32> = screen.record.notes.iter().map(|note| note.line).collect();
+    assert_eq!(left, [90]);
+}
+
+#[test]
 fn loading_and_failing_say_so() {
     let mut screen = Screen::new(1, target(), None);
     assert!(shows(&screen, "Reading the diff..."));
