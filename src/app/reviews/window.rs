@@ -78,6 +78,15 @@ impl App {
         Some(keys.with(screen).map(|(screen, act)| act_on(screen, act)))
     }
 
+    /// What one key says to the review screen that has the keyboard.
+    pub(in crate::app) fn review_key(
+        &self,
+        event: &iced::Event,
+        status: iced::event::Status,
+    ) -> Option<Message> {
+        Some(act_on(self.review_on_keys()?, review_act(event, status)?))
+    }
+
     /// The folders of the registered projects, as the sidebar orders them.
     pub(in crate::app) fn review_folders(&self) -> Vec<String> {
         let ordered = self.projects.ordered();
