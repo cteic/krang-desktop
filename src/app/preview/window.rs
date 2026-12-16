@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use iced::{Subscription, Task};
 
-use crate::chat::{Agent, Mode, attach};
+use crate::chat::{Agent, Mode, attach, leftover};
+use crate::preview::hub;
 use crate::preview::picture::{self, Picture};
 use crate::preview::watch;
 use crate::shell::layout::{self, PaneKind, PaneSpec};
@@ -89,7 +90,8 @@ impl App {
         if !self.panes.values().any(open) {
             picture::sweep(&self.preview_dir());
         }
-        let (pane, task) = PreviewPane::new(id, directory);
+        let (mut pane, task) = PreviewPane::new(id, directory);
+        pane.state_dir = Some(self.preview_dir());
         (Body::Preview(Box::new(pane)), task)
     }
 
@@ -148,8 +150,68 @@ impl App {
                 let (device, folder) = (pane.context(), pane.folder());
                 self.ask_about(id, agent, draft(&mention, &device), folder)
             }
-            message => pane.update(id, message),
+            message => {
+                let task = pane.update(id, message);
+                self.place_hub(id);
+                self.note_hubs();
+                task
+            }
         }
+    }
+
+    /// Puts the hub's page over the pane while a hub runs, and takes it
+    /// away when none does.
+    fn place_hub(&mut self, id: u64) {
+        let Some(pane) = self.preview_pane(id) else {
+            return;
+        };
+        let place = pane.hub().map(|hub| (hub.page().to_string(), hub.origin()));
+        let bounds = pane.bounds;
+        match (place, bounds) {
+            (Some((page, origin)), Some(bounds)) if self.web.is_ready() => {
+                if !self.web.has(id)
+                    && let Err(error) = self.web.create_locked(id, &page, &origin)
+                {
+                    eprintln!("krang-desktop: the hub's page did not open: {error}");
+                    return;
+                }
+                self.web.set_bounds(id, bounds);
+            }
+            (Some(_), _) => {}
+            (None, _) => {
+                if let Some(pane) = self.preview_pane(id) {
+                    pane.bounds = None;
+                }
+                self.web.close(id);
+            }
+        }
+        self.sync_web();
+    }
+
+    /// Keeps the list of running hubs that the next start reads, so a hub
+    /// this app leaves behind by crashing is ended then.
+    pub(in crate::app) fn note_hubs(&mut self) {
+        let groups: Vec<i32> = self
+            .panes
+            .values()
+            .filter_map(|pane| match &pane.body {
+                Body::Preview(preview) => preview.hub_group(),
+                _ => None,
+            })
+            .collect();
+        if leftover::update(&mut self.hubs, &groups)
+            && let Some(dir) = &self.state_dir
+            && let Err(error) = leftover::note_in(dir, hub::stop::HUBS, &self.hubs)
+        {
+            eprintln!("krang-desktop: the running device hubs were not noted: {error}");
+        }
+    }
+
+    /// Stops a closing pane's hub and takes its page away. The hub gets
+    /// its minute to end in a process of its own: nothing waits here.
+    pub(in crate::app) fn close_preview(&mut self, id: u64, preview: &mut PreviewPane) {
+        preview.stop_hub();
+        self.web.close(id);
     }
 
     /// Opens a read-only chat beside the pane with the words typed in and

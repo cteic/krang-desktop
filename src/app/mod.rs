@@ -244,6 +244,8 @@ pub struct App {
     saver: Option<Saver>,
     /// The agents that run, as the state folder has them.
     running: Vec<leftover::Agent>,
+    /// The device hubs that preview panes run, for the same reason.
+    hubs: Vec<leftover::Agent>,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
     selftest: Option<selftest::SelfTest>,
@@ -394,6 +396,16 @@ impl App {
         };
         // Before a chat can be resumed beside an agent still on its session.
         let left = state_dir.as_deref().map_or(0, leftover::end);
+        // Returns at once: each hub gets its minute to end on its own.
+        let hubs = state_dir
+            .as_deref()
+            .map_or(0, crate::preview::hub::stop::end_left);
+        let aside = match hubs {
+            0 => aside,
+            _ => format!(
+                "Device hubs a run that did not quit left are being stopped: {hubs}. {aside}"
+            ),
+        };
         let aside = match left {
             0 => aside,
             _ => format!(
@@ -457,6 +469,7 @@ impl App {
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
             running: Vec::new(),
+            hubs: Vec::new(),
             saver: state_dir.clone().and_then(Saver::new),
             state_dir,
             default_vault,
@@ -1173,7 +1186,14 @@ impl App {
         } else {
             self.panes
                 .iter()
-                .filter(|(id, pane)| matches!(pane.body, Body::Web(_)) && self.is_visible(**id))
+                .filter(|(id, pane)| {
+                    let page = match &pane.body {
+                        Body::Web(_) => true,
+                        Body::Preview(preview) => preview.hub().is_some(),
+                        _ => false,
+                    };
+                    page && self.is_visible(**id)
+                })
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -1206,7 +1226,7 @@ impl App {
             return Task::none();
         };
         for (other, pane) in &self.panes {
-            if *other != id && matches!(pane.body, Body::Web(_)) {
+            if *other != id && (matches!(pane.body, Body::Web(_)) || self.web.has(*other)) {
                 self.web.blur(*other);
             }
         }
@@ -1699,8 +1719,10 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) => {}
+                Body::Preview(preview) => self.close_preview(id, preview),
+                Body::Reviews(_) | Body::Calendar(_) => {}
             }
+            self.note_hubs();
         }
     }
 

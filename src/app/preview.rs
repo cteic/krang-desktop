@@ -7,6 +7,8 @@
 
 mod control;
 #[cfg(test)]
+mod control_tests;
+#[cfg(test)]
 mod tests;
 mod touch_area;
 mod view;

@@ -93,6 +93,12 @@ impl PreviewPane {
         }
     }
 
+    /// The hub's process group, from the moment it has one until it is
+    /// stopped. The window notes it for the next start.
+    pub fn hub_group(&self) -> Option<i32> {
+        self.group
+    }
+
     /// Whether the pane holds on to its simulator while it is off.
     pub(super) fn holds_device(&self) -> bool {
         matches!(
