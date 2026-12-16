@@ -965,7 +965,7 @@ END:VCALENDAR\n";
         let mut pane = pane("calendar");
         assert!(shows(
             &pane,
-            "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md."
+            "No calendar is set. Add one in the Calendar tab."
         ));
         fetch(&mut pane);
         assert!(shows(&pane, "Work fetched 09:00."));

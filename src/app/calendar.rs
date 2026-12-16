@@ -4,6 +4,7 @@
 //! It reads the same files as the worklog pane, through the same code, and
 //! plans blocks in the same worklog. Nothing is written to a calendar.
 
+mod links;
 #[cfg(test)]
 mod tests;
 mod week;
@@ -15,6 +16,7 @@ use iced::widget::{Space, button, column, container, responsive, row, text};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
+use crate::shell::worklog::feeds::Secret;
 use crate::shell::worklog::totals::Names;
 use crate::shell::worklog::zone::{Zone, day_label, week_label, week_start};
 use crate::shell::worklog::{Log, Record};
@@ -29,6 +31,8 @@ use super::worklog::{self, label, meta};
 pub enum View {
     Week,
     Day,
+    /// The list of calendars, and the form that adds one.
+    Calendars,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +52,12 @@ pub enum CalendarMessage {
     Project(String),
     /// Read the settings again and fetch every calendar.
     Refresh,
+    /// The name and the private link of a calendar to add.
+    Name(String),
+    Link(Secret),
+    Add,
+    /// Take away a calendar that was added in the app.
+    Remove(String),
     /// The calendars were read, and fetched when that was asked.
     Fetched(Arc<Fetched>),
 }
@@ -76,13 +86,26 @@ pub struct CalendarPane {
     project: String,
     choosing: bool,
     calendars: Calendars,
-    view: View,
+    /// What to read when the reading that is under way ends.
+    again: Option<Ask>,
+    /// What is typed to add a calendar.
+    form: links::Form,
+    /// A calendar was added and its first fetch has not ended.
+    added: bool,
+    /// What the person chose to see. None is the week, or the way to add a
+    /// calendar when there is none.
+    view: Option<View>,
     /// The shown day. The week on show is the one it is in.
     day: i64,
     days: Vec<OneDay>,
     whole: bool,
     /// Why the last change was not made.
     problem: Option<String>,
+}
+
+/// The message that shows the list of calendars, for the self-test.
+pub fn show_calendars() -> CalendarMessage {
+    CalendarMessage::Show(View::Calendars)
 }
 
 impl CalendarPane {
@@ -106,7 +129,10 @@ impl CalendarPane {
             project: String::new(),
             choosing: false,
             calendars: Calendars::default(),
-            view: View::Week,
+            again: None,
+            form: links::Form::default(),
+            added: false,
+            view: None,
             day: 0,
             days: Vec::new(),
             whole: false,
@@ -169,6 +195,16 @@ impl CalendarPane {
             .read(self.dir.as_deref(), &self.zone, self.now, ask, done)
     }
 
+    /// Reads the calendars now, or once more when a reading is under way:
+    /// that one began before the change.
+    fn read_again(&mut self, id: u64, ask: Ask) -> Task<Message> {
+        if self.calendars.fetching {
+            self.again = Some(ask);
+            return Task::none();
+        }
+        self.read(id, ask)
+    }
+
     /// Reads the calendars again when that is due.
     fn read_if_due(&mut self, id: u64) -> Task<Message> {
         match self.calendars.due(self.dir.as_deref(), self.now) {
@@ -183,6 +219,14 @@ impl CalendarPane {
         let only_read = read.failures.is_none();
         self.calendars.take(read);
         self.go(self.day);
+        if let Some(ask) = self.again.take() {
+            return self.read(id, ask);
+        }
+        // A new calendar that was fetched is shown at once. One that
+        // failed leaves the list on show, where it can be removed.
+        if std::mem::take(&mut self.added) && self.calendars.failures.is_empty() {
+            self.view = Some(View::Week);
+        }
         if only_read {
             return self.read_if_due(id);
         }
@@ -206,13 +250,34 @@ impl CalendarPane {
             Act::Done(id) => self.keep(self.log.done(id, self.now)),
             Act::Remove(id) => self.keep(self.log.delete(id, self.now)),
             Act::Open => {
-                self.view = View::Day;
+                self.view = Some(View::Day);
                 self.go(day);
             }
         }
     }
 
+    /// What is on show in a wide pane.
+    fn shown(&self) -> View {
+        let none = self.calendars.known.is_empty() && !self.calendars.fetching;
+        self.view.unwrap_or(match none {
+            true => View::Calendars,
+            false => View::Week,
+        })
+    }
+
     pub fn update(&mut self, id: u64, message: CalendarMessage) -> Task<Message> {
+        // Typing changes only the form: no file is read again for a key.
+        let message = match message {
+            CalendarMessage::Name(name) => {
+                self.form.name = name;
+                return Task::none();
+            }
+            CalendarMessage::Link(link) => {
+                self.form.link = link;
+                return Task::none();
+            }
+            message => message,
+        };
         let before = self.today();
         self.refresh();
         // A worklog pane that is open reads what was changed here.
@@ -232,8 +297,11 @@ impl CalendarPane {
             CalendarMessage::Refresh if !self.calendars.fetching => self.read(id, Ask::All),
             message => {
                 self.problem = None;
+                let mut task = Task::none();
                 match message {
-                    CalendarMessage::Show(view) => self.view = view,
+                    CalendarMessage::Add => task = self.add(id),
+                    CalendarMessage::Remove(name) => task = self.remove(id, &name),
+                    CalendarMessage::Show(view) => self.view = Some(view),
                     CalendarMessage::Go(day) => self.go(day),
                     CalendarMessage::WholeDay(whole) => self.whole = whole,
                     CalendarMessage::Act(day, act) => self.act(day, act),
@@ -244,9 +312,11 @@ impl CalendarPane {
                     }
                     CalendarMessage::Tick
                     | CalendarMessage::Refresh
+                    | CalendarMessage::Name(_)
+                    | CalendarMessage::Link(_)
                     | CalendarMessage::Fetched(_) => {}
                 }
-                Task::none()
+                task
             }
         };
         self.draw_mine();
@@ -275,6 +345,7 @@ impl CalendarPane {
         let (title, step) = match view {
             View::Week => (week_label(week_start(self.day)), 7),
             View::Day => (day_label(self.day), 1),
+            View::Calendars => (String::from("Calendars"), 0),
         };
         let go = |name: &str, day: i64, chosen: bool| {
             chip(name.to_string(), chosen, Some(CalendarMessage::Go(day)))
@@ -282,17 +353,18 @@ impl CalendarPane {
         let today = self.today();
         let shown = match view {
             View::Week => week_start(self.day) == week_start(today),
-            View::Day => self.day == today,
+            View::Day | View::Calendars => self.day == today,
         };
-        let moves = row![
-            text(title).size(size::SUBTITLE).font(style::ui_strong()),
-            Space::new().width(Length::Fill),
-            go("Earlier", self.day - step, false),
-            go("Today", today, shown),
-            go("Later", self.day + step, false),
-        ]
-        .spacing(space::M)
-        .align_y(Alignment::Center);
+        let title = text(title).size(size::SUBTITLE).font(style::ui_strong());
+        let mut moves = row![title, Space::new().width(Length::Fill)]
+            .spacing(space::M)
+            .align_y(Alignment::Center);
+        if view != View::Calendars {
+            moves = moves
+                .push(go("Earlier", self.day - step, false))
+                .push(go("Today", today, shown))
+                .push(go("Later", self.day + step, false));
+        }
         let show = |name: &str, to: View, offered: bool| {
             let message = offered.then_some(CalendarMessage::Show(to));
             chip(name.to_string(), view == to, message)
@@ -301,17 +373,21 @@ impl CalendarPane {
         let choose = CalendarMessage::Choosing(!self.choosing);
         let from_midnight = CalendarMessage::WholeDay(!self.whole);
         let refresh = (!self.calendars.fetching).then_some(CalendarMessage::Refresh);
-        let whole = String::from("From midnight");
-        let tools = row![
+        let mut tools = row![
             show("Week", View::Week, wide),
             show("Day", View::Day, true),
-            chip(project, self.choosing, Some(choose)),
-            chip(whole, self.whole, Some(from_midnight)),
-            chip(String::from("Refresh calendars"), false, refresh),
+            show("Calendars", View::Calendars, true),
         ]
         .spacing(space::M);
+        if view != View::Calendars {
+            let whole = String::from("From midnight");
+            tools = tools
+                .push(chip(project, self.choosing, Some(choose)))
+                .push(chip(whole, self.whole, Some(from_midnight)));
+        }
+        let tools = tools.push(chip(String::from("Refresh calendars"), false, refresh));
         let mut head = column![moves, tools.wrap()].spacing(space::M);
-        if self.choosing {
+        if self.choosing && view != View::Calendars {
             let mut projects = row![].spacing(space::S);
             for project in &self.projects {
                 let choose = CalendarMessage::Project(project.clone());
@@ -330,7 +406,10 @@ impl CalendarPane {
     /// The pane at a width. One too narrow for seven days shows the day.
     fn at_width(&self, id: u64, width: f32) -> Element<'_, Message> {
         let wide = width >= measure::WEEK;
-        let view = if wide { self.view } else { View::Day };
+        let view = match self.shown() {
+            View::Week if !wide => View::Day,
+            view => view,
+        };
         let now = minute(&self.zone, self.today(), self.now as i64);
         let send = move |day, act| Message::Calendar(id, CalendarMessage::Act(day, act));
         let shown = &self.days[(self.day - week_start(self.day)) as usize];
@@ -362,12 +441,13 @@ impl CalendarPane {
                 let body = timeline::view(id, &day, move |act| send(shown.day, act));
                 (body, shown.calendar.crowded.clone(), "This day")
             }
+            View::Calendars => (self.calendars_view(id), Vec::new(), ""),
         };
         let project = self.names.name(&self.project);
         let mut how = format!(
             "Click a free time to plan an hour of {project}. Nothing is written to a calendar."
         );
-        if view != self.view {
+        if view != self.shown() {
             how.push_str(" The week needs a wider pane.");
         }
         let mut pane = column![self.head(id, view, wide)].spacing(space::L);
@@ -379,7 +459,8 @@ impl CalendarPane {
             );
         }
         let notes = self.calendars.notes(&self.zone, self.now, &crowded, place);
-        let notes = column![meta(how), notes].spacing(space::XXS);
+        let how = (view != View::Calendars).then(|| meta(how));
+        let notes = column![how, notes].spacing(space::XXS);
         pane.push(container(body).height(Length::Fill))
             .push(notes)
             .into()

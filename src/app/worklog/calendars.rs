@@ -238,7 +238,7 @@ impl Calendars {
             };
             notes = notes.push(meta(format!("{which} are off: {refused}.")));
         } else if self.known.is_empty() && !self.fetching && !place.is_empty() {
-            let how = "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md.";
+            let how = "No calendar is set. Add one in the Calendar tab.";
             notes = notes.push(meta(how));
         }
         let mut fetched: Vec<String> = Vec::new();
