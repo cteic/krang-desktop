@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use iced_test::Simulator;
 use iced_test::selector::Candidate;
 
+use super::links::LinkField;
 use super::*;
 use crate::app::worklog::calendars;
-use crate::shell::worklog::feeds::Secret;
 use crate::shell::worklog::zone::tests::dublin_in_spring;
 
 const PANE: u64 = 4;
@@ -102,8 +102,121 @@ fn send(pane: &mut CalendarPane, sent: Vec<Message>) {
     }
 }
 
+/// Fills in a name and a link as two pastes, and presses Add. A key in
+/// each field shows that what is typed there is sent.
+fn add(pane: &mut CalendarPane, name: &str, link: &str) {
+    for (field, value) in [(LinkField::Name, name), (LinkField::Link, link)] {
+        let mut ui = laid_out(pane, WIDE);
+        assert!(ui.click(field.id(PANE)).is_ok(), "no field {field:?}");
+        ui.typewrite("k");
+        let sent: Vec<Message> = ui.into_messages().collect();
+        let message = match (field, &sent[..]) {
+            (LinkField::Name, [Message::Calendar(_, CalendarMessage::Name(key))]) => {
+                assert_eq!(key, "k");
+                CalendarMessage::Name(value.to_string())
+            }
+            (LinkField::Link, [Message::Calendar(_, CalendarMessage::Link(key))]) => {
+                assert_eq!(key.typed(), "k");
+                CalendarMessage::Link(Secret::new(value.to_string()))
+            }
+            _ => panic!("{field:?} sent something else"),
+        };
+        let _ = pane.update(PANE, message);
+    }
+    click(pane, WIDE, "Add");
+}
+
 fn gone(pane: &CalendarPane) {
     let _ = std::fs::remove_dir_all(pane.dir.as_deref().unwrap());
+}
+
+#[test]
+fn a_calendar_is_added_shown_and_removed_and_its_link_is_never_drawn() {
+    let mut pane = monday("add");
+    let link = format!(
+        "file://{}/secret-abc123.ics",
+        pane.dir.as_ref().unwrap().display()
+    );
+    let held = |pane: &CalendarPane| {
+        let widths = [WIDE, NARROW].map(|width| words(pane, width).join(" "));
+        widths
+            .iter()
+            .any(|words| words.contains("abc123") || words.contains("file:"))
+            || format!("{:?}", pane.form).contains("abc123")
+    };
+    // With no calendar the way to add one is on show.
+    assert_eq!(count(&pane, WIDE, "Add a calendar"), 1);
+    assert_eq!(count(&pane, NARROW, "Add a calendar"), 1);
+    add(&mut pane, "Work", &link);
+    assert_eq!(pane.problem, None);
+    assert!(pane.calendars.fetching);
+    assert!(pane.form.link.typed().is_empty() && !held(&pane));
+    settle(&mut pane, Ask::Old);
+    // Its first fetch shows the week.
+    assert_eq!(count(&pane, WIDE, "2 to 8 Mar 2026"), 1);
+    assert_eq!(count(&pane, WIDE, "Stand-up"), 3);
+    assert_eq!(count(&pane, WIDE, "Bank holiday · Work"), 1);
+    assert!(!held(&pane));
+    click(&mut pane, WIDE, "Calendars");
+    assert!(!held(&pane) && count(&pane, WIDE, "fetched 09:00") == 1);
+
+    // A failed fetch says why, and where is not said.
+    std::fs::remove_file(pane.dir.as_ref().unwrap().join("secret-abc123.ics")).unwrap();
+    pane.calendars.fetching = false;
+    settle(&mut pane, Ask::All);
+    let failed = "Not fetched: Work: the file could not be read. The last good copy is shown.";
+    assert!(!held(&pane));
+    assert_eq!(count(&pane, WIDE, failed), 1, "{:?}", words(&pane, WIDE));
+
+    click(&mut pane, WIDE, "Remove");
+    settle(&mut pane, Ask::Read);
+    assert_eq!(count(&pane, WIDE, "Your calendars"), 0);
+    assert_eq!(count(&pane, WIDE, "Remove") + count(&pane, WIDE, failed), 0);
+    click(&mut pane, WIDE, "Week");
+    assert_eq!(count(&pane, WIDE, "Stand-up"), 0);
+    gone(&pane);
+}
+
+#[test]
+fn a_bad_link_is_refused_without_being_quoted_and_nothing_is_fetched() {
+    let mut pane = monday("bad");
+    add(
+        &mut pane,
+        "Work",
+        "http://calendar.example.com/private-abc123",
+    );
+    let refused = "That is not a link this app can read. It starts with https:// or webcal://, or it is the path of a file on this Mac.";
+    assert_eq!(count(&pane, WIDE, refused), 1);
+    assert!(!pane.calendars.fetching, "nothing was fetched");
+    let all = words(&pane, WIDE).join(" ");
+    assert!(!all.contains("abc123") && !all.contains("example.com"));
+    // What was typed is still there to put right, under its dots.
+    assert!(pane.form.link.typed().contains("abc123"));
+    assert!(!format!("{:?}", CalendarMessage::Link(pane.form.link.clone())).contains("abc123"));
+    assert!(
+        !pane
+            .dir
+            .as_ref()
+            .unwrap()
+            .join("calendar-links.json")
+            .exists()
+    );
+    gone(&pane);
+}
+
+#[test]
+fn a_link_added_while_the_calendars_are_read_is_read_after() {
+    let mut pane = monday("again");
+    pane.view = Some(View::Calendars);
+    pane.calendars.fetching = true;
+    add(&mut pane, "Work", "/Users/demo/none.ics");
+    assert_eq!(pane.again, Some(Ask::Old));
+    settle(&mut pane, Ask::Read);
+    assert!(pane.calendars.fetching && pane.again.is_none());
+    // It cannot be fetched: the list stays, where it can be removed.
+    settle(&mut pane, Ask::Old);
+    assert_eq!(pane.shown(), View::Calendars);
+    gone(&pane);
 }
 
 #[test]
