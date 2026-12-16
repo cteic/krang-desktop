@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use super::repo::Repo;
@@ -82,38 +83,90 @@ pub struct Listing {
     pub viewer: String,
 }
 
+/// What one run of `gh` left behind.
+pub(super) struct Printed {
+    pub ok: bool,
+    pub out: String,
+    /// The first line it wrote on standard error, such as why it failed.
+    pub said: Option<String>,
+}
+
+/// Why a run of `gh` gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lost {
+    /// It never started, so it asked GitHub nothing.
+    NotStarted(String),
+    /// It started and gave no answer. A write may have arrived.
+    NoAnswer(String),
+}
+
+impl From<Lost> for String {
+    fn from(lost: Lost) -> Self {
+        match lost {
+            Lost::NotStarted(why) | Lost::NoAnswer(why) => why,
+        }
+    }
+}
+
+/// Runs `gh` once, with a time limit. `input` goes in on standard input,
+/// so a person's words are never part of the command line.
+pub(super) async fn run(
+    program: &Path,
+    path: &str,
+    arguments: &[String],
+    input: Option<&str>,
+) -> Result<Printed, Lost> {
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .env("PATH", path)
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let started = command.spawn();
+    let mut child = started
+        .map_err(|error| Lost::NotStarted(format!("start {}: {error}", program.display())))?;
+    let stdin = child.stdin.take();
+    let answer = async move {
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            // When `gh` stops before it reads this, its own words say why.
+            let _ = stdin.write_all(input.as_bytes()).await;
+        }
+        child.wait_with_output().await
+    };
+    let output = match tokio::time::timeout(TIMEOUT, answer).await {
+        Err(_) => {
+            let seconds = TIMEOUT.as_secs();
+            return Err(Lost::NoAnswer(format!(
+                "gh did not answer in {seconds} seconds"
+            )));
+        }
+        Ok(Err(error)) => return Err(Lost::NoAnswer(error.to_string())),
+        Ok(Ok(output)) => output,
+    };
+    let said = String::from_utf8_lossy(&output.stderr);
+    let line = said.lines().map(str::trim).find(|line| !line.is_empty());
+    Ok(Printed {
+        ok: output.status.success(),
+        out: String::from_utf8_lossy(&output.stdout).into_owned(),
+        said: line.map(String::from),
+    })
+}
+
 async fn ask(
     program: &Path,
     path: &str,
     repo: &Repo,
     after: Option<&str>,
 ) -> Result<String, String> {
-    let mut command = Command::new(program);
-    command
-        .args(arguments(repo, after))
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let output = match tokio::time::timeout(TIMEOUT, command.output()).await {
-        Err(_) => {
-            return Err(format!(
-                "gh did not answer in {} seconds",
-                TIMEOUT.as_secs()
-            ));
-        }
-        Ok(Err(error)) => return Err(format!("start {}: {error}", program.display())),
-        Ok(Ok(output)) => output,
-    };
-    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
-    if output.status.success() || !printed.trim().is_empty() {
-        return Ok(printed);
+    let printed = run(program, path, &arguments(repo, after), None).await?;
+    if printed.ok || !printed.out.trim().is_empty() {
+        return Ok(printed.out);
     }
-    let said = String::from_utf8_lossy(&output.stderr);
-    let line = said.lines().find(|line| !line.trim().is_empty());
-    Err(line.map_or_else(
-        || String::from("gh failed and said nothing"),
-        |line| line.trim().to_string(),
-    ))
+    Err(printed
+        .said
+        .unwrap_or_else(|| String::from("gh failed and said nothing")))
 }
 
 /// Reads a repository's open pull requests, a page at a time. `path` is

@@ -14,6 +14,7 @@ pub mod noise;
 pub mod rabbit;
 pub mod repo;
 pub mod rules;
+pub mod source;
 pub mod words;
 
 /// The variable that names another program to run as `gh`.
