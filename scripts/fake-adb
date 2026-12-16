@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for `adb`, with one made-up emulator. See `fake-xcrun`.
+#
+#   KRANG_ADB_BIN=scripts/fake-adb
+here=$(cd "$(dirname "$0")" && pwd)
+[ -z "${KRANG_FAKE_TOLD:-}" ] || echo "adb $*" >> "$KRANG_FAKE_TOLD"
+case "$*" in
+  devices)
+    echo "List of devices attached"
+    [ "${KRANG_FAKE_DEVICES:-}" = none ] || printf 'emulator-5580\tdevice\n' ;;
+  "-s emulator-5580 shell getprop "*) printf 'Demo_Phone\n15\n' ;;
+  "-s emulator-5580 exec-out screencap") python3 "$here/fake-screen.py" raw ;;
+  "-s emulator-5580 shell input "*) ;;
+  *) echo "fake-adb: not answered: $*" >&2; exit 2 ;;
+esac

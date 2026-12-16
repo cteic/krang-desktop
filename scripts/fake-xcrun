@@ -1,0 +1,32 @@
+#!/bin/sh
+# A stand-in for `xcrun simctl`, for showing the preview pane without
+# Xcode. The devices and the picture are made up. Point the app at it:
+#
+#   KRANG_XCRUN_BIN=scripts/fake-xcrun
+#
+# KRANG_FAKE_DEVICES=none lists every device as off, and `bad` fails.
+# KRANG_FAKE_TOLD names a file each command is written to.
+here=$(cd "$(dirname "$0")" && pwd)
+[ -z "${KRANG_FAKE_TOLD:-}" ] || echo "xcrun $*" >> "$KRANG_FAKE_TOLD"
+[ "${1:-}" = simctl ] || { echo "fake-xcrun: only simctl is answered" >&2; exit 2; }
+shift
+case "$*" in
+  "list devices available --json")
+    [ "${KRANG_FAKE_DEVICES:-}" != bad ] || { echo "Unable to boot the Simulator service" >&2; exit 1; }
+    state=Booted
+    [ "${KRANG_FAKE_DEVICES:-}" != none ] || state=Shutdown
+    cat <<JSON
+{"devices":{
+ "com.apple.CoreSimulator.SimRuntime.iOS-18-5":[
+  {"udid":"DEMO-0002","name":"iPhone 16 Pro","state":"Shutdown","isAvailable":true}],
+ "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
+  {"udid":"DEMO-0001","name":"iPhone 17","state":"$state","isAvailable":true},
+  {"udid":"DEMO-0003","name":"iPad Air 11-inch","state":"Shutdown","isAvailable":true}]}}
+JSON
+    ;;
+  "boot DEMO-"*) ;;
+  "io DEMO-"*" screenshot --type=jpeg "*)
+    shift 4
+    python3 "$here/fake-screen.py" png "$1" ;;
+  *) echo "fake-xcrun: not answered: $*" >&2; exit 2 ;;
+esac
