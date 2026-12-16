@@ -5,6 +5,7 @@
 //! put on the Mac. No private interface is used. `docs/preview.md` has the
 //! list of what each one can and cannot do.
 
+pub mod devices;
 pub mod tools;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
