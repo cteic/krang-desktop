@@ -22,6 +22,7 @@ mod keys;
 mod paint;
 mod sheet;
 mod state;
+mod update;
 
 pub use fetch::read;
 pub use keys::{Act, act};
