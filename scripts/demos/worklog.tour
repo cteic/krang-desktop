@@ -12,6 +12,9 @@ wait 700
 click "Stop"
 wait 1000
 click "Output"
+cut
+await-gone "Reading the repositories"
+roll
 wait 1900
 break
 wait 2600

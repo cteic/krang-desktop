@@ -1952,3 +1952,6 @@ hand, showed the first design, and left out everything typed.
 
 `2026-12-16-demos` has the story with its pictures. Not checked: how the GIFs
 look on GitHub itself.
+
+Twenty older evidence pictures showed a real user name, machine name or home
+path. Those parts are covered with a grey box. Nothing else in them changed.
