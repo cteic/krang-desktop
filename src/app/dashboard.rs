@@ -30,11 +30,13 @@ mod aside;
 mod desk;
 #[cfg(test)]
 mod desk_tests;
+mod scene;
 mod tasks;
 #[cfg(test)]
 mod tests;
 
 use desk::{Desk, DeskMessage, Job};
+pub use scene::scene;
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.

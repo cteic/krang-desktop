@@ -156,7 +156,9 @@ JSON
 # Each issue starts a line with `  {"id":` and has its status on that line.
 kept="${FAKE_KRANG_DIR:+$FAKE_KRANG_DIR/issues.json}"
 if [ -n "$kept" ] && [ ! -f "$kept" ]; then
-  issues | sed -e '/^,$/d' -e 's/},$/}/' > "$kept"
+  # Moved into place whole: two of these may start at once.
+  mkdir -p "$FAKE_KRANG_DIR"
+  issues | sed -e '/^,$/d' -e 's/},$/}/' > "$kept.first.$$" && mv "$kept.first.$$" "$kept"
 fi
 if [ "${1:-} ${2:-}" = "issue set" ]; then
   id=${3:-} status=${5:-}

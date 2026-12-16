@@ -96,8 +96,9 @@ TOML
 # its picture is the same on every day. The clock is 09:00 UTC on Monday
 # 2 March 2026, and the scene runs in UTC.
 dashboard_now=1772442000
+for scene in dashboard dashboard-narrow dashboard-stale dashboard-done; do
 for theme in dark light; do
-  state="$work/state-dashboard-$theme"
+  state="$work/state-$scene-$theme"
   mkdir -p "$state"
   cat > "$state/ledger.jsonl" <<JSON
 {"at":$((dashboard_now - 3600)),"agent":"claude","usage":{"cost_usd":0.21,"input_tokens":18400,"output_tokens":2100}}
@@ -112,6 +113,7 @@ JSON
 {"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
 {"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
 JSON
+done
 done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
@@ -443,6 +445,7 @@ scene() {
     with=""
     [ "$layout" = "-" ] || with="--layout $work/$layout.toml"
     env KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-$name-$theme" \
+      FAKE_KRANG_DIR="$work/state-$name-$theme" \
       KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS="$seconds" KRANG_SELFTEST_SHOT="$shot" "$@" \
       perl -e 'alarm 60; exec @ARGV' "$bin" $with >/dev/null 2>&1 || true
     if [ ! -s "$shot" ]; then
@@ -498,7 +501,14 @@ scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
 scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
 scene usage-share usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-share $usage
 scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
-scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
+# The dashboard over a long and partly old list of made-up issues.
+dashboard="KRANG_NOW=$dashboard_now TZ=UTC FAKE_KRANG_LIST=long"
+scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' $dashboard
+scene dashboard-narrow - 3 KRANG_SELFTEST_PROMPTS=' ' $dashboard $narrow
+# Old issues selected to finish together, then one marked done with its undo.
+# Each scene writes to its own copy of the made-up issues.
+scene dashboard-stale - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-stale $dashboard
+scene dashboard-done - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-done $dashboard
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
 # The same week in the Calendar tab, a day of it in a narrow window, the
 # list of calendars, and the way to add one when there is none.

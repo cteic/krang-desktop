@@ -36,6 +36,9 @@
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
 //! `KRANG_SELFTEST_SHOW=calendar` goes to the Calendar tab, or shows the
 //! list of calendars when that tab is open already.
+//! `KRANG_SELFTEST_SHOW=dashboard-stale` selects old issues on the
+//! dashboard, and `dashboard-done` marks one done: both do nothing unless
+//! the tracker is `scripts/fake-krang` with `FAKE_KRANG_DIR` set.
 //! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
 //! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
 //! shows one of those chats with a note from another waiting as a card.
@@ -679,6 +682,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        // Poses the dashboard, once its issues are read: see `scene`.
+        Ok(show @ ("dashboard-stale" | "dashboard-done")) => super::dashboard::scene(app, show)
+            .unwrap_or_else(|| after(Duration::from_millis(200), Step::Show(number))),
         Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
         // Opens the Calendar tab, or the list of calendars in an open one.
         Ok("calendar") => match find_pane(app, |pane| matches!(pane.body, Body::Calendar(_))) {

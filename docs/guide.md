@@ -624,46 +624,90 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 
 One screen for the start of the day, across every project. Add one from
 the palette (**Add a dashboard pane**) or with `type = "dashboard"` in a
-layout. It reads the tracker through the `krang` command and never writes
-to it. `KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and
-made-up issues.
+layout. It reads the tracker through the `krang` command.
+`KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and made-up
+issues.
+
+![The dashboard with what needs you first](../tests/visual/dashboard-dark.png)
 
 | Part | What it shows | Where it comes from |
 | --- | --- | --- |
-| Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
-| Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
+| Top | A greeting, and chat turns and tokens since midnight | `ledger.jsonl` |
+| Issues | One filter of the open issues at a time, for every project or one | `krang issue ls --json` |
 | Sessions | Every open chat with its state, most urgent first | The window, see "Sessions and notes" |
-| In progress | Who has which issue | The tracker's claims |
-| Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
-| Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
+| Briefing | The daily briefing, drawn as Markdown | `krang briefing` |
 | Projects | Favourites, then recent projects, with open issues each | The saved projects |
 
-- The app never approves or accepts. A review or approval row ends in the
-  command you run, such as `krang issue review DEMO-7 --accept`. Click it
-  to copy it.
+A pane 880 points wide or more has the issues on the left and the rest in a
+second column. A narrower one has two choices at the top: **Issues**, and
+**Chats and briefing**.
+
+| Filter | What it keeps |
+| --- | --- |
+| Needs you | Issues to review, then to approve, then blocked ones |
+| In progress | Issues an agent has claimed |
+| Ready | Approved issues that are free to start |
+| Stale | Issues with no change for 30 days, the oldest first |
+| All | Every open issue |
+
+- Stale goes by the tracker's own `updated_at`, or `created_at` when there
+  is no other. An issue with neither is never called stale. When no issue
+  has a date, there is no Stale filter.
+- A group shows its first eight issues and a button for the rest.
+- The app never approves an issue or accepts a result. A row to review or
+  approve has a button that copies the command, such as
+  `krang issue review DEMO-7 --accept`, for you to run.
+
+### Ticking issues off
+
+- The box in front of an issue marks it done. **Not doing** marks it
+  cancelled. Click rows to select several, or press **Select all** for the
+  rows on show, and finish them together.
+- The app runs `krang issue set <id> --status done`, or `cancelled`. The row
+  stays until the tracker answers. If it refuses, the row is as it was and
+  the tracker's words are at the foot of the list.
+- **Undo** sets the status from before. It goes back through the last 20
+  changes made in that pane.
+- An issue that is in progress or in review asks for a second press. Leaving
+  either status ends the agent's claim, and Undo does not bring it back.
+- Only your press in the window writes. No `kd` command or tool does, and
+  a test keeps the rest of the source away from it. The app does not stop an
+  agent from running `krang` itself, in its own shell or with `kd term`.
+
+![Old issues selected to finish together](../tests/visual/dashboard-stale-dark.png)
+
+### Sensitive titles
+
 - A sensitive issue shows its id and project and the words "Title hidden".
-  **Show sensitive titles** shows them. It is off each time the app starts.
-  An issue with no sensitivity set counts as sensitive.
+  **Show sensitive titles** shows them. It is off until you press it, and
+  the app then remembers your choice. An issue with no sensitivity set
+  counts as sensitive.
+- The line that offers Undo gives only the id of a hidden issue. If the
+  tracker's error holds a hidden title, the error is not shown.
 - The briefing lists issues too, so any line of it that names a sensitive
   issue by id or by title is cut down to the id while titles are hidden.
   The rest of the briefing is your own notes and is shown as written. If
   the issue list did not load, the briefing is held back until you show
-  sensitive titles.
-- Each part loads on its own. If `krang briefing` fails, the top says so
-  and the lists still load. If the issue list fails, Today and Projects
-  still show.
-- It reads again on **Refresh** and when it is opened. It has no timer of
-  its own.
-- A click on a project goes to that project. **Open work** and **Usage**
-  send a message that the window does not act on yet.
+  sensitive titles. A sensitive issue closed outside this pane is no longer
+  in the list, so a briefing that still names it shows its title.
+
+### Loading
+
+- Each part loads on its own. If `krang briefing` or the issue list fails,
+  that part says so and the others still load.
+- It reads again on **Refresh**, when it is opened and when a chat's turn
+  ends. It has no timer of its own.
+- A click on a project goes to that project. **Open work** opens the work
+  pane of the issue's project in a new tab.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+
 ## Sessions and notes
 
 Every chat is in one of five states, and each has its own marker in the
 rail: needs you (a ring), blocked (a square), ready (a bar), running (a
 dot) and idle (none). Ready means a turn ended and you have not looked at
-that chat since. The dashboard's first section lists every open chat by
+that chat since. The dashboard lists every open chat by
 urgency, and its row in the rail shows the most urgent state and a count.
 Cmd+J goes to the most urgent chat.
 
