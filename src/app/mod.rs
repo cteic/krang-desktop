@@ -2849,7 +2849,7 @@ impl App {
             }
             Message::Quit => self.shut(),
             Message::Shortcut(action) => return self.shortcut(action),
-            Message::Term(TermEvent { id, event }) => {
+            Message::Term(TermEvent { id, event, .. }) => {
                 let visible = self.is_visible(id);
                 let Some(Pane {
                     body: Body::Terminal(terminal),

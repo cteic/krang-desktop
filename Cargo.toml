@@ -20,6 +20,9 @@ iced = { version = "0.14.0", features = ["tokio", "advanced", "markdown", "highl
 # Already built for `iced`. Named for the quit patch, see vendor/README.md.
 iced_winit = { version = "0.14.0", default-features = false }
 alacritty_terminal = "0.26.0"
+# Already built for `alacritty_terminal`. Named so the terminal's output
+# can be read through a scanner, see src/term/tap.rs.
+polling = "3.11.0"
 wry = "0.57.2"
 raw-window-handle = "0.6.2"
 serde = { version = "1", features = ["derive"] }
