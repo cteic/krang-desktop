@@ -168,3 +168,8 @@ JSON
 state usage usage-dark "" <<JSON
 $dashboard
 JSON
+
+# The plugins demo starts at Home, where the rail has the Plugins row.
+state plugins dashboard-dark "" <<JSON
+$dashboard
+JSON

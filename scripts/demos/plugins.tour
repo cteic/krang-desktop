@@ -1,0 +1,17 @@
+# The plugins each agent has, one opened, and one switched off after a yes.
+cut
+await "Plugins"
+point @700,560
+wait 500
+roll
+wait 700
+click "Plugins"
+await "Read at"
+wait 2200
+click "release-notes"
+wait 2400
+click "Switch off"
+wait 2200
+click "Switch off" #2
+await "Done:"
+wait 2600

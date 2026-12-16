@@ -1,6 +1,6 @@
 # Gallery
 
-Fourteen recordings of the app, each made again by one command:
+Fifteen recordings of the app, each made again by one command:
 `scripts/record-demos.sh`.
 
 The projects, issues, calendars and figures are made up. The agents, the
@@ -92,3 +92,9 @@ A running emulator. Taps go to the device, and its screen can be attached to a q
 Krang, Midnight, Graphite and Clay, dark and light.
 
 ![The settings panel going through four themes, in dark and then in light](images/demos/themes.gif)
+
+## Plugins
+
+What each agent has installed, one plugin opened, and one switched off after the question that shows the command.
+
+![The plugins page: rows by tokens each turn, release-notes opened with its hooks and grants, then Switch off asked and answered](images/demos/plugins.gif)
