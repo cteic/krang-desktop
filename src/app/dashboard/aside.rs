@@ -1,7 +1,7 @@
-//! What the dashboard shows besides issues: the daily briefing and the
-//! projects.
+//! What stands beside the list of issues: the open chats, the daily
+//! briefing and the projects.
 
-use iced::widget::{button, column, markdown, row, text};
+use iced::widget::{button, column, container, markdown, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::projects::Projects;
@@ -10,13 +10,37 @@ use crate::work::briefing;
 
 use super::super::Message;
 use super::super::projects::ProjectMessage;
+use super::super::sessions::{self, Board};
 use super::{DashboardMessage, DashboardPane, label, quiet};
 
 /// How many projects are listed.
 const PROJECTS: usize = 8;
 
 impl DashboardPane {
-    pub(super) fn briefing(&self, mode: style::Mode, focused: bool) -> Element<'_, Message> {
+    pub(super) fn aside<'a>(
+        &'a self,
+        mode: style::Mode,
+        focused: bool,
+        projects: &'a Projects,
+        live: &'a Board,
+    ) -> Element<'a, Message> {
+        let mut parts = column![].spacing(space::HUGE);
+        if !live.rows.is_empty() {
+            parts = parts.push(sessions::view(live));
+        }
+        let parts = parts
+            .push(self.briefing(mode, focused))
+            .push(self.projects(projects));
+        scrollable(
+            container(parts).padding(Padding::default().right(space::XL).bottom(space::HUGE)),
+        )
+        .direction(style::scroll_direction())
+        .style(style::scrollbar)
+        .height(Length::Fill)
+        .into()
+    }
+
+    fn briefing(&self, mode: style::Mode, focused: bool) -> Element<'_, Message> {
         let mut body = column![super::heading("Briefing", None)].spacing(space::M);
         if let Some(error) = &self.briefing.error {
             body = body.push(label(format!(
@@ -50,7 +74,7 @@ impl DashboardPane {
 
     /// The projects in the rail's order, each with its count of open
     /// issues. A click goes to the project.
-    pub(super) fn projects<'a>(&'a self, projects: &'a Projects) -> Element<'a, Message> {
+    fn projects<'a>(&'a self, projects: &'a Projects) -> Element<'a, Message> {
         let rows = briefing::project_rows(projects, self.issues.value.as_deref(), PROJECTS);
         let mut body = column![super::heading("Projects", None)].spacing(space::XS);
         if rows.is_empty() {

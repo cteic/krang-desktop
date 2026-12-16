@@ -1,13 +1,13 @@
-//! The list of issues: a row for each, under a heading for each group.
+//! The list of issues: the filters over it, and a row for each issue.
 
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::projects::Projects;
-use crate::style::{self, size, space};
+use crate::style::{self, measure, size, space};
 use crate::work::Issue;
 use crate::work::briefing;
-use crate::work::triage::{Group, Row};
+use crate::work::triage::{self, Filter, Group, Row};
 
 use super::super::Message;
 use super::{DashboardMessage, DashboardPane, label, quiet};
@@ -38,12 +38,102 @@ fn open_work(id: u64, issue: &Issue, projects: &Projects) -> Message {
 }
 
 impl DashboardPane {
-    pub(super) fn group<'a>(
+    /// Every open issue in the chosen scope, before the filter.
+    fn in_scope(&self) -> Vec<Row<'_>> {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        let mut rows = triage::rows(issues, self.day());
+        rows.retain(|row| self.scope.keeps(row.issue));
+        rows
+    }
+
+    pub(super) fn tasks<'a>(&'a self, id: u64, projects: &'a Projects) -> Element<'a, Message> {
+        let rows = self.in_scope();
+        let mut page = column![self.filters(id, &rows)].spacing(space::M);
+        if let Some(error) = &self.issues.error {
+            let kept = match self.issues.value.is_some() {
+                true => " The list is from the last time it did.",
+                false => "",
+            };
+            page = page.push(
+                container(label(format!("Krang Work did not answer: {error}.{kept}")))
+                    .padding(Padding::from([space::M, space::XL]))
+                    .width(Length::Fill)
+                    .style(style::well_bad),
+            );
+        } else if self.issues.value.is_none() {
+            page = page.push(label("Reading the issues...").style(style::muted));
+        }
+        if self.issues.value.is_some() {
+            page = page.push(self.list(id, rows, projects));
+        }
+        page.into()
+    }
+
+    /// A choice for each filter with its count, and the project. There is
+    /// no stale filter when the tracker dates nothing.
+    fn filters(&self, id: u64, rows: &[Row]) -> Element<'_, Message> {
+        let mut line = row![].spacing(space::XS).align_y(Alignment::Center);
+        for filter in Filter::ALL {
+            if filter == Filter::Stale && !triage::dated(rows) {
+                continue;
+            }
+            let count = rows.iter().filter(|row| filter.keeps(row)).count();
+            let words = row![
+                label(filter.label()).style(style::inherit),
+                quiet(count.to_string())
+            ]
+            .spacing(space::S)
+            .align_y(Alignment::Center);
+            line = line.push(
+                button(words)
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::toggle(self.filter == filter))
+                    .on_press(Message::Dashboard(id, DashboardMessage::Filter(filter))),
+            );
+        }
+        let scopes = triage::scopes(self.issues.value.as_deref().unwrap_or_default());
+        let picker = pick_list(scopes, Some(self.scope.clone()), move |scope| {
+            Message::Dashboard(id, DashboardMessage::Scope(scope))
+        })
+        .width(measure::PICKER)
+        .text_size(size::LABEL)
+        .padding(Padding::from([space::XXS, space::L]))
+        .style(style::picker)
+        .menu_style(style::picker_menu);
+        line.push(picker).wrap().vertical_spacing(space::S).into()
+    }
+
+    /// The rows the filter keeps, under a heading for each group. Stale
+    /// issues are one list, the ones left alone longest first.
+    fn list<'a>(
         &'a self,
         id: u64,
-        rows: &[Row<'a>],
+        mut rows: Vec<Row<'a>>,
         projects: &Projects,
     ) -> Element<'a, Message> {
+        rows.retain(|row| self.filter.keeps(row));
+        let mut body = column![].spacing(space::XXS);
+        if rows.is_empty() {
+            body = body.push(label(self.filter.empty()).style(style::muted));
+        }
+        if self.filter == Filter::Stale {
+            triage::oldest_first(&mut rows);
+            for row in &rows {
+                body = body.push(self.issue_row(id, row, projects));
+            }
+        } else {
+            for group in rows.chunk_by(|a, b| a.group == b.group) {
+                body = body.push(self.group(id, group, projects));
+            }
+        }
+        scrollable(container(body).padding(Padding::default().right(space::L).bottom(space::HUGE)))
+            .direction(style::scroll_direction())
+            .style(style::scrollbar)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn group<'a>(&'a self, id: u64, rows: &[Row<'a>], projects: &Projects) -> Element<'a, Message> {
         let group = rows[0].group;
         let full = self.full.contains(&group);
         let shown = if full { rows.len() } else { ROWS };

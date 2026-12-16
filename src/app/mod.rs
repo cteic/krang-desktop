@@ -706,7 +706,7 @@ impl App {
                 Body::Calendar(Box::new(pane))
             }
             PaneKind::Dashboard => {
-                let (pane, load) = DashboardPane::new(id);
+                let (pane, load) = DashboardPane::new(id, self.state_dir.clone());
                 task = load;
                 Body::Dashboard(Box::new(pane))
             }
