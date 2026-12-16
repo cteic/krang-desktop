@@ -6,6 +6,7 @@
 use serde::Deserialize;
 
 pub mod checks;
+pub mod diff;
 pub mod gh;
 pub mod local;
 pub mod rabbit;
