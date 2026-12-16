@@ -261,7 +261,7 @@ fn a_held_chat_is_title_hidden_with_no_text_until_shown() {
     let _ = app.update(Message::Shortcut(Action::SearchChats));
     type_in(&mut app, "ledger");
     answer(&mut app);
-    // The panel alone: the rail under it lists closed chats by title.
+    // The panel alone, so the rail's own rows do not count.
     let panel = |app: &App, words: &str| {
         let search = app.search.as_ref().unwrap_or_else(|| panic!("no panel"));
         simulator(app.search_view(search)).find(words).is_ok()
@@ -284,6 +284,22 @@ fn a_held_chat_is_title_hidden_with_no_text_until_shown() {
             .as_ref()
             .is_some_and(|search| !search.reveal_held)
     );
+}
+
+#[test]
+fn the_rail_lists_an_earlier_held_chat_without_its_title() {
+    let folder = Folder::new("rail-held");
+    let mut held = chat(
+        "c-held",
+        300,
+        &[("Payroll ledger for March", "Private sums.")],
+    );
+    held.local_only = true;
+    held.agent = crate::chat::Agent::Local;
+    let app = folder.boot(&[held, chat("c-open", 200, &[("Tide tables", "Here.")])]);
+    assert!(shows(&app, "Tide tables"));
+    assert!(shows(&app, "Title hidden"));
+    assert!(!shows(&app, "Payroll ledger for March"));
 }
 
 #[test]
