@@ -6,6 +6,7 @@
 //! `widget` holds one style per role and the few shared pieces of chrome.
 
 pub mod chart;
+pub mod diff;
 pub mod tokens;
 pub mod widget;
 
