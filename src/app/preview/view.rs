@@ -65,6 +65,7 @@ impl PreviewPane {
             let beside = scrollable(
                 container(self.side(id, agent)).padding(Padding::default().right(space::XL)),
             )
+            .direction(style::scroll_direction())
             .style(style::scrollbar);
             let shown = self.shown(id);
             if space.width < NARROW {
@@ -220,6 +221,7 @@ impl PreviewPane {
             );
         }
         scrollable(list.width(Length::Fill))
+            .direction(style::scroll_direction())
             .style(style::scrollbar)
             .height(Length::Fill)
             .into()

@@ -42,7 +42,7 @@ pub enum Command {
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 48] = [
+pub const COMMANDS: [(Command, &str); 49] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
