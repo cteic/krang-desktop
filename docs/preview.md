@@ -35,7 +35,8 @@ plain ASCII text, so the pane refuses anything else and says so.
 `simctl` and `devicectl`, the tools that come with Xcode, have no command
 that taps, scrolls or types (read in their help on Xcode 27.0). The tools
 that can do it use Apple's private frameworks, or install a test driver on
-the simulator. This app uses neither. **Show its window** brings Xcode's own
+the simulator. This app uses neither today. [The plan](ios-control.md) is to
+run Expo Device Hub beside it. **Show its window** brings Xcode's own
 simulator window to the front.
 
 | Way | Gives | Costs |
