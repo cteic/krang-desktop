@@ -13,8 +13,9 @@ use crate::preview::touch::{self, Act, Key};
 use crate::preview::{Device, Platform, Power};
 use crate::style::{self, measure, size, space};
 
+use super::super::probe::probe;
 use super::touch_area::TouchArea;
-use super::{Message, PreviewMessage, PreviewPane};
+use super::{Control, ControlMessage, Message, PreviewMessage, PreviewPane};
 
 /// Under this many points wide, what is beside the picture goes below it.
 const NARROW: f32 = measure::DOCUMENTS * 2.5;
@@ -135,6 +136,19 @@ impl PreviewPane {
         let Some(device) = self.device().filter(|_| !self.more) else {
             return self.to_start(id);
         };
+        // The hub's page is drawn by the system web view over this space.
+        if self.hub().is_some() {
+            return probe(move |bounds| Message::Preview(id, PreviewMessage::Bounds(bounds)))
+                .into();
+        }
+        if self.control == Control::Waiting {
+            return column![
+                text(format!("{} is not running", device.name)).size(size::BODY),
+                quiet("Touch starts again by itself once it is back."),
+            ]
+            .spacing(space::M)
+            .into();
+        }
         if let Some(why) = &self.lost {
             return column![
                 text(format!("{} stopped answering", device.name)).size(size::BODY),
@@ -232,18 +246,10 @@ impl PreviewPane {
         if let Some(problem) = &self.problem {
             side = side.push(text(problem).size(size::META).style(style::bad));
         }
-        if self.picture.is_some()
-            && let Some(device) = self.device()
-        {
+        let shown = self.picture.is_some() || self.control != Control::Off;
+        if shown && let Some(device) = self.device() {
             side = side.push(match device.platform {
-                Platform::Ios => section("Touch")
-                    .push(quiet(
-                        "The picture here is to look at. No tool that comes with Xcode can tap or type in a simulator, so use its own window.",
-                    ))
-                    .push(press(
-                        "Show its window",
-                        Some(Message::Preview(id, PreviewMessage::Window)),
-                    )),
+                Platform::Ios => self.ios_touch(id),
                 Platform::Android => self.keys(id),
             });
         }
@@ -264,6 +270,53 @@ impl PreviewPane {
             );
         }
         side.into()
+    }
+
+    /// Touch on a simulator, through the device hub. Each step says what
+    /// happens before it happens.
+    fn ios_touch(&self, id: u64) -> Column<'_, Message> {
+        let control = |message| Some(Message::Preview(id, PreviewMessage::Control(message)));
+        let window = press(
+            "Show its window",
+            Some(Message::Preview(id, PreviewMessage::Window)),
+        );
+        let offer = press("Control this simulator", control(ControlMessage::Ask));
+        let section = section("Touch");
+        match &self.control {
+            Control::Off => section
+                .push(quiet(
+                    "The picture here is to look at. Expo Device Hub, run beside this app, lets you tap, scroll and type on it.",
+                ))
+                .push(row![offer, window].spacing(space::S).wrap()),
+            Control::Failed(why) => section
+                .push(text(why).size(size::META).style(style::bad))
+                .push(row![offer, window].spacing(space::S).wrap()),
+            Control::Checking => section.push(quiet("Looking for Node.js")),
+            Control::Asking(setup) => section
+                .push(text("Install Expo Device Hub?").size(size::LABEL))
+                .push(quiet(crate::preview::hub::install::question(setup)))
+                .push(
+                    row![
+                        press("Install", control(ControlMessage::Install)),
+                        press("Not now", control(ControlMessage::Plain)),
+                    ]
+                    .spacing(space::S),
+                ),
+            Control::Installing => section.push(quiet("Installing. It takes a minute or so.")),
+            Control::Starting => section.push(quiet("Starting the hub. The picture stays until it answers.")),
+            Control::On(_) | Control::Waiting => section
+                .push(quiet(
+                    "Tap, drag, scroll and type on the page. It runs on this Mac only, and stops when this pane closes.",
+                ))
+                .push(
+                    row![
+                        press("Back to the picture", control(ControlMessage::Plain)),
+                        press("Restart control", control(ControlMessage::Restart)),
+                    ]
+                    .spacing(space::S)
+                    .wrap(),
+                ),
+        }
     }
 
     /// The emulator's keys, and a box for words.

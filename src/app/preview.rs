@@ -5,6 +5,7 @@
 //! pane is open and goes nowhere, unless the person presses the button that
 //! puts it in a chat. That chat is not sent either until they send it.
 
+mod control;
 #[cfg(test)]
 mod tests;
 mod touch_area;
@@ -30,6 +31,8 @@ use crate::preview::{Device, Power};
 use crate::shell::layout::expand_home;
 
 use super::Message;
+
+pub use control::{Control, ControlMessage};
 
 /// How often to look while a device starts, and for how long.
 const STARTING_LOOK: Duration = Duration::from_secs(3);
@@ -69,6 +72,10 @@ pub enum PreviewMessage {
     Ask(Agent),
     /// The picture was kept, under the name a message mentions.
     Kept(Agent, Result<String, String>),
+    /// Touch through the device hub: see `control`.
+    Control(ControlMessage),
+    /// Where the hub's page goes in the window.
+    Bounds(iced::Rectangle),
 }
 
 pub struct PreviewPane {
@@ -95,6 +102,19 @@ pub struct PreviewPane {
     sending: bool,
     /// What the last press could not do.
     problem: Option<String>,
+    /// The state folder, where the hub is installed.
+    pub state_dir: Option<PathBuf>,
+    control: Control,
+    /// What the last hub was started with, to start it again.
+    setup: Option<crate::preview::hub::Setup>,
+    /// The running hub's process group.
+    group: Option<i32>,
+    /// Which start of the hub is the current one.
+    start: u64,
+    /// A look at the devices is due.
+    ticking: bool,
+    /// Where the hub's page goes, once the layout has said.
+    pub bounds: Option<iced::Rectangle>,
 }
 
 fn look(id: u64, known: Option<Tools>) -> Task<Message> {
@@ -144,6 +164,13 @@ impl PreviewPane {
             waiting: VecDeque::new(),
             sending: false,
             problem: None,
+            state_dir: None,
+            control: Control::Off,
+            setup: None,
+            group: None,
+            start: 0,
+            ticking: false,
+            bounds: None,
         };
         let task = Task::batch([look(id, None), read_project(id, pane.folder())]);
         (pane, task)
@@ -177,7 +204,8 @@ impl PreviewPane {
     /// What the live picture needs, or nothing while there is none to show.
     pub fn watch(&self, pane: u64, front: bool, state_dir: &Path) -> Option<Watch> {
         let device = self.device().filter(|device| device.power == Power::On)?;
-        if self.lost.is_some() || self.tall == 0 || self.more {
+        // The hub's page shows the device meanwhile.
+        if self.lost.is_some() || self.tall == 0 || self.more || self.hub().is_some() {
             return None;
         }
         Some(Watch {
@@ -194,6 +222,8 @@ impl PreviewPane {
 
     fn show(&mut self, id: Option<String>) {
         if self.watched != id {
+            self.stop_hub();
+            self.control = Control::Off;
             (self.picture, self.lost, self.problem) = (None, None, None);
             self.waiting.clear();
             self.watched = id;
@@ -225,13 +255,14 @@ impl PreviewPane {
                 self.problem = Some(format!("{} did not come up", device.name));
             }
         }
-        if !running
-            .iter()
-            .any(|up| Some(&up.id) == self.watched.as_ref())
+        if !self.holds_device()
+            && !running
+                .iter()
+                .any(|up| Some(&up.id) == self.watched.as_ref())
         {
             self.show(running.first().map(|up| up.id.clone()));
         }
-        Task::none()
+        self.follow_device(id)
     }
 
     /// Sends the next waiting touch, one at a time and in order.
@@ -334,6 +365,8 @@ impl PreviewPane {
                 }
             },
             // The window's own work: see `window`.
+            PreviewMessage::Control(message) => return self.steer(id, message),
+            PreviewMessage::Bounds(bounds) => self.bounds = Some(bounds),
             PreviewMessage::Web | PreviewMessage::Ask(_) | PreviewMessage::Kept(..) => {}
         }
         Task::none()
@@ -351,6 +384,7 @@ impl PreviewPane {
     pub fn status_note(&self) -> String {
         String::from(match (&self.picture, &self.starting) {
             (_, Some(_)) => "Starting",
+            _ if self.hub().is_some() => "Touch",
             (Some(_), _) => "Live",
             _ if self.looking => "Looking",
             _ => "",
