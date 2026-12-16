@@ -227,7 +227,7 @@ mod tests {
         let day = Day {
             day: 20_802,
             turns: 1,
-            tokens: [1200, 0, 0, 0, 0, 0, 34],
+            tokens: [1200, 0, 0, 0, 0, 0, 0, 34],
         };
         assert_eq!(said(&day), "15 Dec: 1,234 tokens in 1 turn");
     }

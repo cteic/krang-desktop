@@ -78,6 +78,9 @@ pub struct Launch {
     /// The chat stays on this Mac, so the model must be shown to run here
     /// first, see [`super::stay`]. The model is the one asked for, if any.
     pub stay: Option<Option<String>>,
+    /// Who pays for the run, see [`super::billing`]. A chat that stays on
+    /// this Mac is started on the login whatever this says.
+    pub pay: super::billing::Pay,
 }
 
 pub fn start(
@@ -89,7 +92,16 @@ pub fn start(
     run: u64,
     sender: UnboundedSender<RunEvent>,
 ) -> Result<Started, String> {
-    let Launch { args, env, stay } = launch;
+    let Launch {
+        args,
+        env,
+        stay,
+        pay,
+    } = launch;
+    let pay = match stay {
+        Some(_) => super::billing::Pay::default(),
+        None => pay,
+    };
     let home = dirs::home_dir();
     let path = agent_path(home.as_deref(), std::env::var("PATH").ok().as_deref());
     let program = find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?;
@@ -108,6 +120,7 @@ pub fn start(
     };
     command
         .args(args)
+        .args(pay.args(agent))
         .env("PATH", &path)
         // An agent is not a pane: it must not drive the app as one, even
         // when the app itself was started from inside a pane.
@@ -117,7 +130,10 @@ pub fn start(
         .env_remove(crate::kd::protocol::ENV_CLI)
         // What it gets instead is its own chat pane's secret, for the `kd`
         // MCP server it may start.
-        .envs(env)
+        .envs(env);
+    // Last, so nothing above can put a paid switch back.
+    pay.apply(agent, &mut command);
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -139,12 +155,17 @@ pub fn start(
             // Dropping stdin closes it, which tells the agent the prompt is complete.
         }
     });
+    // Whatever the agent writes passes through this before the app keeps
+    // it, so an echoed key never reaches the chat, a log or a saved file.
+    let scrub = pay.clone();
+    drop(pay);
+    let scrub_err = scrub.clone();
     let stderr_reader = thread::spawn(move || {
         let mut text = String::new();
         if let Some(mut stderr) = stderr {
             let _ = stderr.read_to_string(&mut text);
         }
-        text
+        scrub_err.scrub(&text).into_owned()
     });
     thread::spawn(move || {
         if let Some(stdout) = stdout {
@@ -154,7 +175,7 @@ pub fn start(
                     .send(RunEvent {
                         pane,
                         run,
-                        output: RunOutput::Line(line),
+                        output: RunOutput::Line(scrub.scrub(&line).into_owned()),
                     })
                     .is_err()
                 {
@@ -262,6 +283,80 @@ mod tests {
         assert_eq!(agent_path(None, None), "/opt/homebrew/bin:/usr/local/bin");
     }
 
+    /// Runs a made-up agent script to its end and gives back what it said.
+    fn run_script(agent: Agent, body: &str, pay: super::super::billing::Pay) -> Vec<String> {
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let dir = std::env::temp_dir().join(format!(
+            "krang-runner-{}-{}",
+            agent.name(),
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let script = dir.join(agent.program());
+        let _ = std::fs::write(&script, format!("#!/bin/sh\n{body}\n"));
+        let _ =
+            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755));
+        // SAFETY of the test: each agent's variable is set by one test only.
+        unsafe { std::env::set_var(agent.override_env(), &script) };
+        let launch = Launch {
+            pay,
+            ..Launch::default()
+        };
+        assert!(start(agent, launch, Some(&dir), String::new(), 1, 1, sender).is_ok());
+        let mut seen = Vec::new();
+        while let Some(event) = receiver.blocking_recv() {
+            match event.output {
+                RunOutput::Line(line) => seen.push(line),
+                RunOutput::Exit { stderr, .. } => {
+                    seen.push(format!("stderr: {}", stderr.trim()));
+                    break;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        seen
+    }
+
+    #[test]
+    fn a_key_reaches_only_its_agent_and_never_comes_back_out() {
+        use super::super::billing::{Billing, HIDDEN, Pay, Secret};
+        let key = "sk-test-0000-runner-made-up";
+        let pay = Pay {
+            billing: Billing::Key,
+            key: Secret::new(key),
+            cap_usd: None,
+        };
+        let said = run_script(
+            Agent::Codex,
+            "echo \"mine=${CODEX_API_KEY:+set} other=${ANTHROPIC_API_KEY:+set}${DEEPSEEK_API_KEY:+set}\"\n\
+             echo \"refused $CODEX_API_KEY\"\necho \"bad key: $CODEX_API_KEY\" >&2",
+            pay,
+        );
+        assert_eq!(
+            said,
+            [
+                String::from("mine=set other="),
+                format!("refused {HIDDEN}"),
+                format!("stderr: bad key: {HIDDEN}"),
+            ]
+        );
+        // The app's own environment never held it, so no terminal or
+        // other agent started later can inherit it.
+        assert!(std::env::vars().all(|(_, value)| !value.contains(key)));
+    }
+
+    #[test]
+    fn the_login_starts_an_agent_without_the_paid_switches_and_keeps_the_rest() {
+        // SAFETY of the test: no other test reads or sets this variable.
+        unsafe { std::env::set_var("OPENAI_BASE_URL", "http://127.0.0.1:1/v1") };
+        let said = run_script(
+            Agent::Gemini,
+            "echo \"base=${OPENAI_BASE_URL:-gone} home=${HOME:+kept} path=${PATH:+kept}\"",
+            super::super::billing::Pay::default(),
+        );
+        assert_eq!(said[0], "base=gone home=kept path=kept");
+    }
+
     #[test]
     fn streams_lines_then_the_exit() {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -281,8 +376,7 @@ mod tests {
             Agent::Claude,
             Launch {
                 args,
-                env: Vec::new(),
-                stay: None,
+                ..Launch::default()
             },
             Some(&dir),
             "hello\n".into(),

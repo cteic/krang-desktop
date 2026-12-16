@@ -4,6 +4,7 @@
 mod alerts;
 #[cfg(test)]
 mod alerts_tests;
+mod billing;
 mod breaks;
 mod calendar;
 mod chat;
@@ -177,6 +178,7 @@ pub enum Message {
     Rail(rail::RailMessage),
     Bar(topbar::BarMessage),
     Settings(settings::SettingsMessage),
+    Billing(billing::BillingMessage),
     /// Show the documents of the tab's project.
     Documents,
     /// Up or down in whichever list is open: the palette or the quick switcher.
@@ -268,6 +270,7 @@ pub struct App {
     theme: Theme,
     /// What the person chose in the app, as it is kept.
     prefs: Prefs,
+    billing: billing::Panel,
     rail_state: rail::Rail,
     bar: topbar::Bar,
     /// The pane last shown at each place of the top bar.
@@ -481,6 +484,7 @@ impl App {
             mode: Mode::choose(theme_setting, iced::theme::Mode::None),
             theme_setting,
             theme: Mode::choose(theme_setting, iced::theme::Mode::None).theme(),
+            billing: billing::Panel::load(&prefs),
             prefs,
             rail_state: rail::Rail::default(),
             bar: topbar::Bar::default(),
@@ -1077,6 +1081,7 @@ impl App {
                 .iter()
                 .map(|agent| (agent.label(), self.available.contains(agent)))
                 .collect(),
+            billing: self.billing.facts(&self.prefs),
         }
     }
 
@@ -3242,6 +3247,7 @@ impl App {
             Message::Rail(message) => return self.rail_update(message),
             Message::Bar(message) => return self.bar_update(message),
             Message::Settings(message) => return self.settings(message),
+            Message::Billing(message) => return self.billing_update(message),
             Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {

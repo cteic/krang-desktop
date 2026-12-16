@@ -43,6 +43,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSResponder", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 block2 = "0.6.2"
+# Already built for `iced`. Named for the Keychain, where API keys are kept.
+core-foundation = "0.10.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

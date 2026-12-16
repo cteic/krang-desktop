@@ -834,6 +834,8 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             super::topbar::Drawer::Usage,
         ))),
         Ok("settings") => Task::done(Message::Shortcut(super::shortcuts::Action::Settings)),
+        // The Billing section of Settings, `billing-key` with a key saved.
+        Ok(show @ ("billing" | "billing-key")) => super::billing::scene(app, show),
         // Shows the plan of the first work pane, once its issues are read.
         // `plan-end` then scrolls the plan to its end.
         Ok(show @ ("plan" | "plan-end")) => {

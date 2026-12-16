@@ -44,7 +44,7 @@ pub enum Command {
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 51] = [
+pub const COMMANDS: [(Command, &str); 53] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
@@ -109,6 +109,10 @@ pub const COMMANDS: [(Command, &str); 51] = [
         "Add an OpenCode chat pane on the right",
     ),
     (
+        Command::Add(NewPane::Chat(Agent::DeepSeek), false),
+        "Add an OpenCode on DeepSeek chat pane on the right (hosted in China)",
+    ),
+    (
         Command::Add(NewPane::Chat(Agent::Local), false),
         "Add a Local model chat pane on the right (text only)",
     ),
@@ -148,6 +152,10 @@ pub const COMMANDS: [(Command, &str); 51] = [
     (
         Command::Add(NewPane::Chat(Agent::OpenCode), true),
         "Add an OpenCode chat pane below",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::DeepSeek), true),
+        "Add an OpenCode on DeepSeek chat pane below (hosted in China)",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Local), true),

@@ -50,7 +50,7 @@ export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
 export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"
 export KRANG_EMULATOR_BIN="$PWD/scripts/fake-emulator"
 export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
-for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
+for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE DEEPSEEK LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
 done
 

@@ -430,6 +430,7 @@ mod tests {
             directory: None,
             seconds: None,
             usage,
+            billing: crate::chat::billing::Billing::Login,
         }
     }
 

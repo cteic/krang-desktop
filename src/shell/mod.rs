@@ -5,6 +5,7 @@ pub mod chat_search;
 pub mod chime;
 pub mod history;
 pub mod jsonl;
+pub mod keychain;
 pub mod layout;
 pub mod ledger;
 pub mod menu_bar;

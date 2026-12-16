@@ -1,0 +1,23 @@
+# Billing: the login by default, a made-up key typed and shown only as
+# dots, then back to the login. Nothing is saved: under the made-up home
+# the Keychain waits on a prompt nobody answers. The saved key is drawn by
+# the billing-key scene in scripts/visual-check.sh instead.
+cut
+await "Send"
+point @700,600
+wait 600
+key cmd+,
+await "Agents"
+point "Agents"
+scroll 700
+wait 400
+roll
+await "Billing"
+wait 1400
+click "API key"
+wait 900
+click "No key saved yet." 0,30
+type sk-test-0000-made-up-demo-1234
+wait 1500
+click "Your login"
+wait 1500

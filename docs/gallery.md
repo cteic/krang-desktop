@@ -99,6 +99,12 @@ Krang, Midnight, Graphite and Clay, dark and light.
 
 ![The settings panel going through four themes, in dark and then in light](images/demos/themes.gif)
 
+## Billing
+
+Your login by default. A key exported before the app started is named, and chats ignore it. A made-up key typed for Claude Code shows only as dots.
+
+![The Billing section: a warning names an exported key, Claude Code is switched to API key, a made-up key is typed as dots, then it goes back to the login](images/demos/billing.gif)
+
 ## Search chats
 
 Two words typed, the results with the words marked, and the chat opened at the match. Up and Down move between the matches in it.

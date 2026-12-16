@@ -33,6 +33,7 @@ pub struct Facts {
     /// `KRANG_THEME` fixes light or dark, so the choice here waits.
     pub look_fixed: bool,
     pub agents: Vec<(&'static str, bool)>,
+    pub billing: super::billing::Facts,
 }
 
 pub const PAINTS: [(Paint, &str); 4] = [
@@ -211,6 +212,7 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
         section("Alerts", alert_rows(prefs)),
         section("Let an agent in a terminal call you", guide_rows()),
         section("Agents", agents.collect()),
+        section("Billing", super::billing::section(facts.billing)),
         section(
             "Plans, calendars, breaks and agent paths",
             vec![folder.into()],
@@ -218,10 +220,16 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
     ]
     .spacing(space::HUGE);
     scrollable(page)
+        .id(scroll_id())
         .direction(style::scroll_lane())
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()
+}
+
+/// The panel's scroll, so a picture can show its lower sections.
+pub fn scroll_id() -> iced::widget::Id {
+    iced::widget::Id::from(String::from("settings-scroll"))
 }
 
 /// A switch for one of the alert choices.

@@ -156,7 +156,10 @@ pub fn codex_limits(rate_limits: &Value) -> Option<Quota> {
 /// no longer than `timeout`, then stops the program.
 fn run(program: &Path, args: &[&str], path: &str, timeout: Duration) -> Result<String, String> {
     let name = program.display();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    // Asking for an allowance is never billed to a key.
+    super::billing::strip(&mut command);
+    let mut child = command
         .args(args)
         .env("PATH", path)
         .current_dir(std::env::temp_dir())

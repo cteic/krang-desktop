@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::chat::Agent;
+use crate::chat::billing::Billing;
 use crate::chat::event::Usage;
 use crate::shell::jsonl;
 
@@ -31,6 +32,10 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u64>,
     pub usage: Usage,
+    /// Who paid. A turn billed to an API key is kept apart from turns on
+    /// a subscription. A line with no such key was a login turn.
+    #[serde(default, skip_serializing_if = "Billing::is_login")]
+    pub billing: Billing,
 }
 
 impl Entry {
@@ -47,12 +52,18 @@ impl Entry {
             directory,
             seconds: None,
             usage,
+            billing: Billing::Login,
         }
     }
 
     /// The same turn with how long it ran.
     pub fn lasting(self, seconds: Option<u64>) -> Self {
         Self { seconds, ..self }
+    }
+
+    /// The same turn with who paid for it.
+    pub fn billed(self, billing: Billing) -> Self {
+        Self { billing, ..self }
     }
 }
 
@@ -200,6 +211,7 @@ mod tests {
             directory: None,
             seconds: None,
             usage,
+            billing: Billing::Login,
         }
     }
 
@@ -256,6 +268,17 @@ mod tests {
         append(&dir, &good).unwrap();
         assert_eq!(read(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_billed_turn_says_so_and_a_login_turn_writes_nothing_new() {
+        let login = serde_json::to_string(&entry(1, Agent::Claude, Usage::default())).unwrap();
+        assert!(!login.contains("billing"));
+        let keyed = entry(1, Agent::Claude, Usage::default()).billed(Billing::Key);
+        let line = serde_json::to_string(&keyed).unwrap();
+        assert!(line.contains(r#""billing":"key""#), "{line}");
+        let back: Entry = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.billing, Billing::Key);
     }
 
     #[test]
