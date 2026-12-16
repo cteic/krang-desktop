@@ -1,7 +1,8 @@
 # The preview pane
 
-A running iOS simulator or Android emulator, live, beside the code. Open it
-with **Add a preview pane** in the palette, or with `type = "preview"` in a
+A running iOS simulator or Android emulator, live, beside the code. In an
+Expo or React Native project, **Preview the app** in the left panel opens
+it. Anywhere else, use **Add a preview pane** in the palette, or with `type = "preview"` in a
 layout. `directory` names the project's folder.
 
 | Dark | Light |

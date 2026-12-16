@@ -300,6 +300,15 @@ impl App {
                 act(Action::NewTab)
             ),
         ]
+        .extend(self.is_native().then(|| {
+            self.rail_row(
+                Icon::Phone,
+                "Preview the app",
+                None,
+                false,
+                Message::ShowPreview,
+            )
+        }))
         .spacing(space::XXS);
         column![]
             .extend(place.map(|path| self.project_heading(path)))

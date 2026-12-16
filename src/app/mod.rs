@@ -114,6 +114,8 @@ pub enum Message {
     Work(u64, WorkMessage),
     Reviews(u64, ReviewsMessage),
     Preview(u64, PreviewMessage),
+    /// Go to the project's preview pane, or open one beside the pane in use.
+    ShowPreview,
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -216,6 +218,8 @@ pub struct App {
     tool_feed: Feed<ToolCall>,
     /// Commands `kd` wants to run, until the person answers.
     commands: running::Commands,
+    /// The project on show, and whether it is an Expo or React Native one.
+    native: Option<(String, bool)>,
     /// The `kd` socket, when it could be opened.
     tool: Option<Tool>,
     web: WebHost,
@@ -433,6 +437,7 @@ impl App {
             web_feed: Feed::new("web", web_receiver),
             tool_feed: Feed::new("kd", tool_receiver),
             commands: running::Commands::default(),
+            native: None,
             tool,
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
@@ -2816,6 +2821,7 @@ impl App {
         self.mark_seen();
         self.mark_permits();
         self.mark_commands();
+        self.note_native();
         if let Some(tool) = &self.tool {
             tool.cover(self.breaks.blocking());
         }
@@ -2953,6 +2959,7 @@ impl App {
             Message::Tool(call) if call.request.command.waits_for_person() => {
                 self.hold_command(call);
             }
+            Message::ShowPreview => return self.show_preview(),
             Message::RunAnswer(answer) => return self.answer_command(answer),
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)

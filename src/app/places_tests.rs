@@ -160,3 +160,25 @@ fn a_panel_opens_and_shuts_and_a_theme_is_kept() {
     bench.send(Message::Settings(SettingsMessage::Scale(1.0)));
     assert_eq!(bench.kept().paint, Paint::Clay);
 }
+
+#[test]
+fn a_react_native_project_offers_its_preview_and_opens_it_once() {
+    let mut bench = Bench::new("native");
+    assert!(!bench.app.is_native());
+    let package = r#"{"dependencies":{"react-native":"0.80.0"}}"#;
+    std::fs::write(bench.dir.join("demo-api/package.json"), package).unwrap();
+    bench.open("demo-api");
+    assert!(bench.app.is_native());
+    let panes = bench.app.panes.len();
+    bench.send(Message::ShowPreview);
+    assert_eq!(bench.app.panes.len(), panes + 1);
+    let tab = bench.app.active;
+    bench.send(Message::Shortcut(Action::NewChat));
+    bench.send(Message::ShowPreview);
+    assert_eq!(bench.app.active, tab);
+    // Home and the other project do not offer it.
+    bench.open("tide-times");
+    assert!(!bench.app.is_native());
+    bench.send(Message::Bar(BarMessage::Home));
+    assert!(!bench.app.is_native());
+}

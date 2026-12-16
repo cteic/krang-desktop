@@ -8,9 +8,9 @@ use iced::{Subscription, Task};
 use crate::chat::{Agent, Mode, attach};
 use crate::preview::picture::{self, Picture};
 use crate::preview::watch;
-use crate::shell::layout::{PaneKind, PaneSpec};
+use crate::shell::layout::{self, PaneKind, PaneSpec};
 
-use super::super::{App, Body, Message};
+use super::super::{App, Body, Message, NewPane};
 use super::{PreviewMessage, PreviewPane};
 
 /// Keeps the picture on show for a chat, and returns how the message
@@ -29,6 +29,44 @@ fn draft(mention: &str, device: &str) -> String {
 }
 
 impl App {
+    /// Reads the shown project's `package.json` once, when it comes on show.
+    pub(in crate::app) fn note_native(&mut self) {
+        let place = self.place();
+        if self.native.as_ref().map(|(path, _)| path.as_str()) == place {
+            return;
+        }
+        self.native = place.map(|path| {
+            let native = crate::preview::project::of(&layout::expand_home(path)).is_some();
+            (path.to_string(), native)
+        });
+    }
+
+    /// Whether the project on show is an Expo or a React Native one.
+    pub(in crate::app) fn is_native(&self) -> bool {
+        self.native.as_ref().is_some_and(|(_, native)| *native)
+    }
+
+    /// Goes to the project's preview, or opens one beside the pane in use.
+    pub(in crate::app) fn show_preview(&mut self) -> Task<Message> {
+        let place = self.place().map(String::from);
+        let open = self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let mut ids = tab.grid.iter().map(|(_, id)| *id);
+            let shown = |id: &u64| {
+                matches!(
+                    self.panes.get(id).map(|pane| &pane.body),
+                    Some(Body::Preview(_))
+                )
+            };
+            let id = ids.find(shown).filter(|_| tab.project == place)?;
+            Some((index, id))
+        });
+        let Some((index, id)) = open else {
+            return self.split(NewPane::Preview, false);
+        };
+        self.active = index;
+        Task::batch([self.focus_id(id), self.show_tab()])
+    }
+
     fn preview_pane(&mut self, id: u64) -> Option<&mut PreviewPane> {
         match self.panes.get_mut(&id).map(|pane| &mut pane.body) {
             Some(Body::Preview(preview)) => Some(preview),
