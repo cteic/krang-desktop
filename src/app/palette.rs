@@ -47,6 +47,7 @@ pub const COMMANDS: [(Command, &str); 47] = [
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
+    (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
     (Command::Settings, "Open the settings"),

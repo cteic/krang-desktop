@@ -34,6 +34,7 @@
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
+//! `KRANG_SELFTEST_SHOW=calendar` goes to the Calendar tab.
 //! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
 //! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
 //! shows one of those chats with a note from another waiting as a card.
@@ -678,6 +679,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
         Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        Ok("calendar") => Task::done(Message::Pinned(super::Pinned::Calendar)),
         // Opens a made-up chat in every state and shows the sessions list.
         Ok("sessions") => super::sessions::scene(app),
         // The same chats, with a note from one waiting as a card in another.
@@ -912,6 +914,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
             Body::Worklog(_) => String::from("worklog"),
+            Body::Calendar(_) => String::from("calendar"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),

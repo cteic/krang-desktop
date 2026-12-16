@@ -2,6 +2,7 @@
 //! of every message to the pane it is for.
 
 mod breaks;
+mod calendar;
 mod chat;
 mod dashboard;
 mod documents;
@@ -115,6 +116,7 @@ pub enum Message {
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
     Worklog(u64, worklog::WorklogMessage),
+    Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
     WorklogTick,
     /// The work timer's clock, and the cover over the window in a break.
@@ -170,6 +172,7 @@ enum Body {
     Files(FilesPane),
     Usage(usage::UsagePane),
     Worklog(Box<worklog::WorklogPane>),
+    Calendar(Box<calendar::CalendarPane>),
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
@@ -614,7 +617,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) => None,
+            Body::Reviews(_) | Body::Calendar(_) => None,
         }
     }
 
@@ -696,6 +699,11 @@ impl App {
                 let (pane, load) = worklog::WorklogPane::new(id);
                 task = load;
                 Body::Worklog(Box::new(pane))
+            }
+            PaneKind::Calendar => {
+                let (pane, load) = calendar::CalendarPane::new(id);
+                task = load;
+                Body::Calendar(Box::new(pane))
             }
             PaneKind::Dashboard => {
                 let (pane, load) = DashboardPane::new(id);
@@ -852,6 +860,7 @@ impl App {
             },
             Body::Usage(_) => PaneKind::Usage,
             Body::Worklog(_) => PaneKind::Worklog,
+            Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Work(work) => PaneKind::Work {
@@ -1106,6 +1115,7 @@ impl App {
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
             Body::Worklog(_) => String::from("worklog"),
+            Body::Calendar(_) => String::from("calendar"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
@@ -1656,7 +1666,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) => {}
             }
         }
     }
@@ -1688,6 +1698,7 @@ impl App {
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
                             Body::Worklog(_) => "worklog",
+                            Body::Calendar(_) => "calendar",
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
@@ -2077,6 +2088,7 @@ impl App {
             Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
+            Some(Body::Calendar(_)) => Some(Pinned::Calendar),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             _ => None,
         }
@@ -2914,12 +2926,21 @@ impl App {
                     return task;
                 }
             }
+            Message::Calendar(id, message) => {
+                if let Some(Body::Calendar(calendar)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return calendar.update(id, message);
+                }
+            }
             Message::Break(message) => return self.rest(message),
             Message::WorklogTick => {
                 let mut tasks = Vec::new();
                 for (id, pane) in &mut self.panes {
                     if let Body::Worklog(worklog) = &mut pane.body {
                         tasks.push(worklog.update(*id, worklog::WorklogMessage::Tick));
+                    } else if let Body::Calendar(calendar) = &mut pane.body {
+                        tasks.push(calendar.update(*id, calendar::CalendarMessage::Tick));
                     }
                 }
                 return Task::batch(tasks);
@@ -3557,7 +3578,7 @@ impl App {
                     .map(|_| Message::Sessions(sessions::SessionsMessage::Tick)),
             );
         }
-        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_));
+        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_) | Body::Calendar(_));
         if self.panes.values().any(worklog) {
             // A running timer's length is drawn in minutes.
             let half_a_minute = std::time::Duration::from_secs(30);
@@ -3641,6 +3662,11 @@ impl App {
             Body::Dashboard(dashboard) => {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
+            Body::Calendar(calendar) => (
+                "Calendar",
+                String::from("your calendars, hours and plan"),
+                calendar.status_note(),
+            ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Usage(usage) => (
                 "Usage",
@@ -3958,6 +3984,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
+                Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
                 Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
@@ -4142,14 +4169,16 @@ fn leaf_ids(grid: &pane_grid::State<u64>, node: &pane_grid::Node) -> Vec<u64> {
 pub enum Pinned {
     Dashboard,
     Usage,
+    Calendar,
     Worklog,
     Reviews,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 4] = [
+    const ALL: [Pinned; 5] = [
         Pinned::Dashboard,
         Pinned::Usage,
+        Pinned::Calendar,
         Pinned::Worklog,
         Pinned::Reviews,
     ];
@@ -4158,6 +4187,7 @@ impl Pinned {
         match self {
             Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
+            Pinned::Calendar => "Calendar",
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
         }
@@ -4167,6 +4197,7 @@ impl Pinned {
         match self {
             Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
+            Pinned::Calendar => PaneKind::Calendar,
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
         }
