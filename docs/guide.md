@@ -13,7 +13,8 @@ in `ie.cteic.krang-desktop`. Every command here runs from the repo root.
 
 ## How it looks
 
-Tabs sit in a rail on the left, and the shown tab lists its panes. Each pane
+The bar across the top has **Home** and a tab for each open project. The rail
+on the left lists what belongs to the one you are in. Each pane
 is a rounded surface. The focused pane is brighter. Beside other panes its
 status line is also filled with the accent colour. A pane that is alone has a
 plain line.
@@ -27,6 +28,36 @@ plain line.
 The app follows the system's light or dark appearance and changes with it
 while running. Dark is used when the system does not say.
 `KRANG_THEME=light` or `KRANG_THEME=dark` fixes the choice.
+
+### The top bar
+
+| Part | What it does |
+| ---- | ------------ |
+| **Home** | Your dashboard, usage, worklog and reviews, and the chats that belong to no project |
+| A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
+| **+** | Opens a project |
+| The usage figure | The share used of the plan nearest its limit, or today's tokens when no agent gives a share. A press shows every agent. |
+| The magnifier | Commands and panes, as Cmd+K |
+| The cog | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma |
+
+Drag an empty part of the bar to move the window. Double-click it to zoom.
+
+Drag the rail's right edge to make the rail wider or narrower. Double-click
+the edge to put it back. What you choose in the settings panel, and the
+rail's width, are kept in `preferences.json` in the state folder.
+
+### The Dock icon and the menu bar mark
+
+`scripts/bundle-macos.sh` makes the Dock icon from `assets/icon/icon.png`, a
+1024 pixel square. To use your own picture, replace that file and run the
+script again. Leave about 100 clear pixels at each edge, as Apple's icons do.
+To keep the app in the Dock, right-click its icon there and choose Options,
+then Keep in Dock.
+
+The mark in the menu bar is `assets/icon/menu-bar.png`, 36 pixels, black on
+clear: macOS colours it. A press brings the window to the front. The number
+beside it is how many chats wait for you. The settings panel turns it off.
+`scripts/draw-icon.swift` draws both pictures.
 
 Every colour, text size, space, radius and font family is in `src/style`.
 `tokens.rs` holds the colours for both modes and `widget.rs` holds one style
@@ -358,21 +389,22 @@ app was started in.
 
 ## Projects
 
-A project is a folder you work in. The rail lists each project with its
-tabs under it, then the tabs that belong to no project.
+A project is a folder you work in. Each open project has a tab in the top
+bar.
 
 | To | Do this |
 | -- | ------- |
-| Open a project | Press Cmd+Shift+O, or the **Open project** button. Type part of its name, or a folder such as `~/src/api`, then Enter. |
-| Go to a project | Click its name in the rail. A project with no tab gets one, with a chat in the project's folder. |
-| Keep a project listed | Click its star. Favourites come first, by name. |
+| Open a project | Press Cmd+Shift+O, or **+** in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click its tab, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
+| Keep a project's tab | Click the star beside its name in the rail. Favourites come first, by name. |
+| Close a project | Click the × on its tab. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
 
 - The list offers the projects you have opened, then every git repository
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- The rail shows every project that has a tab, every favourite, and the
-  five opened most recently.
+- The top bar shows every project with something open in it, and every
+  favourite.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.
@@ -435,8 +467,9 @@ Cmd is the Super key on Linux.
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
 | Cmd+] and Cmd+[          | Next and previous pane                         |
-| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab                       |
-| Cmd+1 to Cmd+9           | Go to a tab                                    |
+| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the project        |
+| Cmd+1, Cmd+2 to Cmd+9    | Go to Home, go to a project                    |
+| Cmd+,                    | Themes and settings                            |
 | Cmd+W, Cmd+Shift+W       | Close the pane, close the tab                  |
 | Escape                   | Close the palette, switcher, find or completion |
 | Shift+Enter in a terminal | A new line without sending, for agent prompts |

@@ -136,7 +136,7 @@ pub mod measure {
     /// The widest a page of settings or figures is set.
     pub const PAGE: f32 = 860.0;
     /// The bar across the top, with the window's own buttons at its start.
-    pub const BAR: f32 = 40.0;
+    pub const BAR: f32 = 36.0;
     pub const TRAFFIC_LIGHTS: f32 = 76.0;
     pub const BAR_CONTROL: f32 = 28.0;
     /// What the top bar keeps for its right end, and the most a tab takes.
