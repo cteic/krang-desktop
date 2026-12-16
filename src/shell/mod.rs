@@ -1,5 +1,6 @@
 //! The window's tabs and pane trees, and saving them between runs.
 
+pub mod chat_search;
 pub mod history;
 pub mod jsonl;
 pub mod layout;
