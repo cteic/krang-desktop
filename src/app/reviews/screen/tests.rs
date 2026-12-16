@@ -1,0 +1,197 @@
+//! The review screen on a made-up diff, laid out without a window. No
+//! `gh` runs, and nothing is posted.
+
+use iced::advanced::renderer::Headless;
+use iced::mouse::{Cursor, Event::CursorMoved};
+use iced_test::futures::futures::executor::block_on;
+use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::simulator;
+
+use super::*;
+use crate::review::diff::{parse, tests::TWO_HUNKS};
+use crate::review::tests::pulls;
+use crate::style::{self, Mode};
+
+const PANE: u64 = 9;
+
+fn bounds(width: f32) -> Rectangle {
+    Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 600.0))
+}
+
+/// A second file and a lock file after the first.
+fn diff() -> String {
+    let second = "diff --git a/tests/rows.rs b/tests/rows.rs\n--- a/tests/rows.rs\n+++ \
+                  b/tests/rows.rs\n@@ -1 +1,2 @@\n #[test]\n+#[ignore]\n";
+    let lock = "diff --git a/Cargo.lock b/Cargo.lock\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-a\n+b\n";
+    format!("{lock}{TWO_HUNKS}{second}")
+}
+
+pub fn reading(printed: &str, head: &str) -> ScreenMessage {
+    ScreenMessage::Read(Arc::new(Ok(Reading {
+        files: parse(printed),
+        head: head.into(),
+        remote: false,
+    })))
+}
+
+fn target() -> Target {
+    let pull = pulls().remove(0);
+    Target {
+        subject: Subject::Pull("cteic/demo-api".into(), pull.number),
+        folder: "/Users/demo/src/demo-api".into(),
+        repo: Some(Repo {
+            owner: "cteic".into(),
+            name: "demo-api".into(),
+        }),
+        change: Work::Pull(Box::new(pull)),
+        viewer: "demo-owner".into(),
+        place: Some((1, 2)),
+        worktree: None,
+    }
+}
+
+fn screen(state: Option<PathBuf>, printed: &str) -> Screen {
+    let mut screen = Screen::new(1, target(), state);
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(900.0)));
+    let _ = screen.update(PANE, reading(printed, "aaaa"));
+    screen
+}
+
+fn press(screen: &mut Screen, act: Act) -> Then {
+    screen.update(PANE, ScreenMessage::Act(act)).1
+}
+
+fn shows(screen: &Screen, words: &str) -> bool {
+    let view = screen.view(PANE, Mode::Dark);
+    simulator(view).find(words).is_ok()
+}
+
+fn on_show(screen: &Screen) -> Option<&str> {
+    screen.entry().map(|entry| entry.file.path.as_str())
+}
+
+#[test]
+fn it_says_what_is_left_and_folds_what_nobody_wrote() {
+    let mut screen = screen(None, &diff());
+    assert_eq!(
+        screen.progress(),
+        "0 of 2 files viewed, 0 of 6 lines · 1 folded, not counted"
+    );
+    assert!(shows(&screen, "1 of 2 in its stack"));
+    assert!(shows(&screen, "Worth a second look"));
+    press(&mut screen, Act::File(1));
+    assert_eq!(on_show(&screen), Some("src/rows.rs"));
+    // The keys start on the first change.
+    assert!(screen.changes(screen.page.cursor));
+    press(&mut screen, Act::File(1));
+    press(&mut screen, Act::File(1));
+    assert_eq!(on_show(&screen), Some("Cargo.lock"));
+    assert!(shows(&screen, "Lock file"));
+    press(&mut screen, Act::Open);
+    assert!(!shows(&screen, "Show it"));
+}
+
+#[test]
+fn viewed_goes_on_to_the_next_file_and_ends_where_the_next_step_is() {
+    let mut screen = screen(None, &diff());
+    press(&mut screen, Act::File(1));
+    press(&mut screen, Act::Viewed);
+    assert_eq!(on_show(&screen), Some("tests/rows.rs"));
+    assert_eq!((screen.tally().viewed, screen.tally().read), (1, 5));
+    press(&mut screen, Act::Viewed);
+    assert_eq!(on_show(&screen), None);
+    assert!(screen.tally().done());
+    assert!(shows(&screen, "You have viewed every file."));
+    assert_eq!(press(&mut screen, Act::Pull(1)), Then::Move(1));
+    assert_eq!(press(&mut screen, Act::Back), Then::Leave);
+}
+
+#[test]
+fn the_place_is_kept_and_a_file_that_changed_says_so() {
+    let dir = std::env::temp_dir().join(format!("krang-screen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut first = screen(Some(dir.clone()), &diff());
+    press(&mut first, Act::File(1));
+    press(&mut first, Act::Viewed);
+    drop(first);
+    // One more line came into the file that was viewed.
+    let later = diff().replace("@@ -10,4 +10,5 @@", "@@ -10,4 +10,6 @@");
+    let later = later.replace("+let c = 3;\n", "+let c = 3;\n+let new = 4;\n");
+    let mut again = screen(Some(dir.clone()), &later);
+    assert_eq!(on_show(&again), Some("tests/rows.rs"));
+    assert_eq!(again.entries[0].mark, Mark::Changed);
+    press(&mut again, Act::File(-1));
+    assert!(shows(&again, "changed since you viewed it: 1 new"));
+    press(&mut again, Act::Since);
+    assert!(shows(&again, "1 part you have read is hidden"));
+    assert_eq!(
+        again.fresh(),
+        Some(&[false, false, false, true, false, false][..])
+    );
+    // The keys stop only at what is new.
+    assert_eq!(again.number(again.page.cursor), Some((false, 13)));
+    again.page.cursor = 0;
+    press(&mut again, Act::Change(1));
+    assert_eq!(again.number(again.page.cursor), Some((false, 13)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn two_versions_show_side_by_side_only_where_there_is_room() {
+    let mut screen = screen(None, &diff());
+    press(&mut screen, Act::File(1));
+    press(&mut screen, Act::Split);
+    assert!(!screen.splits());
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1400.0)));
+    assert!(screen.splits());
+    assert!(shows(&screen, "Side by side"));
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(500.0)));
+    assert!(!screen.splits());
+    // A narrow pane shows the list or the diff, never both.
+    assert!(shows(&screen, "What it is about"));
+    press(&mut screen, Act::Files);
+    assert!(!shows(&screen, "What it is about"));
+    assert!(shows(&screen, "Mark viewed"));
+}
+
+#[test]
+fn loading_and_failing_say_so() {
+    let mut screen = Screen::new(1, target(), None);
+    assert!(shows(&screen, "Reading the diff..."));
+    let failed = ScreenMessage::Read(Arc::new(Err(String::from("no network"))));
+    let _ = screen.update(PANE, failed);
+    assert!(shows(&screen, "The diff could not be read."));
+    assert!(shows(&screen, "no network"));
+}
+
+/// A diff longer than the pane, scrolled a few rows at a time in one
+/// window, as a wheel does.
+#[test]
+fn scrolling_a_long_diff_draws_only_what_is_in_view() {
+    let mut printed = String::from("diff --git a/a.rs b/a.rs\n@@ -1,2500 +1,2500 @@\n");
+    for at in 0..2500 {
+        printed.push_str(&format!("-let a = {at};\n+let b = {at};\n"));
+    }
+    let mut screen = screen(None, &printed);
+    press(&mut screen, Act::File(1));
+    let size = iced::Size::new(900.0, 600.0);
+    let renderer = <iced::Renderer as Headless>::new(style::ui(), iced::Pixels(13.0), None);
+    let mut renderer = block_on(renderer).unwrap_or_else(|| panic!("no renderer"));
+    let mut cache = Cache::default();
+    let moved = iced::Point::new(500.0, 300.0);
+    for step in 0..40 {
+        screen.offset = step as f32 * 130.0;
+        let view = screen.view(PANE, Mode::Dark);
+        let mut drawn = UserInterface::build(view, size, cache, &mut renderer);
+        let _ = drawn.update(
+            &[iced::Event::Mouse(CursorMoved { position: moved })],
+            Cursor::Available(moved),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+        cache = drawn.into_cache();
+    }
+    let shown = sheet::window(&screen.page.rows, 130.0, 30.0).len();
+    assert!(shown < 60, "{shown} rows are built");
+}

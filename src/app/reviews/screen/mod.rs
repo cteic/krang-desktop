@@ -28,6 +28,9 @@ mod state;
 mod update;
 mod view;
 
+#[cfg(test)]
+mod tests;
+
 pub use fetch::read;
 pub use keys::{Act, act};
 use paint::Paint;
