@@ -8,6 +8,7 @@ use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::simulator;
 
 use super::*;
+use crate::chat::Agent;
 use crate::review::diff::{parse, tests::TWO_HUNKS};
 use crate::review::tests::pulls;
 use crate::style::{self, Mode};
@@ -62,7 +63,7 @@ fn press(screen: &mut Screen, act: Act) -> Then {
 }
 
 fn shows(screen: &Screen, words: &str) -> bool {
-    let view = screen.view(PANE, Mode::Dark);
+    let view = screen.view(PANE, &[Agent::Claude], Mode::Dark);
     simulator(view).find(words).is_ok()
 }
 
@@ -155,6 +156,29 @@ fn two_versions_show_side_by_side_only_where_there_is_room() {
 }
 
 #[test]
+fn a_note_is_kept_on_its_line_and_a_question_is_typed_with_its_hunk() {
+    let mut screen = screen(None, &diff());
+    press(&mut screen, Act::File(1));
+    press(&mut screen, Act::Change(1));
+    press(&mut screen, Act::Note);
+    let Dock::Note(note, content, None) = &mut screen.dock else {
+        panic!("no note is open");
+    };
+    assert_eq!((note.line, note.on.as_str()), (40, "old end"));
+    *content = iced::widget::text_editor::Content::with_text("Why?");
+    // Escape does not throw words away.
+    press(&mut screen, Act::Back);
+    assert!(matches!(screen.dock, Dock::Note(..)));
+    let _ = screen.update(PANE, ScreenMessage::Talk(TalkMessage::Keep));
+    assert_eq!(screen.record.notes.len(), 1);
+    assert!(shows(&screen, "Your note"));
+    let question = screen.question().unwrap_or_default();
+    assert!(question.contains("File: src/rows.rs, near line 40"));
+    assert!(question.contains("-old end\n+new end\n"), "{question}");
+    assert!(!question.contains("let b"));
+}
+
+#[test]
 fn loading_and_failing_say_so() {
     let mut screen = Screen::new(1, target(), None);
     assert!(shows(&screen, "Reading the diff..."));
@@ -181,7 +205,7 @@ fn scrolling_a_long_diff_draws_only_what_is_in_view() {
     let moved = iced::Point::new(500.0, 300.0);
     for step in 0..40 {
         screen.offset = step as f32 * 130.0;
-        let view = screen.view(PANE, Mode::Dark);
+        let view = screen.view(PANE, &[], Mode::Dark);
         let mut drawn = UserInterface::build(view, size, cache, &mut renderer);
         let _ = drawn.update(
             &[iced::Event::Mouse(CursorMoved { position: moved })],

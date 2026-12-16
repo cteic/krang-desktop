@@ -25,6 +25,7 @@ mod paint;
 mod rows;
 mod sheet;
 mod state;
+mod talk;
 mod update;
 mod view;
 
@@ -35,6 +36,7 @@ pub use fetch::read;
 pub use keys::{Act, act};
 use paint::Paint;
 use sheet::{Remark, Row, Sheet};
+use talk::{Dock, TalkMessage};
 
 #[derive(Debug, Clone)]
 pub enum ScreenMessage {
@@ -53,6 +55,7 @@ pub enum ScreenMessage {
     Show(Option<usize>),
     /// Show a file at one of its lines, by the line's place in the diff.
     Find(usize, usize),
+    Talk(TalkMessage),
     /// A press on a row: the keys act on it from now on.
     Press(usize),
 }
@@ -195,6 +198,7 @@ pub struct Screen {
     pub listed: f32,
     /// What its author wrote, parsed.
     pub words: Vec<iced::widget::markdown::Item>,
+    pub dock: Dock,
     /// What went wrong last, such as a mark that could not be saved.
     pub said: Option<String>,
     /// Where marks are kept. None keeps nothing.

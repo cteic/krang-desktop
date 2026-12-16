@@ -13,7 +13,7 @@ use crate::style::{self, space};
 use super::super::{Message, label};
 use super::fetch::wrap;
 use super::sheet::{Item, Sheet};
-use super::{Act, Entry, Loaded, Page, Screen, ScreenMessage, Then, Work};
+use super::{Act, Dock, Entry, Loaded, Page, Screen, ScreenMessage, Then, Work};
 
 /// The scrollable the diff is in.
 pub fn diff_id(id: u64) -> iced::widget::Id {
@@ -94,6 +94,7 @@ impl Screen {
                     _ => Task::none(),
                 }
             }
+            ScreenMessage::Talk(message) => self.talk(id, message),
             ScreenMessage::Act(act) => return self.act(id, act),
         };
         (task, Then::Stay)
@@ -246,6 +247,13 @@ impl Screen {
 
     fn act(&mut self, id: u64, act: Act) -> (Task<Message>, Then) {
         self.said = None;
+        if !self.reaches(act) {
+            let task = match act {
+                Act::Back => self.back(),
+                _ => Task::none(),
+            };
+            return (task, Then::Stay);
+        }
         let last = self.page.rows.len().saturating_sub(1);
         let task = match act {
             Act::Back => {
@@ -330,8 +338,38 @@ impl Screen {
                 self.again(id)
             }
             Act::Open => self.open(id),
+            Act::Note => self.write(id),
+            Act::Ask => {
+                self.dock = match (self.question(), &self.dock) {
+                    (Some(_), Dock::Closed) => Dock::Ask,
+                    _ => Dock::Closed,
+                };
+                Task::none()
+            }
         };
         (task, Then::Stay)
+    }
+
+    /// Whether an act reaches the diff. A box that is open under it
+    /// takes Escape, and nothing else passes it by.
+    fn reaches(&self, act: Act) -> bool {
+        let asking = matches!(self.dock, Dock::Ask) && act != Act::Back;
+        asking || matches!(self.dock, Dock::Closed)
+    }
+
+    /// Closes what is open over the diff, when it holds no words.
+    fn back(&mut self) -> Task<Message> {
+        let empty = |content: &iced::widget::text_editor::Content| content.text().trim().is_empty();
+        let kept = match &self.dock {
+            Dock::Note(_, content, _) => !empty(content),
+            _ => false,
+        };
+        if kept {
+            self.said = Some(String::from("Finish what is open first, or press Cancel."));
+            return Task::none();
+        }
+        self.dock = Dock::Closed;
+        Task::none()
     }
 
     /// Opens the fold the keys are on, or the folded file on show.

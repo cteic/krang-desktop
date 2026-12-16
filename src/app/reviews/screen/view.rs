@@ -7,6 +7,7 @@ use iced::widget::{stack, text};
 use iced::{Element, Length, Padding};
 
 use crate::app::probe::probe;
+use crate::chat::Agent;
 use crate::review::diff::Change;
 use crate::review::marks::Mark;
 use crate::style::diff::{self as look};
@@ -92,7 +93,7 @@ impl Screen {
         }
     }
 
-    pub fn view(&self, id: u64, mode: Mode) -> Element<'_, Message> {
+    pub fn view(&self, id: u64, available: &[Agent], mode: Mode) -> Element<'_, Message> {
         let body: Element<'_, Message> = match &self.loaded {
             Loaded::Reading => center(label("Reading the diff...").style(style::muted)).into(),
             Loaded::Failed(error) => center(
@@ -108,7 +109,7 @@ impl Screen {
             Loaded::Ready => self.ready(id, mode),
         };
         let edge = Padding::from([space::S, space::L]);
-        let page = column![
+        let mut page = column![
             container(self.head(id)).padding(edge),
             style::hline(),
             // The probe reports how much room the body has.
@@ -118,6 +119,9 @@ impl Screen {
             ]
             .height(Length::Fill),
         ];
+        if let Some(dock) = self.dock(id, available) {
+            page = page.push(style::hline()).push(dock);
+        }
         page.push(style::hline())
             .push(container(self.keys()).padding(edge))
             .into()
@@ -158,6 +162,7 @@ impl Screen {
             text(format!("-{}", entry.file.removed()))
                 .size(size::META)
                 .style(style::bad),
+            self.talks(id),
             self.press(id, viewed, Act::Viewed),
         ];
         let mut head = column![first.spacing(space::M).align_y(iced::Center)];

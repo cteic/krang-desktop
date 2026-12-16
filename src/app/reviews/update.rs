@@ -187,6 +187,7 @@ impl ReviewsPane {
             ReviewsMessage::Open(_)
             | ReviewsMessage::Copy(_)
             | ReviewsMessage::Start(_)
+            | ReviewsMessage::Ask(_)
             | ReviewsMessage::Screen(..) => {}
         }
         Task::none()

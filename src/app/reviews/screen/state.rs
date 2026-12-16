@@ -11,7 +11,7 @@ use crate::review::marks::{self, Mark, Record, Seen, Subject, Tally};
 use crate::style::{diff as look, size};
 
 use super::sheet::{self, Item, Look, Remark};
-use super::{Entry, Loaded, Page, Screen, Target, Work};
+use super::{Dock, Entry, Loaded, Page, Screen, Target, Work};
 
 /// What an author wrote, without the notes tools leave in comments.
 pub fn plain(body: &str) -> String {
@@ -78,6 +78,7 @@ impl Screen {
             offset: 0.0,
             height: 0.0,
             listed: 0.0,
+            dock: Dock::default(),
             words: iced::widget::markdown::parse(&words).collect(),
             // A review that could not be loaded is not written over.
             state: state.filter(|_| said.is_none()),
