@@ -7,6 +7,10 @@ coverage
 .DS_Store
 .claude/*
 !.claude/settings.json
-/docs/
 test-results
 playwright-report
+# Planning notes kept on one machine. They were here before the app's docs.
+/docs/brief.md
+/docs/engineering-standards.md
+/docs/spec.md
+/docs/tickets.md

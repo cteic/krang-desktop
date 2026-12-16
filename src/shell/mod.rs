@@ -1,0 +1,16 @@
+//! The window's tabs and pane trees, and saving them between runs.
+
+pub mod history;
+pub mod jsonl;
+pub mod layout;
+pub mod ledger;
+pub mod notify;
+pub mod only;
+pub mod paths;
+pub mod projects;
+pub mod saver;
+pub mod spend;
+pub mod store;
+pub mod tabs;
+pub mod worklog;
+pub mod worktree;

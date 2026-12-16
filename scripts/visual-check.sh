@@ -1,0 +1,428 @@
+#!/bin/sh
+# Visual regression check: draws a fixed set of screens with made-up data
+# and compares each with the picture kept in tests/visual.
+#
+#   scripts/visual-check.sh [binary]            compare, exit 1 on a change
+#   scripts/visual-check.sh --update [binary]   keep the new pictures
+#   KRANG_VISUAL_ONLY=worklog scripts/visual-check.sh   draw one scene only
+#
+# The app draws its own window to a file, so this needs a GUI session but
+# no screen recording permission. A failed scene leaves its new picture in
+# target/visual for a person to look at.
+set -eu
+cd "$(dirname "$0")/.."
+
+update=no
+if [ "${1:-}" = "--update" ]; then update=yes; shift; fi
+bin=${1:-target/release/krang-desktop}
+[ -x "$bin" ] || { echo "no binary at $bin: run cargo build --release" >&2; exit 2; }
+bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+
+golden=tests/visual
+# The share of pixels that may change, in percent. One changed word in a
+# label is about 0.2%, and two runs of one build on one Mac differ by none.
+limit=${KRANG_VISUAL_LIMIT:-0.05}
+fresh=target/visual
+# The real path, not one through a link: the app shows a folder under the
+# home folder as ~/..., and only when the two paths are spelled alike.
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+rm -rf "$fresh"
+mkdir -p "$golden" "$fresh"
+for repo in demo-api tide-times ledger-app; do
+  mkdir -p "$work/home/src/$repo/.git"
+done
+: > "$work/home/.zshrc"
+# A real repository, so starting on an issue makes a real worktree.
+git -C "$work/home/src/demo-api" init -q -b trunk
+GIT_AUTHOR_DATE=2026-03-01T09:00:00Z GIT_COMMITTER_DATE=2026-03-01T09:00:00Z \
+  git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.com \
+  -c commit.gpgsign=false commit -q --allow-empty -m first
+
+# Remotes and a branch ahead of its base, for the reviews pane. The dates
+# are fixed so each commit has the same name on every run. `ledger-app`
+# is outside the two namespaces, so the app must ask nothing about it.
+demo="$work/home/src/demo-api"
+as_demo() {
+  folder=$1
+  shift
+  GIT_AUTHOR_DATE=2026-03-01T12:00:00Z GIT_COMMITTER_DATE=2026-03-01T12:00:00Z \
+    git -C "$folder" -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false "$@"
+}
+git -C "$demo" config user.name Demo
+git -C "$demo" config user.email demo@example.com
+git -C "$demo" remote add origin git@github.com:cteic/demo-api.git
+git -C "$demo" update-ref refs/remotes/origin/trunk HEAD
+git -C "$demo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+blank="$work/home/src/demo-api-worktrees/date-range"
+git -C "$demo" worktree add -q -b fix/date-range "$blank"
+mkdir -p "$blank/src/import"
+printf 'fn rows() {}\nfn blank() {}\n' > "$blank/src/import/rows.rs"
+as_demo "$blank" add . && as_demo "$blank" commit -q -m "fix(import): check the date range after the blank"
+printf '# Import format\n\nA blank date is kept.\n' > "$blank/import-format.md"
+as_demo "$blank" add . && as_demo "$blank" commit -q -m "Added notes." -m "Co-Authored-By: Other Tool <tool@example.org>"
+echo "unsaved" > "$blank/scratch.txt"
+for remote in pete-watters/tide-times acme-labs/ledger-app; do
+  rm -rf "$work/home/src/${remote#*/}/.git"
+  git -C "$work/home/src/${remote#*/}" init -q -b main
+  git -C "$work/home/src/${remote#*/}" remote add origin "git@github.com:$remote.git"
+done
+
+export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
+export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
+export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
+export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
+for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
+  export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
+done
+
+cat > "$work/chat.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "chat"
+type = "chat"
+agent = "claude"
+directory = "$HOME/src/demo-api"
+TOML
+cat > "$work/work.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "work"
+type = "work"
+directory = "$HOME/src/demo-api"
+TOML
+# The dashboard opens from a saved workspace, not a layout file, because
+# only then does the app read the saved projects. The dashboard's date, its turns of today and its projects are fixed, so
+# its picture is the same on every day. The clock is 09:00 UTC on Monday
+# 2 March 2026, and the scene runs in UTC.
+dashboard_now=1772442000
+for theme in dark light; do
+  state="$work/state-dashboard-$theme"
+  mkdir -p "$state"
+  cat > "$state/ledger.jsonl" <<JSON
+{"at":$((dashboard_now - 3600)),"agent":"claude","usage":{"cost_usd":0.21,"input_tokens":18400,"output_tokens":2100}}
+{"at":$((dashboard_now - 1800)),"agent":"codex","usage":{"input_tokens":9200,"output_tokens":800}}
+{"at":$((dashboard_now - 900)),"agent":"local","usage":{"cost_usd":0.0,"input_tokens":16900,"output_tokens":1800}}
+{"at":$((dashboard_now - 600)),"agent":"qwen","usage":{"cost_usd":0.0,"input_tokens":11000,"output_tokens":1300}}
+JSON
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Dashboard","named":true,"tree":{"pane":{"type":"dashboard"}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
+JSON
+done
+
+# The reviews pane reads the saved projects too, at the dashboard's time.
+for scene in reviews reviews-pull reviews-branch reviews-review; do
+  for theme in dark light; do
+    state="$work/state-$scene-$theme"
+    mkdir -p "$state"
+    cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Reviews","named":true,"tree":{"pane":{"type":"reviews"}}}]}
+JSON
+    cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":3},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":2},
+{"path":"$HOME/src/ledger-app","favourite":false,"opened":1}]}
+JSON
+  done
+done
+
+cat > "$work/usage.toml" <<TOML
+title = "Usage"
+[[panes]]
+id = "usage"
+type = "usage"
+TOML
+# A made-up ledger, read at a fixed time so its days never move.
+usage="KRANG_USAGE_NOW=1797336000 TZ=UTC"
+for state in usage usage-plans usage-end; do
+  for theme in dark light; do
+    scripts/fake-ledger "$work/state-$state-$theme"
+  done
+done
+
+# The worklog at 14:00 UTC on Wednesday 4 March 2026: made-up entries from
+# Monday on, a running timer, a planned hour, and a made-up calendar in a
+# local file. The
+# app fetches that file as it would a private link, so the scene takes
+# longer than the others.
+worklog_now=$((dashboard_now + 2 * 86400 + 5 * 3600))
+midnight=$((worklog_now - 14 * 3600))
+# A repository with two commits on the worklog's day, for the output view:
+# one in its own checkout and one in a session worktree. It is outside the
+# project roots, so no other scene lists it.
+harbour="$work/home/work/harbour-log"
+mkdir -p "$harbour"
+git -C "$harbour" init -q -b trunk
+git -C "$harbour" config user.name Demo
+git -C "$harbour" config user.email demo@example.com
+git -C "$harbour" config commit.gpgsign false
+# on_day <folder> <seconds after midnight> <git arguments>
+on_day() {
+  folder=$1 at=$2
+  shift 2
+  GIT_AUTHOR_DATE="@$((midnight + at)) +0000" GIT_COMMITTER_DATE="@$((midnight + at)) +0000" \
+    git -C "$folder" "$@"
+}
+printf 'tide,height\n' > "$harbour/readings.csv"
+on_day "$harbour" 30000 add .
+on_day "$harbour" 30000 commit -q -m "feat: keep the readings"
+range="$work/home/.krang-worktrees/harbour-log/range-check"
+on_day "$harbour" 30100 worktree add -q "$range" -b feat/range-check
+printf 'fn check() {}\nfn range() {}\n' > "$range/check.rs"
+printf 'tide,height,checked\n' > "$range/readings.csv"
+on_day "$range" 36000 add .
+on_day "$range" 36000 commit -q -m "fix: check the range"
+cat > "$work/made-up.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:standup@example.com
+SUMMARY:Stand-up
+DTSTART:20260302T093000Z
+DTEND:20260302T094500Z
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+END:VEVENT
+BEGIN:VEVENT
+UID:review@example.com
+SUMMARY:Design review: tide tables
+DTSTART:20260304T110000Z
+DTEND:20260304T120000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:lunch@example.com
+SUMMARY:Lunch walk
+DTSTART:20260304T123000Z
+DTEND:20260304T131500Z
+END:VEVENT
+BEGIN:VEVENT
+UID:sam@example.com
+SUMMARY:Catch-up with Sam
+DTSTART:20260304T130000Z
+DTEND:20260304T133000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:supplier@example.com
+SUMMARY:Supplier call
+DTSTART;TZID=Asia/Tokyo:20260304T170000
+DURATION:PT1H
+END:VEVENT
+BEGIN:VEVENT
+UID:freeze@example.com
+SUMMARY:Release freeze
+DTSTART;VALUE=DATE:20260304
+DTEND;VALUE=DATE:20260306
+END:VEVENT
+BEGIN:VEVENT
+UID:invoices@example.com
+SUMMARY:Send invoices
+DTSTART;VALUE=DATE:20260304
+RRULE:FREQ=MONTHLY;BYMONTHDAY=4
+END:VEVENT
+END:VCALENDAR
+ICS
+for scene in worklog worklog-output; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  mkdir -p "$state"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Worklog","named":true,"tree":{"pane":{"type":"worklog"}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((worklog_now - 7200))},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((worklog_now - 86400))},
+{"path":"$HOME/work/harbour-log","favourite":false,"opened":$((worklog_now - 172800))}]}
+JSON
+  cat > "$state/settings.toml" <<TOML
+[[calendars]]
+name = "Work"
+url = "file://$work/made-up.ics"
+TOML
+  cat > "$state/ledger.jsonl" <<JSON
+{"at":$((midnight + 8 * 3600 + 2400)),"agent":"claude","directory":"$HOME/src/demo-api","usage":{"input_tokens":18400,"output_tokens":2100}}
+{"at":$((midnight + 9 * 3600 + 1200)),"agent":"codex","directory":"$HOME/src/demo-api","usage":{"input_tokens":9200,"output_tokens":800}}
+{"at":$((midnight + 10 * 3600 + 1800)),"agent":"qwen","directory":"$HOME/src/tide-times","usage":{"input_tokens":11000,"output_tokens":1300}}
+{"at":$((midnight + 11 * 3600 + 1500)),"agent":"claude","directory":"$HOME/work/harbour-log","seconds":1260,"usage":{"cost_usd":0.42,"input_tokens":26400,"output_tokens":3100}}
+{"at":$((midnight + 12 * 3600)),"agent":"claude","directory":"$range","seconds":540,"usage":{"cost_usd":0.18,"input_tokens":9800,"output_tokens":1200}}
+{"at":$((midnight + 12 * 3600 + 900)),"agent":"codex","directory":"$HOME/src/demo-api","seconds":95,"usage":{"input_tokens":4100,"output_tokens":600}}
+JSON
+  cat > "$state/worklog.jsonl" <<JSON
+{"id":1,"project":"$HOME/src/demo-api","start":$((midnight - 2 * 86400 + 9 * 3600)),"end":$((midnight - 2 * 86400 + 12 * 3600 + 1800)),"written":1}
+{"id":2,"project":"$HOME/src/tide-times","start":$((midnight - 86400 + 13 * 3600)),"end":$((midnight - 86400 + 15 * 3600 + 900)),"written":2}
+{"id":3,"project":"$HOME/src/demo-api","start":$((midnight + 8 * 3600)),"end":$((midnight + 9 * 3600 + 1200)),"note":"import fix","written":3}
+{"id":4,"project":"$HOME/src/tide-times","start":$((midnight + 10 * 3600)),"end":$((midnight + 10 * 3600 + 2700)),"written":4}
+{"id":5,"project":"$HOME/src/demo-api","start":$((midnight + 13 * 3600 + 1800)),"written":5}
+{"id":6,"kind":"plan","project":"$HOME/src/tide-times","start":$((midnight + 15 * 3600)),"end":$((midnight + 16 * 3600)),"written":6}
+{"id":7,"project":"$HOME/work/harbour-log","start":$((midnight + 11 * 3600)),"end":$((midnight + 12 * 3600 + 1800)),"mode":"deep","paused":600,"written":7}
+JSON
+  cat > "$state/dayplan.jsonl" <<JSON
+{"day":"2026-03-04","target":27000,"stop":64800,"mode":"deep","written":1}
+JSON
+done
+done
+
+# The plan at the dashboard's time, so tonight's window is 23:00 to 07:00
+# UTC. The queue holds an item that fits, one of another project on an
+# agent that prints no allowance, one that became blocked, and one started
+# two hours before the commits on fix/date-range. Every figure is made up.
+for state in "$work/state-plan-dark" "$work/state-plan-light" \
+  "$work/state-plan-end-dark" "$work/state-plan-end-light"; do
+  mkdir -p "$state"
+  cat > "$state/plan-queue.json" <<JSON
+{"items":[
+{"issue":"DEMO-12","agent":"claude"},
+{"issue":"TIDE-3","agent":"codex","note":"after the import fix"},
+{"issue":"DEMO-15","agent":"claude"},
+{"issue":"DEMO-9","agent":"codex","started":{"at":1772359200,"path":"$blank","branch":"fix/date-range"}}
+]}
+JSON
+  cat > "$state/quota-history.jsonl" <<JSON
+{"at":$((dashboard_now - 1800)),"agent":"claude","meters":[{"window":"five_hour","utilization":0.25,"resets_at":$((dashboard_now + 3 * 3600)),"status":"allowed"}]}
+JSON
+  for turn in 1 2 3 4 5 6; do
+    echo "{\"at\":$((dashboard_now - turn * 3600)),\"agent\":\"claude\",\"directory\":\"$HOME/src/demo-api\",\"usage\":{\"input_tokens\":$((turn * 4000 + 9000)),\"output_tokens\":$((turn * 300 + 900))}}"
+  done > "$state/ledger.jsonl"
+done
+
+# A project with documents of every group, for the documents scenes. It is
+# outside the project roots, as harbour-log is. The second scene changes
+# the plan on disk, so each picture has its own copy of the project.
+for scene in documents documents-changed; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  pier="$work/home/work/$scene-$theme/pier-lights"
+  mkdir -p "$state" "$pier/docs/adr" "$pier/docs/evidence" "$pier/docs/private" "$pier/node_modules/lamp"
+  git -C "$pier" init -q -b trunk
+  cat > "$pier/PLAN.md" <<'MD'
+# Pier lights
+
+Switch the harbour lights by tide and daylight, not by the clock. The
+[tide table decision](docs/adr/0001-tide-table.md) says where the heights
+come from.
+
+## Next
+
+1. Read the height every ten minutes.
+2. Light the steps when the water covers the third one.
+3. Keep the last reading when the gauge is silent.
+
+| Lamp | Comes on | Goes off |
+| --- | --- | --- |
+| Steps | 3.2 m, rising | 2.9 m, falling |
+| Pier head | Sunset | Sunrise |
+
+```sh
+pier-lights check --lamp steps
+```
+
+> The pier head is never dark while a boat is due.
+MD
+  printf '# Roadmap\n' > "$pier/docs/ROADMAP.md"
+  printf '# Use the printed tide table\n' > "$pier/docs/adr/0001-tide-table.md"
+  printf '# One lamp, one relay\n' > "$pier/docs/adr/0002-one-relay.md"
+  printf '# Handoff\n' > "$pier/HANDOFF.md"
+  printf '# First week of readings\n' > "$pier/docs/evidence/first-week.md"
+  printf '<h1>Readings</h1>\n' > "$pier/docs/evidence/readings.html"
+  printf '# Pier lights\n' > "$pier/README.md"
+  printf '# Wiring\n' > "$pier/docs/wiring.md"
+  printf 'made up\n' > "$pier/docs/private/gate.md"
+  printf '# Lamp\n' > "$pier/node_modules/lamp/README.md"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"pier-lights","named":false,"focus":1,"project":"$pier",
+"tree":{"split":{"axis":"vertical","ratio":0.36,
+"a":{"pane":{"type":"chat","agent":"claude","directory":"$pier"}},
+"b":{"pane":{"type":"editor","vault":"$pier","path":"$pier/PLAN.md","mode":"preview"}}}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$pier","favourite":true,"opened":2},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":1}]}
+JSON
+done
+done
+
+failed=0
+# scene <name> <layout> <seconds> [NAME=value ...]
+# A layout of "-" starts the app with no layout, on a new state folder. A
+# NAME=value replaces what the scene sets, such as the scenario or the
+# window size.
+# With a workspace saved in the scene's state folder, "-" opens that.
+scene() {
+  name=$1 layout=$2 seconds=$3
+  shift 3
+  [ -z "${KRANG_VISUAL_ONLY:-}" ] || [ "$KRANG_VISUAL_ONLY" = "$name" ] || return 0
+  for theme in dark light; do
+    shot="$fresh/$name-$theme.bmp"
+    with=""
+    [ "$layout" = "-" ] || with="--layout $work/$layout.toml"
+    env KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-$name-$theme" \
+      KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS="$seconds" KRANG_SELFTEST_SHOT="$shot" "$@" \
+      perl -e 'alarm 60; exec @ARGV' "$bin" $with >/dev/null 2>&1 || true
+    if [ ! -s "$shot" ]; then
+      echo "FAIL $name-$theme: the app drew no picture"
+      failed=1
+    elif [ $update = yes ]; then
+      sips -s format png "$shot" --out "$golden/$name-$theme.png" >/dev/null
+      echo "kept $name-$theme"
+    elif [ ! -f "$golden/$name-$theme.png" ]; then
+      echo "FAIL $name-$theme: no kept picture, run with --update"
+      failed=1
+    else
+      sips -s format bmp "$golden/$name-$theme.png" --out "$work/golden.bmp" >/dev/null
+      if result=$(python3 scripts/compare-bmp.py "$work/golden.bmp" "$shot" "$limit"); then
+        echo "ok   $name-$theme: $result"
+        rm -f "$shot"
+      else
+        echo "FAIL $name-$theme: $result, see $shot"
+        failed=1
+      fi
+    fi
+  done
+}
+
+scene chat-empty chat 2 KRANG_SELFTEST_PROMPTS=' '
+scene chat-turns chat 9
+scene palette chat 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=palette
+# Before the work scenes: starting on an issue adds branches to demo-api.
+reviews="KRANG_NOW=$dashboard_now TZ=UTC"
+scene reviews - 3 KRANG_SELFTEST_PROMPTS=' ' $reviews
+scene reviews-pull - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-pull $reviews
+scene reviews-branch - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-branch $reviews
+scene reviews-review - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-review $reviews
+scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
+scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+plan="KRANG_NOW=$dashboard_now TZ=UTC"
+scene plan work 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plan $plan
+scene plan-end work 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plan-end $plan
+
+# The same screens in a window under 900 points wide, where the rail
+# becomes a bar across the top.
+narrow=KRANG_WINDOW_SIZE=820x600
+scene chat-turns-narrow chat 9 $narrow
+scene work-issue-narrow work 2 $narrow KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
+
+# Three projects in the rail. The list of projects over them is not a
+# scene: its text cursor blinks every half second and the picture is taken
+# a whole second after it opens, so 22 pixels changed from run to run.
+projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HOME/src/tide-times,$HOME/src/ledger-app"
+scene projects - 1 $projects
+scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
+scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
+scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
+scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
+scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
+# A made-up chat in every state, listed on the dashboard and marked in the rail.
+scene sessions - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=sessions KRANG_NOW=$dashboard_now TZ=UTC
+scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NOW=$dashboard_now TZ=UTC
+# A break over a chat: the cover hides every tab until the break ends.
+scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NOW=$worklog_now TZ=UTC
+# Hours beside agent run time, with commits counted from a made-up repository.
+scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
+# A project's documents by group, with its plan rendered beside a chat. Then
+# the same plan edited in the pane and changed on disk.
+scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
+scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
+exit $failed

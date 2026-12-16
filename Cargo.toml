@@ -1,0 +1,63 @@
+[package]
+name = "krang-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+description = "Terminals, files, notes, web pages and coding agents in one native window"
+
+[lib]
+name = "krang_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "krang-desktop"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14.0", features = ["tokio", "advanced", "markdown", "highlighter", "image"] }
+# Already built for `iced`. Named for the quit patch, see vendor/README.md.
+iced_winit = { version = "0.14.0", default-features = false }
+alacritty_terminal = "0.26.0"
+wry = "0.57.2"
+raw-window-handle = "0.6.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+regex = "1"
+open = "5"
+dirs = "6"
+libc = "0.2"
+tokio = { version = "1", features = ["sync", "time", "process", "io-util", "rt", "macros"] }
+
+# The system's notification centre. The web pane's `wry` already builds
+# all of these but the small `objc2-user-notifications` bindings.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+block2 = "0.6.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
+# Drawing in software is unusably slow without optimisation, so debug
+# builds optimise every dependency and leave only this crate unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Line tables are enough for backtraces, and a smaller binary links faster.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+debug = "line-tables-only"
+
+[patch.crates-io]
+iced_winit = { path = "vendor/iced_winit" }
+iced_graphics = { path = "vendor/iced_graphics" }
+
+[dev-dependencies]
+iced_test = "0.14.0"

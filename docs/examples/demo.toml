@@ -1,0 +1,61 @@
+# A tour of six panes. The paths assume the repo is at ~/src/krang-desktop.
+# Change them if yours is elsewhere. From the repo root, open it with:
+#
+#   cargo run --release -- --layout docs/examples/demo.toml
+name = "demo"
+title = "demo"
+color = "blue"
+
+[[panes]]
+id = "root"
+split = "vertical"
+children = ["left", "middle", "right"]
+
+[[panes]]
+id = "left"
+split = "horizontal"
+children = ["files", "shell"]
+
+[[panes]]
+id = "middle"
+split = "horizontal"
+children = ["notes", "agent"]
+
+[[panes]]
+id = "right"
+split = "horizontal"
+children = ["page", "chat"]
+
+[[panes]]
+id = "files"
+type = "files"
+directory = "~/src/krang-desktop"
+
+[[panes]]
+id = "shell"
+type = "terminal"
+directory = "~/src/krang-desktop"
+is_focused = true
+commands = ["git status -sb"]
+
+[[panes]]
+id = "notes"
+type = "editor"
+path = "~/src/krang-desktop/README.md"
+
+[[panes]]
+id = "agent"
+type = "terminal"
+title = "agent"
+directory = "~/src/krang-desktop"
+
+[[panes]]
+id = "page"
+type = "web"
+url = "~/src/krang-desktop/docs/examples/hello.html"
+
+[[panes]]
+id = "chat"
+type = "chat"
+agent = "claude"
+directory = "~/src/krang-desktop"
