@@ -3536,6 +3536,7 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
+            self.previews(),
             Subscription::run_with(self.term_feed.clone(), feed::stream).map(Message::Term),
             Subscription::run_with(self.run_feed.clone(), feed::stream).map(Message::Run),
             Subscription::run_with(self.web_feed.clone(), feed::stream).map(Message::WebEvent),

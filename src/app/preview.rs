@@ -1,15 +1,25 @@
-//! The preview pane: the simulators and emulators on this Mac,
-//! beside the code.
+//! The preview pane: a running simulator or emulator, live, beside the
+//! code. `docs/preview.md` says what works on which platform.
+//!
+//! The picture may show private things. It is kept in memory while the
+//! pane is open and goes nowhere.
 
 #[cfg(test)]
 mod tests;
+mod touch_area;
 mod view;
 mod window;
 
+use std::path::Path;
+use std::sync::Arc;
+
 use iced::Task;
+use tokio::sync::Notify;
 
 use crate::preview::devices::{self, Found};
+use crate::preview::picture::Picture;
 use crate::preview::tools::Tools;
+use crate::preview::watch::{Seen, Watch};
 use crate::preview::{Device, Power};
 
 use super::Message;
@@ -21,6 +31,12 @@ pub enum PreviewMessage {
     Looked(Tools, Found),
     /// Show this device.
     Watch(String),
+    /// From the device with this id.
+    Seen(String, Seen),
+    /// How many points high the picture is drawn.
+    Height(f32),
+    /// Ask the device that stopped answering again.
+    Again,
 }
 
 pub struct PreviewPane {
@@ -31,6 +47,12 @@ pub struct PreviewPane {
     looking: bool,
     /// The device on show, by its id.
     watched: Option<String>,
+    picture: Option<Picture>,
+    /// Why the live picture stopped.
+    lost: Option<String>,
+    turn: u32,
+    tall: u32,
+    poke: Arc<Notify>,
 }
 
 fn look(id: u64, known: Option<Tools>) -> Task<Message> {
@@ -55,6 +77,11 @@ impl PreviewPane {
             found: Found::default(),
             looking: true,
             watched: None,
+            picture: None,
+            lost: None,
+            turn: 0,
+            tall: 0,
+            poke: Arc::default(),
         };
         (pane, look(id, None))
     }
@@ -67,8 +94,27 @@ impl PreviewPane {
             .find(|device| device.id == watched)
     }
 
+    /// What the live picture needs, or nothing while there is none to show.
+    pub fn watch(&self, pane: u64, front: bool, state_dir: &Path) -> Option<Watch> {
+        let device = self.device().filter(|device| device.power == Power::On)?;
+        if self.lost.is_some() || self.tall == 0 {
+            return None;
+        }
+        Some(Watch {
+            pane,
+            tools: self.tools.clone()?,
+            device: device.clone(),
+            state_dir: state_dir.to_path_buf(),
+            tall: self.tall,
+            front,
+            turn: self.turn,
+            poke: Arc::clone(&self.poke),
+        })
+    }
+
     fn show(&mut self, id: Option<String>) {
         if self.watched != id {
+            (self.picture, self.lost) = (None, None);
             self.watched = id;
         }
     }
@@ -99,6 +145,23 @@ impl PreviewPane {
                 self.looked(found);
             }
             PreviewMessage::Watch(device) => self.show(Some(device)),
+            // The last word of a stream that ended when another was chosen.
+            PreviewMessage::Seen(from, _) if self.watched.as_ref() != Some(&from) => {}
+            PreviewMessage::Seen(_, Seen::Picture(picture)) => self.picture = Some(picture),
+            PreviewMessage::Seen(_, Seen::Lost(why)) => {
+                (self.lost, self.picture) = (Some(why), None);
+                // It may have been shut down: the list says.
+                return look(id, self.tools.clone());
+            }
+            PreviewMessage::Height(points) => {
+                // Two pixels a point, in steps, so dragging a divider does
+                // not start the stream again at each point.
+                self.tall = ((points / 100.0).ceil() as u32 * 200).clamp(200, 1600);
+            }
+            PreviewMessage::Again => {
+                self.lost = None;
+                self.turn += 1;
+            }
         }
         Task::none()
     }
@@ -113,6 +176,10 @@ impl PreviewPane {
     }
 
     pub fn status_note(&self) -> String {
-        String::from(if self.looking { "Looking" } else { "" })
+        String::from(match &self.picture {
+            Some(_) => "Live",
+            _ if self.looking => "Looking",
+            _ => "",
+        })
     }
 }
