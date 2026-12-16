@@ -3321,6 +3321,7 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
             }
             ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
+            ChatMessage::Find(find) => return chat.find(id, find),
             ChatMessage::Send | ChatMessage::Retry | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
