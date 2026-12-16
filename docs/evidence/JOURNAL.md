@@ -1929,3 +1929,26 @@ folded. It remembers the place, and shows only what is new after a push.
   requests in one stack.
 
 The merged build has 902 passing tests and 100 kept pictures.
+
+## 2026-12-16, later: recordings anyone can make again
+
+Pete asked for "a ton of decent demo gifs". The two old ones were made by
+hand, showed the first design, and left out everything typed.
+
+- **The app plays a script on itself.** Fourteen short text files say what to
+  click and type. One command makes every GIF again from made-up data, so
+  they can follow the app when it changes.
+- **The presses are real.** A click goes to whatever is under the drawn
+  pointer. When a button is missing the recording stops and names the line.
+  That caught each wrong script.
+- **It cannot reach anything real.** A tour starts only when every agent, the
+  tracker and GitHub are stand-ins, and it refuses to press a button that
+  posts a review. Tests hold both rules.
+- **Empty message boxes** were the known fault of the app's own pictures. The
+  text was lost between drawing and the screenshot. The recorder now takes
+  the picture while drawing.
+- The visual check and the recordings share one file of made-up data. 27 of
+  the 100 kept pictures were drawn again after the move, and none changed.
+
+`2026-12-16-demos` has the story with its pictures. Not checked: how the GIFs
+look on GitHub itself.
