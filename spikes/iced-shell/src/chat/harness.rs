@@ -107,6 +107,7 @@ pub fn available() -> Vec<Agent> {
 pub struct Endpoints {
     /// `OLLAMA_HOST`. Qwen Code is started with a base URL built from it.
     pub ollama_host: Option<String>,
+    pub local_program_overridden: bool,
     /// The model Qwen Code is started with.
     pub qwen_model: String,
     /// The text of `~/.qwen/settings.json`, when there is one.
@@ -135,6 +136,8 @@ impl Endpoints {
         });
         Self {
             ollama_host: std::env::var(super::local::ENV_HOST).ok(),
+            local_program_overridden: std::env::var_os(Agent::Local.override_env())
+                .is_some_and(|program| !program.is_empty()),
             qwen_model: super::qwen::model(),
             qwen_settings: text(home.map(|home| home.join(".qwen/settings.json"))),
             opencode_config: text(config.map(|dir| dir.join("opencode.json"))).filter(|_| !merged),
@@ -239,7 +242,13 @@ fn opencode_runs_here(endpoints: &Endpoints) -> bool {
 /// cannot be read is treated as hosted.
 pub fn runs_here(agent: Agent, endpoints: &Endpoints) -> bool {
     match agent {
-        Agent::Local => true,
+        Agent::Local => {
+            !endpoints.local_program_overridden
+                && super::local::Host::parse(endpoints.ollama_host.as_deref())
+                    .ok()
+                    .and_then(|host| host.host.parse::<std::net::IpAddr>().ok())
+                    .is_some_and(|address| address.is_loopback())
+        }
         Agent::Qwen => qwen_runs_here(endpoints),
         Agent::OpenCode => opencode_runs_here(endpoints),
         Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity => false,
@@ -336,6 +345,7 @@ mod tests {
     fn endpoints(qwen: Option<&str>, opencode: Option<&str>) -> Endpoints {
         Endpoints {
             ollama_host: None,
+            local_program_overridden: false,
             qwen_model: String::from("demo-coder:7b"),
             qwen_settings: qwen.map(String::from),
             opencode_config: opencode.map(String::from),
@@ -384,6 +394,29 @@ mod tests {
         }
         assert!(runs_here(Agent::Qwen, &all_local));
         assert!(runs_here(Agent::OpenCode, &all_local));
+    }
+
+    #[test]
+    fn local_helper_requires_a_builtin_program_and_literal_loopback_endpoint() {
+        for (host, expected) in [
+            (None, true),
+            (Some("127.0.0.1:11434"), true),
+            (Some("http://[::1]:11434"), true),
+            (Some("http://models.example.com:11434"), false),
+            (Some("http://127.0.0.1:invalid"), false),
+            (Some("http://localhost:11434"), false),
+        ] {
+            let config = Endpoints {
+                ollama_host: host.map(String::from),
+                ..Endpoints::default()
+            };
+            assert_eq!(runs_here(Agent::Local, &config), expected);
+        }
+        let custom = Endpoints {
+            local_program_overridden: true,
+            ..Endpoints::default()
+        };
+        assert!(!runs_here(Agent::Local, &custom));
     }
 
     #[test]
