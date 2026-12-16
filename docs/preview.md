@@ -9,6 +9,22 @@ layout. `directory` names the project's folder.
 | ---- | ----- |
 | ![A simulator in the preview pane, dark](../tests/visual/preview-ios-dark.png) | ![An emulator in the preview pane, light](../tests/visual/preview-android-light.png) |
 
+## Both at once
+
+**Preview on both**, in the left panel and the palette, opens an iOS pane
+and an Android pane side by side. Each one shows the first running device
+of its platform, and the person may choose another in either. Each has its
+own picture, touch and hub. In a layout, `platform = "ios"` or
+`platform = "android"` keeps a preview pane to one platform.
+
+The app first looks for Xcode and adb, away from the window. A Mac with
+only one of them gets that pane alone, and a line names what is missing:
+for example "Android is left out: this Mac has no adb from the Android SDK,
+so the iOS simulator is shown alone."
+
+There is no **Reload both** or **Type on both**. Reloading goes through
+Metro, and the panes already type on their own device each.
+
 ## What works where
 
 | | iOS simulator | Android emulator | Web version |
