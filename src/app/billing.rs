@@ -257,7 +257,7 @@ fn modes(agent: Agent, chosen: Billing) -> Element<'static, Message> {
         button(
             container(text(words).size(size::LABEL).style(style::inherit)).center_x(Length::Fill),
         )
-        .width(Length::Fixed(110.0))
+        .width(Length::Fill)
         .padding(Padding::from([space::XXS, space::XS]))
         .style(style::segment(chosen == billing))
         .on_press(send(BillingMessage::Choose(agent, billing)))
@@ -295,10 +295,10 @@ fn key_form(row: &Row) -> Element<'static, Message> {
     let typed = !row.typed.0.trim().is_empty();
     let saved = row.ending.is_some();
     let save_words = if saved { "Replace" } else { "Save" };
-    let mut buttons = row![
-        container(field).width(Length::Fill),
-        small_button(save_words, typed.then_some(BillingMessage::Save(agent))),
-    ]
+    let mut buttons = row![small_button(
+        save_words,
+        typed.then_some(BillingMessage::Save(agent))
+    )]
     .spacing(space::M)
     .align_y(Alignment::Center);
     if saved {
@@ -307,7 +307,7 @@ fn key_form(row: &Row) -> Element<'static, Message> {
             .push(small_button("Check key", check))
             .push(small_button("Delete", Some(BillingMessage::Delete(agent))));
     }
-    let mut form = column![text(state).size(size::META), buttons].spacing(space::XS);
+    let mut form = column![text(state).size(size::META), field, buttons].spacing(space::XS);
     let said = match row.checking {
         true => Some(String::from("Asking the provider...")),
         false => row.said.clone(),
@@ -331,15 +331,10 @@ fn cap_form(facts: &Facts) -> Element<'static, Message> {
         .on_input(|typed| send(BillingMessage::TypeCap(typed)))
         .on_submit(send(BillingMessage::SaveCap));
     column![
-        row![
-            text("Most one turn may spend, in US dollars")
-                .size(size::META)
-                .width(Length::Fill),
-            field,
-            small_button("Set", Some(BillingMessage::SaveCap)),
-        ]
-        .spacing(space::M)
-        .align_y(Alignment::Center),
+        text("Most one turn may spend, in US dollars").size(size::META),
+        row![field, small_button("Set", Some(BillingMessage::SaveCap)),]
+            .spacing(space::M)
+            .align_y(Alignment::Center),
         meta(kept),
     ]
     .spacing(space::XS)
@@ -357,18 +352,16 @@ fn agent_row(row: &Row, facts: &Facts) -> Element<'static, Message> {
             }
             (false, _) => meta("Your login only"),
         };
-    let mut body = column![
-        row![
-            text(agent.label())
-                .size(size::BODY)
-                .font(style::ui_medium())
-                .width(Length::Fill),
-            choice,
-        ]
-        .align_y(Alignment::Center),
-        meta(billing::explain(agent, row.billing)),
-    ]
-    .spacing(space::XS);
+    let name = text(agent.label())
+        .size(size::BODY)
+        .font(style::ui_medium())
+        .width(Length::Fill);
+    let head: Element<'static, Message> =
+        match billing::offers_key(agent) && !billing::key_only(agent) {
+            true => column![name, choice].spacing(space::XS).into(),
+            false => row![name, choice].align_y(Alignment::Center).into(),
+        };
+    let mut body = column![head, meta(billing::explain(agent, row.billing))].spacing(space::XS);
     if let Some(caution) = agent.caution() {
         body = body.push(text(caution).size(size::META).style(style::wait));
     }
@@ -423,13 +416,16 @@ pub fn section(facts: Facts) -> Vec<Element<'static, Message>> {
 /// how far down to scroll.
 pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
     if show == "billing-key" {
-        let choice = app
-            .prefs
-            .billing
-            .entry(Agent::Claude.name().to_string())
-            .or_default();
-        choice.billing = Billing::Key;
-        choice.cap_usd = Some(1.5);
+        // Kept in the scene's own state folder too, since opening Settings
+        // reads the choices again.
+        app.choose(|prefs| {
+            let choice = prefs
+                .billing
+                .entry(Agent::Claude.name().to_string())
+                .or_default();
+            choice.billing = Billing::Key;
+            choice.cap_usd = Some(1.5);
+        });
         app.billing.cap = String::from("1.50");
         app.billing.pose_saved(Agent::Claude, "0000");
         app.billing.pose_saved(Agent::DeepSeek, "4242");
@@ -443,6 +439,8 @@ pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
         tokio::time::sleep(std::time::Duration::from_millis(400)),
         |()| (),
     );
+    // A scroll alone does not draw a frame, so the same cap is typed again.
+    let redraw = send(BillingMessage::TypeCap(app.billing.cap.clone()));
     open.chain(wait.then(move |()| {
         iced::widget::operation::scroll_to(
             super::settings::scroll_id(),
@@ -452,6 +450,7 @@ pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
             },
         )
     }))
+    .chain(Task::done(redraw))
 }
 
 #[cfg(test)]

@@ -160,6 +160,20 @@ scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output K
 scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
+# Billing in Settings: the login for every agent, then a key saved, then a
+# made-up key exported before the app started. The other scenes empty every
+# paid switch, so a key exported on this Mac never shows in a picture.
+unkeyed=""
+for name in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_USE_BEDROCK \
+  CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CODEX_API_KEY OPENAI_API_KEY OPENAI_BASE_URL \
+  GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_VERTEXAI DEEPSEEK_API_KEY; do
+  unkeyed="$unkeyed $name="
+done
+picture_keys=KRANG_KEYCHAIN_SERVICE=ie.cteic.krang-desktop.picture
+scene billing chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_GAP_MS=300 KRANG_SELFTEST_SHOW=billing $picture_keys $unkeyed
+scene billing-key chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_GAP_MS=300 KRANG_SELFTEST_SHOW=billing-key $picture_keys $unkeyed
+scene billing-exported chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_GAP_MS=300 KRANG_SELFTEST_SHOW=billing $picture_keys \
+  $unkeyed ANTHROPIC_API_KEY=sk-test-0000 OPENAI_BASE_URL=http://127.0.0.1:1/v1
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
