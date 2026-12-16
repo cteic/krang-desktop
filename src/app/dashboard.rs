@@ -2,6 +2,7 @@
 //! what, and what may start next, across every project. It reads the
 //! tracker through the `krang` command and never writes to it.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,22 +11,21 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger::{self, Entry};
 use crate::shell::projects::Projects;
-use crate::style::{self, measure, size, space};
-use crate::work::briefing::{self, Ask, Clock, Today};
+use crate::style::{self, size, space};
+use crate::work::briefing::{self, Clock, Today};
+use crate::work::triage::{self, Filter, Group};
 use crate::work::{self, Issue};
 
 use super::Message;
 use super::sessions::{self, Board};
 
 mod aside;
+mod tasks;
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.
 pub const ENV_NOW: &str = "KRANG_NOW";
 
-/// How many rows a list shows before it says how many more there are.
-const ROWS: usize = 5;
-const PROJECTS: usize = 8;
 /// The widest the page is set, so a line stays readable in a wide pane.
 const PAGE: f32 = 860.0;
 /// The dashboard reads again on a tick only when what it holds is this old.
@@ -45,6 +45,8 @@ pub enum DashboardMessage {
     Ledger(Arc<Vec<Entry>>),
     /// Show the titles of sensitive issues, or hide them.
     Sensitive(bool),
+    /// Show every issue of a group, not only the first few.
+    More(Group),
     /// Put a command on the clipboard for the owner to run.
     Copy(String),
     Link(markdown::Uri),
@@ -97,6 +99,8 @@ pub struct DashboardPane {
     today: Option<Today>,
     /// Show sensitive titles. Off at start, and not saved.
     reveal: bool,
+    /// The groups that show every issue they have.
+    full: BTreeSet<Group>,
     now: u64,
     offset: i64,
     loaded: Instant,
@@ -134,32 +138,6 @@ fn heading<'a>(name: &'a str, count: Option<usize>) -> Element<'a, Message> {
     line.into()
 }
 
-/// One row of a list: what leads it in a column of its own, a title that
-/// takes the room left, and what it closes with.
-fn line<'a>(
-    lead: Element<'a, Message>,
-    title: iced::widget::Text<'a>,
-    close: Element<'a, Message>,
-) -> Element<'a, Message> {
-    row![
-        container(lead).width(measure::PROPERTY_KEY),
-        title.width(Length::Fill).wrapping(text::Wrapping::None),
-        close,
-    ]
-    .spacing(space::L)
-    .height(measure::ROW)
-    .align_y(Alignment::Center)
-    .into()
-}
-
-/// Text that closes a row, set in from the edge as far as a button's words
-/// are, so the rows of every list end on one line.
-fn end<'a>(words: iced::widget::Text<'a>) -> Element<'a, Message> {
-    container(words)
-        .padding(Padding::from([space::NONE, space::M]))
-        .into()
-}
-
 impl DashboardPane {
     pub fn new(id: u64) -> (Self, Task<Message>) {
         let (now, offset) = wall_clock();
@@ -169,6 +147,7 @@ impl DashboardPane {
             issues: Part::loading(),
             today: None,
             reveal: false,
+            full: BTreeSet::new(),
             now,
             offset,
             loaded: Instant::now(),
@@ -228,6 +207,9 @@ impl DashboardPane {
                 self.reveal = reveal;
                 self.render();
             }
+            DashboardMessage::More(group) => {
+                self.full.insert(group);
+            }
             // The window acts on these, see `App::dashboard`.
             DashboardMessage::Copy(_)
             | DashboardMessage::Link(_)
@@ -238,9 +220,14 @@ impl DashboardPane {
     }
 
     pub fn status_note(&self) -> String {
-        let waiting = self.issues.value.as_deref().map(briefing::needs_you);
+        let waiting = self.issues.value.as_deref().map(|issues| {
+            let rows = triage::rows(issues, self.day());
+            rows.iter()
+                .filter(|row| Filter::NeedsYou.keeps(row))
+                .count()
+        });
         match (waiting, self.issues.loading, &self.issues.error) {
-            (Some(needs), _, None) => format!("{} need you", needs.len()),
+            (Some(needs), _, None) => format!("{needs} need you"),
             (_, true, _) => String::from("Loading"),
             _ => String::from("Failed"),
         }
@@ -248,6 +235,12 @@ impl DashboardPane {
 
     pub fn context(&self) -> String {
         briefing::clock(self.now, self.offset).date()
+    }
+
+    /// Today's local date as a count of days since 1970.
+    fn day(&self) -> i64 {
+        let local = self.now.saturating_add_signed(self.offset);
+        i64::try_from(local / 86_400).unwrap_or_default()
     }
 
     fn top(&self, id: u64, clock: Clock) -> Element<'_, Message> {
@@ -277,36 +270,6 @@ impl DashboardPane {
         .into()
     }
 
-    /// One issue on one line: its id, its title unless that is hidden, and
-    /// where it belongs. `end` is what the line closes with.
-    fn issue_line<'a>(
-        &'a self,
-        issue: &'a Issue,
-        end: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        let mut notes = row![].spacing(space::L).align_y(Alignment::Center);
-        if issue.sensitive {
-            notes = notes.push(text("sensitive").size(size::META).style(style::wait));
-        }
-        if let Some(project) = &issue.project {
-            notes = notes.push(quiet(project.as_str()));
-        }
-        let title = label(briefing::title(issue, self.reveal));
-        let id = text(issue.id.as_str())
-            .size(size::MONO)
-            .font(style::mono())
-            .style(style::muted);
-        line(
-            id.into(),
-            if issue.sensitive && !self.reveal {
-                title.style(style::muted)
-            } else {
-                title
-            },
-            notes.push(end).into(),
-        )
-    }
-
     /// What every list that reads the tracker says while it has no issues.
     fn unread<'a>(&'a self) -> Option<Element<'a, Message>> {
         if self.issues.value.is_some() {
@@ -322,105 +285,15 @@ impl DashboardPane {
         })
     }
 
-    fn needs_you(&self, id: u64) -> Element<'_, Message> {
-        let issues = self.issues.value.as_deref().unwrap_or_default();
-        let needs = briefing::needs_you(issues);
-        let mut body = column![heading("Needs you", Some(needs.len()))].spacing(space::XS);
+    /// Every open issue, under a heading for what it waits for.
+    fn issues<'a>(&'a self, id: u64, projects: &'a Projects) -> Element<'a, Message> {
         if let Some(unread) = self.unread() {
-            return body.push(unread).spacing(space::M).into();
+            return unread;
         }
-        if needs.is_empty() {
-            body = body.push(label("Nothing waits on you.").style(style::muted));
-        }
-        for (place, name) in Ask::HEADINGS.into_iter().enumerate() {
-            let group: Vec<_> = needs
-                .iter()
-                .filter(|need| need.ask.heading() == place)
-                .collect();
-            if group.is_empty() {
-                continue;
-            }
-            body = body.push(container(quiet(name)).padding(Padding::default().top(space::M)));
-            for need in group.iter().take(ROWS) {
-                let note = need.ask.note(&need.issue.id);
-                let end: Element<'_, Message> = if need.ask.is_command() {
-                    let copy = DashboardMessage::Copy(note.clone());
-                    button(
-                        text(note)
-                            .size(size::MONO)
-                            .font(style::mono())
-                            .style(style::inherit),
-                    )
-                    .padding(Padding::from([space::XXS, space::M]))
-                    .style(style::quiet)
-                    .on_press(Message::Dashboard(id, copy))
-                    .into()
-                } else {
-                    end(quiet(note))
-                };
-                body = body.push(self.issue_line(need.issue, end));
-            }
-            if group.len() > ROWS {
-                body = body.push(quiet(format!(
-                    "and {} more, in the work pane",
-                    group.len() - ROWS
-                )));
-            }
-        }
-        body.into()
-    }
-
-    /// The issues an agent has claimed. The open chats are in the
-    /// sessions list above.
-    fn in_progress(&self) -> Element<'_, Message> {
         let issues = self.issues.value.as_deref().unwrap_or_default();
-        let claimed = briefing::in_progress(issues);
-        let mut body = column![heading("In progress", Some(claimed.len()))].spacing(space::XS);
-        if let Some(unread) = self.unread() {
-            return body.push(unread).spacing(space::M).into();
-        }
-        if claimed.is_empty() {
-            body = body.push(label("No agent has an issue.").style(style::muted));
-        }
-        for (worker, issue) in claimed.iter().take(PROJECTS) {
-            body = body.push(self.issue_line(issue, end(label(worker.clone()))));
-        }
-        if claimed.len() > PROJECTS {
-            body = body.push(quiet(format!("and {} more", claimed.len() - PROJECTS)));
-        }
-        body.into()
-    }
-
-    fn ready<'a>(&'a self, id: u64, projects: &'a Projects) -> Element<'a, Message> {
-        let issues = self.issues.value.as_deref().unwrap_or_default();
-        let ready = briefing::ready(issues, ROWS);
-        let mut body = column![heading("Ready to start", None)].spacing(space::XS);
-        if let Some(unread) = self.unread() {
-            return body.push(unread).spacing(space::M).into();
-        }
-        if ready.is_empty() {
-            body = body.push(label("Nothing is approved and free to start.").style(style::muted));
-        }
-        for issue in ready {
-            let slug = issue.project.clone();
-            let folder = slug
-                .as_deref()
-                .and_then(|slug| briefing::folder_of(slug, projects));
-            let open = DashboardMessage::OpenWork {
-                folder: folder.map(String::from),
-                project: slug,
-            };
-            let mut end = row![].spacing(space::L).align_y(Alignment::Center);
-            if !issue.priority.label().is_empty() {
-                end = end.push(quiet(issue.priority.label()));
-            }
-            end = end.push(
-                button(label("Open work").style(style::inherit))
-                    .padding(Padding::from([space::XXS, space::M]))
-                    .style(style::link)
-                    .on_press(Message::Dashboard(id, open)),
-            );
-            body = body.push(self.issue_line(issue, end.into()));
+        let mut body = column![].spacing(space::M);
+        for group in triage::rows(issues, self.day()).chunk_by(|a, b| a.group == b.group) {
+            body = body.push(self.group(id, group, projects));
         }
         body.into()
     }
@@ -463,9 +336,7 @@ impl DashboardPane {
             ]
             .spacing(space::XXL),
             style::hline(),
-            self.needs_you(id),
-            self.in_progress(),
-            self.ready(id, projects),
+            self.issues(id, projects),
             self.today(id),
             self.projects(projects),
         ]
