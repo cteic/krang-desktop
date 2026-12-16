@@ -1,6 +1,6 @@
 # Gallery
 
-Fourteen recordings of the app, each made again by one command:
+Fifteen recordings of the app, each made again by one command:
 `scripts/record-demos.sh`.
 
 The projects, issues, calendars and figures are made up. The agents, the
@@ -92,3 +92,9 @@ A running emulator. Taps go to the device, and its screen can be attached to a q
 Krang, Midnight, Graphite and Clay, dark and light.
 
 ![The settings panel going through four themes, in dark and then in light](images/demos/themes.gif)
+
+## Billing
+
+Your login by default. A key exported before the app started is named, and chats ignore it. A made-up key typed for Claude Code shows only as dots.
+
+![The Billing section: a warning names an exported key, Claude Code is switched to API key, a made-up key is typed as dots, then it goes back to the login](images/demos/billing.gif)

@@ -1955,3 +1955,37 @@ look on GitHub itself.
 
 Twenty older evidence pictures showed a real user name, machine name or home
 path. Those parts are covered with a grey box. Nothing else in them changed.
+
+## 2026-12-16, night: your login or an API key, per agent
+
+Pete keeps his subscriptions and stays logged in, but others pay per token
+with an API key. Settings now has a Billing section with both, per agent,
+and DeepSeek joins as "OpenCode on DeepSeek".
+
+- **The login is the default, and it is enforced.** Claude Code in print mode
+  bills `ANTHROPIC_API_KEY` whenever it is set, even when logged in. On the
+  login every agent now starts without the 13 variables that switch it to
+  paid billing. Settings names any that are set, never their values.
+- **A key lives only in the Keychain.** It reaches one agent's environment for
+  one run. Every line that agent prints passes a filter that hides the key, so
+  an echoed key never reaches the chat, a log or a saved file. Tests run a
+  made-up agent with a made-up key and check each of those.
+- **Claude Code says which key it used.** Its own schema lists four values of
+  `apiKeySource`. On the login, any key source stops the run at its first
+  line.
+- **DeepSeek runs through OpenCode's own `deepseek` provider**, with an inline
+  config that enables only that provider. `opencode models` with a made-up
+  key listed its two models; no prompt was sent. It counts as hosted
+  everywhere: never a local-only chat, a sensitive issue or a handoff from
+  one.
+- Key turns sit on lines of their own on the Usage page and never join the
+  subscription figures.
+
+`docs/billing.md` has the rules. Evidence: 941 unit tests pass, among them
+the made-up agent that echoes its key, the stripped variables and the stop on
+`apiKeySource`. Pictures: `billing`, `billing-key` and `billing-exported`,
+dark and light.
+
+Not checked: a real key and a real turn. The Keychain test passed once, run
+by hand with the real home folder. Under an empty `HOME` the same test waited
+until stopped, so the demo types a key but never saves it.
