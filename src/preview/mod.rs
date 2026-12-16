@@ -8,6 +8,7 @@
 pub mod devices;
 pub mod picture;
 pub mod tools;
+pub mod watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Platform {
