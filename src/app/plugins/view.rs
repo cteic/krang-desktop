@@ -22,6 +22,16 @@ pub(super) fn send(id: u64, message: PluginsMessage) -> Message {
     Message::Plugins(id, message)
 }
 
+pub(super) fn press<'a>(
+    words: &'a str,
+    message: Option<Message>,
+) -> iced::widget::Button<'a, Message> {
+    button(label(words).style(style::inherit))
+        .padding(Padding::from([space::XXS, space::L]))
+        .style(style::secondary)
+        .on_press_maybe(message)
+}
+
 fn heading<'a>(name: &'a str, note: String) -> Element<'a, Message> {
     let line = row![
         text(name).size(size::HEADING).font(style::ui_strong()),

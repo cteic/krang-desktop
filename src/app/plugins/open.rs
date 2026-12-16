@@ -64,13 +64,13 @@ fn state(enabled: Option<bool>) -> &'static str {
 
 impl PluginsPane {
     /// The well under the open row.
-    pub(super) fn opened<'a>(&'a self, _id: u64, row: &'a Row) -> Element<'a, Message> {
+    pub(super) fn opened<'a>(&'a self, id: u64, row: &'a Row) -> Element<'a, Message> {
         let mut well = column![].spacing(space::L);
         if let Some(description) = row.plugins.iter().find_map(|p| p.description.as_deref()) {
             well = well.push(label(description));
         }
         for plugin in &row.plugins {
-            well = well.push(self.copy(plugin));
+            well = well.push(self.copy(id, plugin));
         }
         container(well)
             .padding(Padding::from([space::M, space::XL]).bottom(space::XL))
@@ -80,7 +80,7 @@ impl PluginsPane {
     }
 
     /// One agent's copy of the open plugin.
-    fn copy<'a>(&'a self, plugin: &'a Plugin) -> Element<'a, Message> {
+    fn copy<'a>(&'a self, id: u64, plugin: &'a Plugin) -> Element<'a, Message> {
         let mut head = vec![plugin.agent.label().to_string()];
         head.extend(plugin.version.clone());
         head.extend(
@@ -113,6 +113,6 @@ impl PluginsPane {
         for flag in plugin.flags() {
             copy = copy.push(text(flag).size(size::META).style(style::wait));
         }
-        copy.into()
+        copy.push(self.actions(id, plugin)).into()
     }
 }

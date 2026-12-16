@@ -3,6 +3,7 @@
 //! switch one off or on, update or remove it. Each button asks first and
 //! shows the exact command. Nothing changes without a yes.
 
+mod actions;
 mod open;
 mod view;
 
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use iced::Task;
 
 use crate::chat::Agent;
+use crate::plugins::act::{Gate, Planned, Verb, plan};
 use crate::plugins::read::{self, AgentRead};
 use crate::plugins::{self as model, AGENTS, Row, Sum};
 
@@ -23,6 +25,12 @@ pub enum PluginsMessage {
     Read(Arc<AgentRead>),
     /// Open a row by its key, or close it when it is open.
     Open(String),
+    /// Ask before a verb on one agent's copy of a plugin, by its id.
+    Ask(Agent, Verb, String),
+    /// Yes to the question with this number.
+    Confirm(u64),
+    Cancel,
+    Done(Arc<(Planned, Result<String, String>)>),
 }
 
 #[derive(Default)]
@@ -37,6 +45,12 @@ pub struct PluginsPane {
     rows: Vec<Row>,
     sums: Vec<Sum>,
     open: Option<String>,
+    gate: Gate,
+    running: Option<Planned>,
+    /// The last command that ran, and what its CLI said.
+    outcome: Option<(Planned, Result<String, String>)>,
+    /// A command that could not be planned, and why.
+    refusal: Option<String>,
     read_at: Option<String>,
 }
 
@@ -103,6 +117,53 @@ impl PluginsPane {
             }
             PluginsMessage::Open(key) => {
                 self.open = (self.open.as_ref() != Some(&key)).then_some(key);
+                self.gate.cancel();
+                self.refusal = None;
+            }
+            PluginsMessage::Ask(agent, verb, plugin) if self.running.is_none() => {
+                self.outcome = None;
+                match plan(agent, verb, &plugin) {
+                    Ok(planned) => {
+                        self.refusal = None;
+                        self.gate.ask(planned);
+                    }
+                    Err(refused) => {
+                        self.gate.cancel();
+                        self.refusal = Some(refused);
+                    }
+                }
+            }
+            PluginsMessage::Ask(..) => {}
+            PluginsMessage::Confirm(number) => {
+                let Some(planned) = self.gate.confirm(number) else {
+                    return Task::none();
+                };
+                self.running = Some(planned.clone());
+                return Task::perform(
+                    async move {
+                        let ran = planned.clone();
+                        let said = tokio::task::spawn_blocking(move || read::act(&ran)).await;
+                        let said =
+                            said.unwrap_or_else(|_| Err(String::from("The command stopped.")));
+                        Arc::new((planned, said))
+                    },
+                    move |done| Message::Plugins(id, PluginsMessage::Done(done)),
+                );
+            }
+            PluginsMessage::Cancel => {
+                self.gate.cancel();
+                self.refusal = None;
+            }
+            PluginsMessage::Done(done) => {
+                let (planned, said) = done.as_ref().clone();
+                let agent = planned.agent;
+                self.running = None;
+                self.outcome = Some((planned, said));
+                // Read that agent again, so the page shows what is true now.
+                if !self.reading.contains(&agent) {
+                    self.reading.push(agent);
+                    return read_one(id, agent);
+                }
             }
         }
         Task::none()
