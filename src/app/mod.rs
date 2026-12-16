@@ -28,6 +28,8 @@ mod shortcuts;
 mod terminal;
 mod tool;
 mod topbar;
+#[expect(dead_code, reason = "nothing plays a tour yet")]
+mod tour;
 mod usage;
 mod web;
 mod work;
