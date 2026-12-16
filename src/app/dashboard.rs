@@ -25,6 +25,9 @@ use super::Message;
 use super::sessions::Board;
 
 mod aside;
+// Nothing sends to it until the rows have their buttons.
+#[allow(dead_code)]
+mod desk;
 mod tasks;
 #[cfg(test)]
 mod tests;

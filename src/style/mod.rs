@@ -154,6 +154,8 @@ pub mod measure {
     pub const ASIDE: f32 = 320.0;
     /// The widest a list of rows gets, so a row's end stays near its start.
     pub const LIST: f32 = 960.0;
+    /// The box that ticks a row off.
+    pub const TICK: f32 = 16.0;
     /// The field that picks one project of several.
     pub const PICKER: f32 = 168.0;
     /// One hour on the day's timeline, so a quarter of an hour is 12.

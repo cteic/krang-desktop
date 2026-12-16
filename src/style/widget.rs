@@ -7,8 +7,8 @@
 use iced::border::{self, Radius};
 use iced::overlay::menu;
 use iced::widget::{
-    Space, button, column, container, markdown, pane_grid, pick_list, row, scrollable, text,
-    text_editor, text_input,
+    Space, button, checkbox, column, container, markdown, pane_grid, pick_list, row, scrollable,
+    text, text_editor, text_input,
 };
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Theme, Vector};
 
@@ -568,6 +568,26 @@ pub fn composer(theme: &Theme, status: text_editor::Status) -> text_editor::Styl
         placeholder: tokens.muted,
         value: tokens.ink,
         selection: tokens.terminal.selection,
+    }
+}
+
+/// The box that ticks a row off.
+pub fn tick(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let tokens = tokens(theme);
+    let (checked, edge) = match status {
+        checkbox::Status::Active { is_checked } => (is_checked, tokens.muted),
+        checkbox::Status::Hovered { is_checked } => (is_checked, tokens.ink),
+        checkbox::Status::Disabled { is_checked } => (is_checked, tokens.line),
+    };
+    let (background, edge) = match checked {
+        true => (tokens.ok, tokens.ok),
+        false => (Color::TRANSPARENT, edge),
+    };
+    checkbox::Style {
+        background: Background::Color(background),
+        icon_color: tokens.paper,
+        border: outline(edge, radius::XS),
+        text_color: None,
     }
 }
 
