@@ -7,6 +7,8 @@
 //! on this Mac only, and asks for a token that changes at each start. That
 //! token is in the page's address, so the address lives only in memory.
 
+pub mod stop;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
