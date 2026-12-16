@@ -731,7 +731,8 @@ screen recording permission.
   chat and the open issue again in a window 820 points wide, and three
   projects in the rail.
   palette, the work pane, an open issue, a chat started from an issue, and
-  the usage pane at its top, at its subscriptions and at its end.
+  the usage pane at its top, at its subscriptions, at its breakdowns and at
+  its end, with made-up records of other apps.
   palette, the work pane, an open issue, a chat started from an issue, and
   the dashboard.
 - The worklog scene fetches a made-up calendar from a local file, as it
@@ -796,6 +797,7 @@ What is on the pane, top to bottom:
 | Subscriptions and allowance | A card per hosted agent: the typed plan, the period's turns, the last turn, the plan price per turn, the printed cost, and each limit the CLI printed |
 | By agent, model, project | A bar and a table row each: tokens, turns, in, out, printed cost |
 | Local and hosted | Two split bars, turns and tokens, with the counts in words |
+| Outside Krang Desktop | What the other coding apps on this Mac used, with its own sums |
 
 Three figures need care:
 
@@ -807,12 +809,60 @@ Three figures need care:
   is not money paid on a subscription.
 - **Allowance** is shown as printed. Antigravity prints the share left and
   a reset time. Claude Code prints a `utilization` number with no unit, so
-  the pane shows the number and draws no meter for it. Codex, Gemini and
-  the local agents print none.
+  the pane shows the number and draws no meter for it. `codex exec` prints
+  none, but Codex writes one in its own session records: the share of a
+  window that is used, and when it resets. The card shows the newest one
+  with its time. Gemini and the local agents print none.
 
 "Refresh allowance" runs `agy usage --json` away from the window's thread
 and keeps the reading in `quota-history.jsonl` with the time it was read.
 It spends no model turn. Nothing else on the pane starts a program.
+
+### Outside Krang Desktop
+
+Every figure above this section is for turns in this app. This section is
+for the other coding apps on this Mac. Each writes a record of its own
+sessions, and the section sums the token counts in them by app and day, for
+the same window. It is never added to the app's own figures.
+
+| App | Where its counts are | What it covers |
+| --- | --- | --- |
+| Claude Code and Claude Desktop | `~/.claude/projects` | Terminal sessions, the desktop app's code sessions, and runs by another program, each on its own row. Not the desktop app's plain chats |
+| Codex | `~/.codex/sessions` | The terminal, the desktop app, and runs by another program |
+| Qwen Code | `~/.qwen/projects` | Every session |
+| Antigravity | `transcript.jsonl` of each conversation, in `~/.gemini/antigravity` and `antigravity-cli` | The app and its command line |
+| OpenCode | Not covered | Its counts are in a database that also has a place for sign-in details, so this app does not open it |
+
+- **What is taken.** Numbers, times and ids, and an id is kept only as a
+  hash. What was said, where, and in which project is never kept. The
+  records stay on this Mac, and nothing is written to them.
+- **Cached tokens are apart.** "Fresh in" is what was sent new. "Cache
+  read" and "Cache written" are priced differently, so they have their own
+  columns. The bars show fresh tokens only.
+- **No cost is shown.** No record has a cost for a turn or a day. Claude
+  Code keeps one running cost for some sessions, with no date on it.
+- **A turn** is one message an app answered, on the day of its last reply.
+  The tokens of helper agents count, and their runs are not turns.
+- **Nothing is counted twice.** The turns this app ran are in the same
+  records. They are left out by their session, and the page says how many.
+  The app knows its sessions from the chat history, and notes each one in
+  `own-sessions.jsonl`. A chat deleted for good by an older build may still
+  be counted here. A session you began here and carried on in a terminal is
+  left out whole.
+- **Damage.** None of these shapes is a documented format. A line that is
+  damaged or has changed shape is skipped, and the page says how many.
+
+The records are read when the pane opens, when you change the window after
+five minutes, and when you press "Read again". Reading is away from the
+window's thread. Files last written over 30 days ago are not opened.
+`outside-cache.json` in the state folder keeps the numbers of each file
+under a hash of its path, so the next read opens only what changed. You can
+delete it: the next read is then as slow as the first.
+
+"Count other apps: Off" stops all of it. It is `outside_usage` in
+`preferences.json`.
+
+### Observations
 
 The observations, and when each appears:
 
@@ -831,7 +881,8 @@ To see the pane with made-up data:
 
 ```sh
 scripts/fake-ledger /tmp/krang-demo
-KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
+scripts/fake-records /tmp/krang-home
+HOME=/tmp/krang-home KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
   KRANG_ANTIGRAVITY_BIN=scripts/fake-agent target/release/krang-desktop
 ```
 
