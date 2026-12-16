@@ -1,0 +1,29 @@
+# The documents, the projects and every command, from the keyboard.
+cut
+await "pier-lights check --lamp steps"
+point @1100,700
+wait 600
+roll
+wait 700
+key cmd+o
+wait 500
+type week
+wait 600
+key enter
+wait 1300
+key cmd+shift+f
+wait 300
+type gauge
+wait 1400
+key cmd+shift+o
+wait 400
+type tide
+wait 500
+key enter
+wait 1100
+key cmd+k
+wait 500
+type dash
+wait 600
+key enter
+wait 1500

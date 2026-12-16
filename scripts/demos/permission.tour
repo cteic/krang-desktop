@@ -1,0 +1,15 @@
+# An agent asks before it runs a command, in its own chat.
+cut
+await "Send"
+point @900,650
+wait 500
+roll
+wait 700
+click "Send" -260,-28
+type Run the import tests
+key enter
+await "Allow once"
+wait 1700
+allow
+await "This chat:"
+wait 2000

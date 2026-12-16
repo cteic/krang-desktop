@@ -1,0 +1,18 @@
+# Read a plan, follow its link, come back and edit it.
+cut
+await "pier-lights check --lamp steps"
+point @1100,700
+wait 800
+roll
+wait 1200
+click @936,186
+wait 1700
+click "PLAN"
+wait 900
+click "Split"
+wait 900
+click @1040,407
+wait 300
+key enter
+type 4. Ring the office when a lamp fails.
+wait 1800

@@ -1,0 +1,19 @@
+# A week, an hour planned with a click, and its day.
+cut
+await "Stand-up"
+point @700,700
+wait 600
+roll
+wait 1100
+click "Plan on: demo-api"
+wait 600
+click "tide-times" #1
+wait 600
+click @781,524
+wait 1300
+click "Plan 13:00 to 14:00"
+wait 1500
+click "Week"
+wait 300
+point @1000,640
+wait 1500

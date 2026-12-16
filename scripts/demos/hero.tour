@@ -1,0 +1,26 @@
+# A day in a quarter of a minute: the list, a question, a change to read.
+cut
+await "Check the spring tide heights"
+point @640,470
+wait 800
+roll
+wait 500
+click "demo-api"
+wait 200
+click "Send" -260,-28
+type Why are blank dates dropped?
+key enter
+await "This chat:"
+wait 700
+click "Home"
+click "Reviews"
+cut
+await "Keep rows with a blank date on import"
+roll
+wait 500
+click "Read" #2
+cut
+await "What it is about"
+roll
+click "rows.rs"
+wait 1500

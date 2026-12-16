@@ -1,0 +1,15 @@
+# A command asked for with `kd term` waits for a person.
+cut
+await "Terminal"
+wait 1500
+point @900,600
+roll
+wait 600
+click @700,300
+type kd term -- "pnpm test"
+wait 300
+key enter
+await "Allow once"
+wait 1600
+allow
+wait 3800

@@ -1,0 +1,25 @@
+# Four themes, dark and light, from the settings.
+cut
+await "Send"
+point @700,600
+wait 800
+roll
+wait 700
+key cmd+,
+wait 700
+click "Midnight"
+wait 900
+click "Graphite"
+wait 900
+click "Clay"
+wait 900
+click "Light"
+wait 1000
+click "Graphite"
+wait 900
+click "Midnight"
+wait 900
+click "Krang"
+wait 1200
+click "Dark"
+wait 600

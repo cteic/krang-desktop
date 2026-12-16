@@ -1,0 +1,23 @@
+# Pick an agent, ask, and hand the chat to another one.
+cut
+await "Send"
+point @900,650
+wait 500
+roll
+wait 700
+click "Claude Code" #3
+wait 1100
+click "Qwen Code (local)"
+wait 900
+click "Send" -260,-28
+type Why are blank dates dropped?
+key enter
+await "Ready"
+wait 900
+click "Qwen Code (local)" #2
+wait 1100
+click "Codex"
+wait 1800
+click "Send" #2
+await "This chat:"
+wait 2000

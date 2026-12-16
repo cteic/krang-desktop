@@ -1,0 +1,22 @@
+# A tab for each project, a panel for the one that is open.
+cut
+await "Documents"
+point @760,560
+wait 600
+roll
+wait 900
+click "Explain the export"
+wait 1000
+click "tide-times"
+wait 1100
+click "demo-api"
+wait 500
+point @251,430
+drag 90,0
+wait 500
+drag -110,0
+wait 600
+click "Round the hours"
+wait 1300
+click "Blank dates on import"
+wait 1800

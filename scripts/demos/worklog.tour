@@ -1,0 +1,17 @@
+# A timer, the hours it adds up to, and the cover of a break.
+cut
+await "Stand-up"
+point @700,700
+wait 600
+roll
+wait 900
+click "Pause"
+wait 800
+click "Resume"
+wait 700
+click "Stop"
+wait 1000
+click "Output"
+wait 1900
+break
+wait 2600

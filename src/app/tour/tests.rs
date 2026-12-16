@@ -134,6 +134,24 @@ fn the_recording_stops_with_cut_and_goes_on_with_roll() {
 }
 
 #[test]
+fn every_kept_script_is_made_of_cues() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/demos");
+    let mut read = 0;
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = file.path();
+        if path.extension().is_some_and(|kind| kind == "tour") {
+            let script = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                script::parse(&script).is_ok_and(|cues| !cues.is_empty()),
+                "{path:?}"
+            );
+            read += 1;
+        }
+    }
+    assert!(read > 0);
+}
+
+#[test]
 fn a_key_is_written_as_a_mac_writes_it() {
     let name = |cue: &str| match script::parse(cue).as_deref() {
         Ok([(_, Cue::Press(key, modifiers))]) => script::written(key, *modifiers),
