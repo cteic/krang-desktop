@@ -132,8 +132,8 @@ done
 
 # The rail, with as many tabs as a working day leaves: each side of its
 # switch, and the settings.
-for scene in rail-code rail-chat settings; do
-  case $scene in rail-chat) active=8 ;; *) active=1 ;; esac
+for scene in project home settings glance; do
+  case $scene in home) active=8 ;; *) active=1 ;; esac
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
@@ -451,9 +451,10 @@ scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NO
 scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
 # A project's documents by group, with its plan rendered beside a chat. Then
 # the same plan edited in the pane and changed on disk.
-scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
-scene rail-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
+scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 exit $failed

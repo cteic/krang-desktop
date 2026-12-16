@@ -25,18 +25,9 @@ pub enum Look {
 pub enum Paint {
     #[default]
     Krang,
+    Midnight,
     Graphite,
     Clay,
-}
-
-/// The two lists the rail can show: conversations, or projects with their
-/// editors and terminals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    Chat,
-    #[default]
-    Code,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -46,7 +37,6 @@ pub struct Prefs {
     pub paint: Paint,
     /// The rail's width in pixels.
     pub rail: f32,
-    pub side: Side,
     /// How large everything is drawn, 1.0 as designed.
     pub scale: f32,
     /// Show the titles of sensitive issues on the dashboard.
@@ -68,7 +58,6 @@ impl Default for Prefs {
             look: Look::default(),
             paint: Paint::default(),
             rail: RAIL,
-            side: Side::default(),
             scale: 1.0,
             show_sensitive: false,
             outside_usage: true,

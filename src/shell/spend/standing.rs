@@ -124,6 +124,35 @@ fn words(meter: &Meter, now: u64) -> String {
     said.join(" · ")
 }
 
+/// The tightest limit of an agent as a share used, for a bar. None when its
+/// CLI gave no share: nothing is guessed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Share {
+    pub used: f64,
+    pub level: Level,
+    /// The window's name, as the CLI gives it.
+    pub window: String,
+    pub resets_in: Option<u64>,
+    pub age: u64,
+}
+
+pub fn share(agent: Agent, readings: &[Reading], now: u64) -> Option<Share> {
+    let reading = latest(readings, agent)?;
+    let meter = tightest(reading, now)?;
+    let used = match (meter.remaining_fraction, meter.utilization) {
+        (Some(left), _) => 1.0 - left,
+        (None, Some(used)) => used,
+        (None, None) => return None,
+    };
+    (0.0..=1.0).contains(&used).then(|| Share {
+        used,
+        level: level_of(meter),
+        window: meter.window.replace('_', " "),
+        resets_in: reset_of(meter).map(|reset| reset.saturating_sub(now)),
+        age: now.saturating_sub(reading.at),
+    })
+}
+
 /// When the limits a refused turn ran into end, if the CLI printed that.
 /// Claude Code prints its limits and then the refusal, so the reading just
 /// before the hit names them. None when one of them has no time.
@@ -249,6 +278,30 @@ mod tests {
             agent,
             meters,
         }
+    }
+
+    #[test]
+    fn a_share_is_given_only_when_the_cli_printed_one() {
+        let readings = [
+            read(
+                Agent::Claude,
+                60,
+                vec![
+                    meter("five_hour", None, Some(0.25), Some("allowed")),
+                    meter("seven_day", None, Some(0.5), Some("allowed")),
+                ],
+            ),
+            read(
+                Agent::Codex,
+                60,
+                vec![meter("weekly", None, None, Some("allowed"))],
+            ),
+        ];
+        let shown = share(Agent::Claude, &readings, NOW).unwrap();
+        assert_eq!((shown.used, shown.window.as_str()), (0.5, "seven day"));
+        assert_eq!((shown.resets_in, shown.age), (Some(7200), 60));
+        assert_eq!(share(Agent::Codex, &readings, NOW), None);
+        assert_eq!(share(Agent::Qwen, &readings, NOW), None);
     }
 
     #[test]

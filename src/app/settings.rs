@@ -1,11 +1,11 @@
-//! The settings pane: what the person can change without a text file. Each
-//! choice is kept at once, in `preferences.json`.
+//! The settings panel, opened from the top bar. Each choice is kept at once
+//! in `preferences.json`, and the window behind the panel shows it.
 
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::prefs::{Look, Paint, Prefs, SCALES};
-use crate::style::{self, measure, size, space};
+use crate::style::{self, Icon, Mode, size, space};
 
 use super::Message;
 
@@ -21,177 +21,196 @@ pub enum SettingsMessage {
     Folder,
 }
 
-/// What the pane says beside the choices themselves.
+/// What the panel says beside the choices themselves.
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     /// `KRANG_THEME` fixes light or dark, so the choice here waits.
     pub look_fixed: bool,
     pub agents: Vec<(&'static str, bool)>,
-    pub folder: Option<String>,
 }
 
-fn choice<'a>(words: String, chosen: bool, message: SettingsMessage) -> Element<'a, Message> {
-    button(text(words).size(size::LABEL).style(style::inherit))
-        .padding(Padding::from([space::S, space::XL]))
-        .style(style::toggle(chosen))
-        .on_press(Message::Settings(message))
+pub const PAINTS: [(Paint, &str); 4] = [
+    (Paint::Krang, "Krang"),
+    (Paint::Midnight, "Midnight"),
+    (Paint::Graphite, "Graphite"),
+    (Paint::Clay, "Clay"),
+];
+
+/// A switch with a few parts, one of them chosen.
+fn parts<'a>(
+    items: impl IntoIterator<Item = (String, bool, SettingsMessage)>,
+) -> Element<'a, Message> {
+    let items = items.into_iter().map(|(words, chosen, message)| {
+        let words = text(words)
+            .size(size::LABEL)
+            .font(style::ui_medium())
+            .style(style::inherit);
+        button(container(words).center_x(Length::Fill))
+            .width(Length::Fill)
+            .padding(Padding::from([space::XS, space::XS]))
+            .style(style::segment(chosen))
+            .on_press(Message::Settings(message))
+            .into()
+    });
+    container(row(items).spacing(space::XXS))
+        .padding(space::XXS)
+        .style(style::segments)
         .into()
 }
 
-fn choices<'a>(items: impl IntoIterator<Item = Element<'a, Message>>) -> Element<'a, Message> {
-    row(items).spacing(space::XS).wrap().into()
-}
-
-fn yes_no<'a>(on: bool, message: fn(bool) -> SettingsMessage) -> Element<'a, Message> {
-    choices([
-        choice(String::from("On"), on, message(true)),
-        choice(String::from("Off"), !on, message(false)),
-    ])
-}
-
-/// One setting: its name, a line on what it does, and its control.
-fn setting<'a>(
+/// A choice that is on or off, with what it does under its name.
+fn check<'a>(
     name: &'a str,
     about: &'a str,
-    control: impl Into<Element<'a, Message>>,
+    on: bool,
+    message: fn(bool) -> SettingsMessage,
 ) -> Element<'a, Message> {
-    row![
-        column![
-            text(name).size(size::BODY).font(style::ui_strong()),
-            text(about).size(size::META).style(style::muted),
+    let mark: Element<'a, Message> = match on {
+        true => style::icon(Icon::Check).into(),
+        false => Space::new().into(),
+    };
+    button(
+        row![
+            container(mark)
+                .center_x(space::XXL)
+                .center_y(space::XXL)
+                .style(style::check_box(on)),
+            column![
+                text(name)
+                    .size(size::BODY)
+                    .font(style::ui_medium())
+                    .style(style::inherit),
+                text(about).size(size::META).style(style::muted),
+            ]
+            .spacing(space::XXS),
         ]
-        .spacing(space::XS)
-        .width(Length::FillPortion(3)),
-        container(control).width(Length::FillPortion(3)),
-    ]
-    .spacing(space::HUGE)
-    .align_y(Alignment::Center)
+        .spacing(space::L),
+    )
+    .width(Length::Fill)
+    .padding(space::XS)
+    .style(style::plain)
+    .on_press(Message::Settings(message(!on)))
     .into()
 }
 
 fn section<'a>(name: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     column![
-        text(name).size(size::HEADING).font(style::ui_strong()),
-        container(column(rows).spacing(space::HUGE))
-            .width(Length::Fill)
-            .padding(space::XXL)
-            .style(style::well(true)),
+        text(name).size(size::META).style(style::muted),
+        column(rows).spacing(space::M),
     ]
-    .spacing(space::L)
+    .spacing(space::M)
     .into()
 }
 
-pub fn view(prefs: &Prefs, facts: Facts) -> Element<'static, Message> {
+pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message> {
+    let themes = PAINTS.map(|(paint, name)| {
+        let chosen = prefs.paint == paint;
+        let end: Element<'_, Message> = match chosen {
+            true => style::icon(Icon::Check).into(),
+            false => Space::new().into(),
+        };
+        button(
+            row![
+                style::accent_dot(paint, mode),
+                text(name)
+                    .size(size::BODY)
+                    .font(style::ui_medium())
+                    .style(style::inherit)
+                    .width(Length::Fill),
+                end,
+            ]
+            .spacing(space::L)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(Padding::from([space::M, space::L]))
+        .style(style::swatch(paint, mode, chosen))
+        .on_press(Message::Settings(SettingsMessage::Paint(paint)))
+        .into()
+    });
     let look = [
-        (Look::System, "Match macOS"),
+        (Look::System, "Match Mac"),
         (Look::Dark, "Dark"),
         (Look::Light, "Light"),
     ]
     .map(|(look, name)| {
-        choice(
-            String::from(name),
-            prefs.look == look,
-            SettingsMessage::Look(look),
-        )
-    });
-    let paint = [
-        (Paint::Krang, "Krang"),
-        (Paint::Graphite, "Graphite"),
-        (Paint::Clay, "Clay"),
-    ]
-    .map(|(paint, name)| {
-        choice(
-            String::from(name),
-            prefs.paint == paint,
-            SettingsMessage::Paint(paint),
-        )
+        let chosen = prefs.look == look;
+        (String::from(name), chosen, SettingsMessage::Look(look))
     });
     let scale = SCALES.map(|scale| {
-        choice(
+        (
             format!("{:.0}%", scale * 100.0),
             (prefs.scale - scale).abs() < 0.01,
             SettingsMessage::Scale(scale),
         )
     });
-    let about_look = match facts.look_fixed {
-        true => "KRANG_THEME is set, so it decides until the app starts without it.",
-        false => "Match macOS follows the system as it changes.",
-    };
+    let mut light = vec![parts(look)];
+    if facts.look_fixed {
+        light.push(
+            text("KRANG_THEME is set, so it decides until the app starts without it.")
+                .size(size::META)
+                .style(style::muted)
+                .into(),
+        );
+    }
     let agents = facts.agents.into_iter().map(|(name, found)| {
         row![
-            style::dot(match found {
-                true => style::Step::Done,
-                false => style::Step::Quiet,
-            }),
-            text(name).size(size::LABEL),
-            Space::new().width(Length::Fill),
+            text(name).size(size::BODY).width(Length::Fill),
             text(if found { "Found" } else { "Not installed" })
                 .size(size::META)
                 .style(style::muted),
         ]
-        .spacing(space::M)
         .align_y(Alignment::Center)
         .into()
     });
-    let folder = facts.folder.unwrap_or_default();
+    let folder = button(
+        text("Show settings.toml in Finder")
+            .size(size::BODY)
+            .font(style::ui_medium())
+            .style(style::inherit),
+    )
+    .padding(Padding::from([space::M, space::L]))
+    .style(style::secondary)
+    .on_press(Message::Settings(SettingsMessage::Folder));
     let page = column![
-        text("Settings").size(size::TITLE).font(style::ui_strong()),
-        section(
-            "Appearance",
-            vec![
-                setting("Light or dark", about_look, choices(look)),
-                setting("Colours", "The surfaces and the accent.", choices(paint)),
-                setting("Size", "How large everything is drawn.", choices(scale)),
-            ],
-        ),
+        section("Theme", themes.into()),
+        section("Light or dark", light),
+        section("Size", vec![parts(scale)]),
         section(
             "Privacy",
             vec![
-                setting(
+                check(
                     "Show sensitive titles",
-                    "On the dashboard. Off hides them in case someone sees your screen.",
-                    yes_no(prefs.show_sensitive, SettingsMessage::Sensitive),
+                    "On the dashboard. Turn it off when someone can see your screen.",
+                    prefs.show_sensitive,
+                    SettingsMessage::Sensitive,
                 ),
-                setting(
+                check(
                     "Count usage outside this app",
-                    "Reads token counts from the other apps' own records on this Mac. Never what was said.",
-                    yes_no(prefs.outside_usage, SettingsMessage::Outside),
+                    "Reads token counts from other apps' records on this Mac, never what was said.",
+                    prefs.outside_usage,
+                    SettingsMessage::Outside,
                 ),
             ],
         ),
         section(
             "Mac",
-            vec![setting(
+            vec![check(
                 "Menu bar icon",
-                "Brings the window back, and says how many chats need you.",
-                yes_no(prefs.menu_bar, SettingsMessage::MenuBar),
+                "Brings the window back and says how many chats need you.",
+                prefs.menu_bar,
+                SettingsMessage::MenuBar,
             )],
         ),
-        section("Agents on this Mac", agents.collect()),
+        section("Agents", agents.collect()),
         section(
-            "Files",
-            vec![
-                column![
-                    text("Plans, calendars, breaks and agent paths are set in settings.toml, in this folder:")
-                        .size(size::META)
-                        .style(style::muted),
-                    text(folder).size(size::MONO).font(style::mono()),
-                    choice(
-                        String::from("Show in Finder"),
-                        false,
-                        SettingsMessage::Folder
-                    ),
-                ]
-                .spacing(space::M)
-                .into(),
-            ],
+            "Plans, calendars, breaks and agent paths",
+            vec![folder.into()],
         ),
     ]
-    .spacing(space::HUGE)
-    .max_width(measure::PAGE)
-    .padding(space::HUGE);
-    scrollable(container(page).center_x(Length::Fill))
-        .direction(style::scroll_direction())
+    .spacing(space::HUGE);
+    scrollable(page)
+        .direction(style::scroll_lane())
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()
@@ -205,19 +224,19 @@ mod tests {
     fn a_press_on_a_choice_asks_for_it() {
         let facts = Facts {
             agents: vec![("Claude Code", true), ("Codex", false)],
-            folder: Some(String::from("/Users/demo/state")),
             ..Facts::default()
         };
-        let mut ui = iced_test::simulator(view(&Prefs::default(), facts));
-        assert!(ui.find("Not installed").is_ok());
-        assert!(ui.click("Graphite").is_ok());
+        let mut ui = iced_test::simulator(view(&Prefs::default(), Mode::Dark, facts));
+        assert!(ui.click("Midnight").is_ok());
         assert!(ui.click("125%").is_ok());
+        assert!(ui.click("Show sensitive titles").is_ok());
         let sent: Vec<Message> = ui.into_messages().collect();
         assert!(matches!(
             sent.as_slice(),
             [
-                Message::Settings(SettingsMessage::Paint(Paint::Graphite)),
+                Message::Settings(SettingsMessage::Paint(Paint::Midnight)),
                 Message::Settings(SettingsMessage::Scale(scale)),
+                Message::Settings(SettingsMessage::Sensitive(true)),
             ] if *scale == 1.25
         ));
     }

@@ -115,7 +115,7 @@ pub(super) fn now() -> u64 {
     clock().now
 }
 
-fn clock() -> Clock {
+pub fn clock() -> Clock {
     let fixed = std::env::var(ENV_NOW).ok().and_then(|now| now.parse().ok());
     let now = fixed.unwrap_or_else(ledger::now_seconds);
     Clock {

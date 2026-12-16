@@ -43,6 +43,10 @@ pub mod size {
     pub const MONO: f32 = 13.0;
     /// A glyph that stands in for an icon.
     pub const GLYPH: f32 = 15.0;
+    /// An icon beside a name or alone in a control.
+    pub const ICON: f32 = 14.0;
+    /// The one figure a panel is about.
+    pub const FIGURE: f32 = 22.0;
     /// The tag for a file's kind, small beside the name it marks.
     pub const TAG: f32 = 11.0;
 }
@@ -131,6 +135,15 @@ pub mod measure {
     pub const INDENT: f32 = 18.0;
     /// The widest a page of settings or figures is set.
     pub const PAGE: f32 = 860.0;
+    /// The bar across the top, with the window's own buttons at its start.
+    pub const BAR: f32 = 40.0;
+    pub const TRAFFIC_LIGHTS: f32 = 76.0;
+    pub const BAR_CONTROL: f32 = 28.0;
+    /// What the top bar keeps for its right end, and the most a tab takes.
+    pub const BAR_END: f32 = 330.0;
+    pub const PROJECT_TAB: f32 = 180.0;
+    /// The panels that open from the right end of the top bar.
+    pub const DRAWER: f32 = 320.0;
     pub const SIDEBAR: f32 = 184.0;
     /// The same column with a project's documents, whose names run longer.
     pub const DOCUMENTS: f32 = 216.0;
@@ -178,13 +191,15 @@ pub mod measure {
 /// semibold face, and the one italic stands in for the heavier italics.
 const BUNDLED: &[(&[u8], &[u16])] = &[
     (include_bytes!("../../assets/fonts/Inter-Regular.ttf"), &[]),
+    (include_bytes!("../../assets/fonts/Inter-Medium.ttf"), &[]),
+    (include_bytes!("../../assets/fonts/KrangIcons.ttf"), &[]),
     (
         include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
         &[700],
     ),
     (
         include_bytes!("../../assets/fonts/Inter-Italic.ttf"),
-        &[600, 700],
+        &[500, 600, 700],
     ),
     (
         include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
@@ -279,6 +294,21 @@ pub fn ui_strong() -> Font {
         weight: Weight::Semibold,
         ..ui()
     }
+}
+
+/// The font for what is pressed: rows, tabs and buttons. A little heavier
+/// than text, so a control reads as one without a box around it.
+pub fn ui_medium() -> Font {
+    Font {
+        weight: Weight::Medium,
+        ..ui()
+    }
+}
+
+/// The icon font. It is loaded with the others, so they are asked for first.
+fn icons() -> Font {
+    let _ = families();
+    Font::with_name("Krang Icons")
 }
 
 /// The font for data: paths, counts, tool calls, code, the terminal.
@@ -401,6 +431,9 @@ fn tilde_in(path: &str, home: &str) -> String {
         _ => path.to_string(),
     }
 }
+
+/// The smallest the window goes: a rail's worth of text and its controls.
+pub const LEAST_WINDOW: iced::Size = iced::Size::new(560.0, 400.0);
 
 /// The window's size when nothing asks for another.
 pub const DEFAULT_WINDOW: (f32, f32) = (1280.0, 800.0);

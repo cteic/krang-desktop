@@ -245,6 +245,38 @@ const GRAPHITE_LIGHT: Tokens = shaded(
     },
 );
 
+const MIDNIGHT_DARK: Tokens = shaded(
+    DARK,
+    Shades {
+        bg: 0x000000,
+        recess: 0x0c0c0d,
+        paper: 0x141416,
+        line: 0x2c2c30,
+        ink: 0xe9e9ec,
+        muted: 0x98989f,
+        accent: 0x7ea6ff,
+        accent_ink: 0x05122e,
+        accent_soft: 0x16213c,
+        selection: 0x2b3c63,
+    },
+);
+
+const MIDNIGHT_LIGHT: Tokens = shaded(
+    LIGHT,
+    Shades {
+        bg: 0xf1f1f3,
+        recess: 0xf8f8f9,
+        paper: 0xffffff,
+        line: 0xdadade,
+        ink: 0x101014,
+        muted: 0x5c5c66,
+        accent: 0x2750c4,
+        accent_ink: 0xffffff,
+        accent_soft: 0xe6ecfc,
+        selection: 0xc2d0f5,
+    },
+);
+
 const CLAY_DARK: Tokens = shaded(
     DARK,
     Shades {
@@ -277,8 +309,9 @@ const CLAY_LIGHT: Tokens = shaded(
     },
 );
 
-const EVERY: [(Paint, &Tokens, &Tokens); 3] = [
+const EVERY: [(Paint, &Tokens, &Tokens); 4] = [
     (Paint::Krang, &DARK, &LIGHT),
+    (Paint::Midnight, &MIDNIGHT_DARK, &MIDNIGHT_LIGHT),
     (Paint::Graphite, &GRAPHITE_DARK, &GRAPHITE_LIGHT),
     (Paint::Clay, &CLAY_DARK, &CLAY_LIGHT),
 ];
@@ -290,6 +323,18 @@ static PAINT: AtomicUsize = AtomicUsize::new(0);
 pub fn set_paint(paint: Paint) {
     let at = EVERY.iter().position(|(known, _, _)| *known == paint);
     PAINT.store(at.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// One family's colours, whether or not it is in use, for a sample of it.
+pub fn of(paint: Paint, mode: Mode) -> &'static Tokens {
+    let (_, dark, light) = EVERY
+        .iter()
+        .find(|(known, _, _)| *known == paint)
+        .unwrap_or(&EVERY[0]);
+    match mode {
+        Mode::Dark => dark,
+        Mode::Light => light,
+    }
 }
 
 fn painted() -> (Paint, &'static Tokens, &'static Tokens) {
@@ -339,6 +384,8 @@ impl Mode {
         match (painted().0, self) {
             (Paint::Krang, Mode::Dark) => "Krang Dark",
             (Paint::Krang, Mode::Light) => "Krang Light",
+            (Paint::Midnight, Mode::Dark) => "Midnight Dark",
+            (Paint::Midnight, Mode::Light) => "Midnight Light",
             (Paint::Graphite, Mode::Dark) => "Graphite Dark",
             (Paint::Graphite, Mode::Light) => "Graphite Light",
             (Paint::Clay, Mode::Dark) => "Clay Dark",
