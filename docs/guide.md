@@ -79,20 +79,36 @@ To take these screenshots again, run the `showcase` self-test (see
 `src/app/selftest.rs`) with `KRANG_WINDOW_SIZE=1280x800`, and capture the
 window with `screencapture -l`.
 
-The two GIFs are frames the app drew itself, so recording needs no screen
-permission. `KRANG_SELFTEST_FRAMES=<dir>` writes a picture of the window every
-80 ms (`KRANG_SELFTEST_FRAME_MS` changes that) while a scenario runs, and
-`scripts/make-gif.py <dir> <out.gif>` joins them with ffmpeg. Like the
-pictures below, the frames leave out an editor's text and every web view.
+### Recording the demos
 
-- `chat-stream.gif`: `KRANG_SELFTEST=showcase` on a layout of files, terminal
-  and chat panes, with `KRANG_CLAUDE_BIN=scripts/demo-agent`,
-  `KRANG_SELFTEST_PROMPTS='Why does the import drop rows with a blank
-  date?|Show me the fix.'` and `KRANG_SELFTEST_GAP_MS=6500`.
-- `kd-tour.gif`: `KRANG_SELFTEST=hold` on a one-terminal layout whose
-  command runs a script of `kd view .` and `kd term --down -- ...` lines.
-  Press Allow once for each `kd term` line.
+The pictures in the [gallery](gallery.md) are made from made-up data by one
+command. It needs ffmpeg and a GUI session, but no screen recording
+permission, and it works with the screen locked.
 
+```sh
+cargo build --release
+scripts/record-demos.sh               # all of them, about eight minutes on a busy Mac
+scripts/record-demos.sh review hero   # only those
+```
+
+- `scripts/demos/<name>.tour` is the script of one: `click "Usage"`,
+  `type ...`, `key cmd+k`, `wait 800`. `src/app/tour/script.rs` lists the
+  cues. Words name a place in the window, so a moved button is still found,
+  and a missing one stops the recording with the line it was on.
+- `scripts/demos/list.sh` gives each demo its theme and its first screen,
+  and `scripts/demos/data.sh` the data the visual check does not have.
+- The app plays the script itself, as `KRANG_SELFTEST=tour`. It starts only
+  when every agent, the tracker, GitHub and the devices are stand-ins. It
+  refuses to press a button that posts a review. A request is answered only
+  when `KRANG_SELFTEST_PERMIT=allow` is set, as in the other self-tests.
+- Time is counted in pictures, 15 to a second, so a busy machine takes
+  longer and the recording is still smooth.
+- Each recording stays in `target/demos` at two pixels to a point.
+  `scripts/make-gif.py <clip> <out.gif> [width] [hold-s]` makes another size.
+- These pictures have the text of every editor. Web views are left out.
+
+`KRANG_SELFTEST_FRAMES=<dir>` still writes a picture every 80 ms while any
+other scenario runs, and `scripts/make-gif.py <dir> <out.gif>` joins them.
 Set `HOME` to a demo folder and `KRANG_STATE_DIR` to an empty one, so the
 frames show neither your files nor your saved workspace.
 
@@ -607,7 +623,7 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 
 | Dark | Light |
 | ---- | ----- |
-| ![A local branch open in the reviews pane with its checks and findings, dark](../tests/visual/reviews-review-dark.png) | ![A pull request open with its failing checks and threads, light](tests/visual/reviews-pull-light.png) |
+| ![A local branch open in the reviews pane with its checks and findings, dark](../tests/visual/reviews-review-dark.png) | ![A pull request open with its failing checks and threads, light](../tests/visual/reviews-pull-light.png) |
 
 - It reads only the projects registered in the app, and only when the
   folder's `origin` is on github.com under `pete-watters` or `cteic`. Any
@@ -805,8 +821,7 @@ Two more are marked `#[ignore]` and run only when asked:
   pictures in `tests/snapshots`, pixel for pixel. A picture is only right
   for the renderer and fonts that drew it, so this is not run in CI.
 
-`scripts/visual-check.sh` draws nine screens in dark and light with made-up
-`scripts/visual-check.sh` draws seven screens in dark and light with made-up
+`scripts/visual-check.sh` draws each screen in dark and light with made-up
 data and compares each with the picture kept in `tests/visual`. The app
 draws its own window to a file, so the check needs a GUI session and no
 screen recording permission.
@@ -816,15 +831,8 @@ screen recording permission.
   stays in `target/visual`.
 - After a change you meant, run `scripts/visual-check.sh --update`, look at
   the pictures, and commit them with the change.
-- Scenes: an empty chat, a chat with a reply, code and a failure, the
-  palette, the work pane, an open issue, a chat started from an issue, the
-  chat and the open issue again in a window 820 points wide, and three
-  projects in the rail.
-  palette, the work pane, an open issue, a chat started from an issue, and
-  the usage pane at its top, at its subscriptions, at its breakdowns and at
-  its end, with made-up records of other apps.
-  palette, the work pane, an open issue, a chat started from an issue, and
-  the dashboard.
+- `grep '^scene' scripts/visual-check.sh` lists the scenes. Their data is in
+  `scripts/made-up-data.sh`, which the demo recordings use too.
 - The worklog scene fetches a made-up calendar from a local file, as it
   would a private link, so it runs longer than the others.
 - `KRANG_VISUAL_ONLY=worklog scripts/visual-check.sh` draws one scene.
