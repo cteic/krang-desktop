@@ -172,6 +172,7 @@ mod tests {
             model: None,
             directory: Some(folder.to_string()),
             seconds,
+            billing: crate::chat::billing::Billing::Login,
             usage: Usage {
                 cost_usd: cost,
                 input_tokens: Some(1000),

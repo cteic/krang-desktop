@@ -122,6 +122,8 @@ pub struct ChatPane {
     note_numbers: u64,
     /// The person set this chat to take no notes. Not saved.
     pub(super) refuses_notes: bool,
+    /// Who pays for the turn now running, or the last one. Not saved.
+    billed: crate::chat::billing::Billing,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -181,6 +183,7 @@ impl ChatPane {
             notes: Vec::new(),
             note_numbers: 0,
             refuses_notes: false,
+            billed: crate::chat::billing::Billing::Login,
         };
         pane.refresh();
         pane
@@ -382,7 +385,35 @@ impl ChatPane {
     fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
         let model = self.runtime_model().map(String::from);
         let seconds = self.turn_began.map(|began| began.elapsed().as_secs());
-        ledger::Entry::now(self.agent, model, self.directory.clone(), usage).lasting(seconds)
+        ledger::Entry::now(self.agent, model, self.directory.clone(), usage)
+            .lasting(seconds)
+            .billed(self.billed)
+    }
+
+    /// Reads which key Claude Code says it uses, from its first line. A key
+    /// in a chat set to the login stops the run before the prompt is sent
+    /// to the model. True when the run was stopped.
+    fn watch_key_source(&mut self, line: &str) -> bool {
+        use crate::chat::billing::{self, Verdict};
+        if self.agent != Agent::Claude {
+            return false;
+        }
+        let Some(source) = billing::key_source(line) else {
+            return false;
+        };
+        match billing::judge(self.billed, &source) {
+            Verdict::Fine => false,
+            Verdict::Note(note) => {
+                eprintln!("krang-desktop: {note}");
+                self.transcript.apply(AgentEvent::Note(note));
+                false
+            }
+            Verdict::Stop(why) => {
+                self.stop();
+                self.transcript.start_failed(why);
+                true
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -482,6 +513,14 @@ impl ChatPane {
             self.refresh();
             return;
         }
+        let pay = match crate::chat::billing::pay_now(self.agent, self.local_only) {
+            Ok(pay) => pay,
+            Err(error) => {
+                self.transcript.start_failed(error);
+                self.refresh();
+                return;
+            }
+        };
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
         let args = self.agent.args(&request);
         // Files named with @ go to the agent the way it takes them. A chat
@@ -536,6 +575,7 @@ impl ChatPane {
                 args,
                 env: kd.map(|(_, env)| env).unwrap_or_default(),
                 stay: self.local_only.then(|| request.model.clone()),
+                pay: pay.clone(),
             },
             directory.as_deref(),
             typed,
@@ -549,6 +589,10 @@ impl ChatPane {
                     group: started.group,
                 });
                 self.turn_began = Some(std::time::Instant::now());
+                self.billed = pay.billing;
+                if let Some(note) = pay.note().filter(|_| !self.local_only) {
+                    self.transcript.apply(AgentEvent::Note(note));
+                }
             }
             Err(error) => self.transcript.start_failed(error),
         }
@@ -592,6 +636,10 @@ impl ChatPane {
         }
         let ended = match event.output {
             RunOutput::Line(line) => {
+                if self.watch_key_source(&line) {
+                    self.refresh();
+                    return true;
+                }
                 self.keep_allowance(&line);
                 for agent_event in self.agent.parse_line(&line) {
                     if let AgentEvent::Done(usage) = &agent_event {
@@ -1216,6 +1264,58 @@ impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pane on Claude Code with a turn running in a group of its own, so
+    /// stopping it stops only a made-up sleep.
+    fn running_claude(billed: crate::chat::billing::Billing) -> (ChatPane, std::process::Child) {
+        use std::os::unix::process::CommandExt;
+        let mut pane = ChatPane::new(Agent::Claude, None, Mode::Edit, true, Transcript::default());
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        pane.transcript.send(String::from("hello"));
+        pane.run = Some(Run { id: 1, group });
+        pane.billed = billed;
+        (pane, child)
+    }
+
+    fn init(source: &str) -> RunEvent {
+        let line = format!(
+            r#"{{"type":"system","subtype":"init","session_id":"s-1","apiKeySource":"{source}"}}"#
+        );
+        RunEvent {
+            pane: 1,
+            run: 1,
+            output: RunOutput::Line(line),
+        }
+    }
+
+    #[test]
+    fn a_key_reported_on_the_login_stops_the_turn_and_says_why() {
+        use crate::chat::billing::Billing;
+        let (mut pane, mut child) = running_claude(Billing::Login);
+        assert!(pane.receive(init("apiKeyHelper")));
+        assert!(pane.run.is_none());
+        assert!(child.wait().is_ok_and(|status| !status.success()));
+        assert!(matches!(
+            pane.transcript.items.last(),
+            Some(Item::Error { text }) if text.starts_with("Stopped") && text.contains("apiKeyHelper")
+        ));
+        // The login itself goes on, and so does a source this app does not know.
+        let (mut pane, mut child) = running_claude(Billing::Login);
+        assert!(!pane.receive(init("none")));
+        assert!(!pane.receive(init("keyring")));
+        assert!(pane.run.is_some());
+        assert!(matches!(
+            pane.transcript.items.last(),
+            Some(Item::Note { text }) if text.contains("keyring")
+        ));
+        pane.stop();
+        let _ = child.wait();
+    }
 
     #[test]
     fn a_chat_has_one_state_and_each_state_its_own_marker() {

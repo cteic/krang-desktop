@@ -247,6 +247,16 @@ pub fn choice(prefs: &crate::shell::prefs::Prefs, agent: Agent) -> Choice {
     prefs.billing.get(agent.name()).copied().unwrap_or_default()
 }
 
+/// [`pay_for`] with the preferences and the Keychain as they are now.
+pub fn pay_now(agent: Agent, local_only: bool) -> Result<Pay, String> {
+    let prefs = crate::shell::store::state_dir()
+        .map(|dir| crate::shell::prefs::Prefs::load(&dir))
+        .unwrap_or_default();
+    pay_for(agent, local_only, choice(&prefs, agent), |agent| {
+        crate::shell::keychain::load(&crate::shell::keychain::service(), agent.name())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
