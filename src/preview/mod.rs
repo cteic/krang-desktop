@@ -7,6 +7,7 @@
 
 pub mod devices;
 pub mod picture;
+pub mod project;
 pub mod tools;
 pub mod touch;
 pub mod watch;
