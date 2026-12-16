@@ -6,6 +6,7 @@
 //! Names and descriptions come from plugin authors, so they are untrusted
 //! text: see [`plain`] and [`argument`].
 
+pub mod rows;
 pub mod text;
 
 #[cfg(test)]
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 
 use crate::chat::Agent;
 
+pub use rows::{Row, Sum, rows, sums};
 pub use text::{argument, plain, thousands};
 
 /// The agents whose CLI has plugin commands, in the order they are shown.
