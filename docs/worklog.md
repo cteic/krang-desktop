@@ -16,6 +16,7 @@ Everything is in the app's state folder, beside the saved workspace.
 | `dayplan.jsonl` | The day plans, one line per save. The newest line for a day wins |
 | `exports/worklog-<day>.md` | A day you exported as Markdown |
 | `settings.toml` | The calendars you named, under `[[calendars]]`, and the break settings, under `[breaks]` |
+| `calendar-links.json` | The calendars added in the Calendar tab, readable by you only |
 | `calendars/<name>.ics` | The last good copy of each calendar, readable by you only |
 | `calendars/<name>.fetched` | When that copy was fetched |
 
@@ -32,18 +33,10 @@ A line it cannot read is counted, and the count is shown under the timer.
 
 ## Attach a calendar
 
-The viewer reads a calendar's private `.ics` link. Each service calls it
-something else. These steps are written from each service's own help pages
-and were not clicked through while this was built: if a name has moved,
-look for "iCal", "ICS" or "share by link" in the calendar's settings.
+Add one in the Calendar tab: [calendar.md](calendar.md) says where each
+service keeps a calendar's private `.ics` link. Both tabs show it.
 
-| Service | Where the link is |
-| --- | --- |
-| Google Calendar | Settings, pick the calendar under "Settings for my calendars", "Integrate calendar", "Secret address in iCal format" |
-| Proton Calendar | Settings, Calendars, pick the calendar, "Share outside Proton", create a link with full view |
-| Reclaim | Reclaim writes its blocks into your Google calendar, so use that calendar's Google link |
-
-Then name the calendar in `settings.toml`:
+You can also name a calendar in `settings.toml`:
 
 ```toml
 [[calendars]]
@@ -282,5 +275,4 @@ away. Until it is done a planned block counts for nothing.
   websites during work.
 - Issues moved to in review per day. The tracker reader gives an issue's
   status but no date for a status change, so the day cannot be known.
-- A week view of the timeline, an export of more than one day, rates and
-  invoices.
+- An export of more than one day, rates and invoices.

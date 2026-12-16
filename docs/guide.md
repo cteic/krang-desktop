@@ -922,11 +922,19 @@ HOME=/tmp/krang-home KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 
 Not wired yet: nothing writes Claude Code's limits or the limit hits while
 a chat runs. `spend::history::record` and `record_hit` are there for it.
 
+## The calendar
+
+The Calendar tab is right before Worklog in the rail. It shows a week or a
+day of your calendars, your hours and your plan, and it is where you add a
+calendar. `type = "calendar"` in a layout adds one as a pane, and
+`KRANG_SELFTEST_SHOW=calendar` goes to the tab.
+[docs/calendar.md](calendar.md) has the detail.
+
 ## The worklog
 
-The third always-on tab, under Dashboard and Usage in the rail. It tracks
-your hours by project, shows the day's calendar and lets you plan around
-it. `type = "worklog"` in a layout adds one as a pane.
+The fourth always-on tab, under Dashboard, Usage and Calendar in the rail.
+It tracks your hours by project, shows the day's calendar and lets you
+plan around it. `type = "worklog"` in a layout adds one as a pane.
 [docs/worklog.md](worklog.md) has the detail.
 
 | Part | What it does | Where it is kept |
@@ -938,7 +946,7 @@ it. `type = "worklog"` in a layout adds one as a pane.
 | Output | Your hours beside agent run time, turns, tokens, cost and local commits, for the day and its week. Export as Markdown | Read from `worklog.jsonl`, `ledger.jsonl` and `git log`. `exports/` |
 | Entries | Add, correct or delete an entry on any day | `worklog.jsonl`, one line per change |
 | Hours | Today, this week from Monday, and each project | Summed from the entries |
-| Calendar | The day's events from a private `.ics` link, read only | `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
+| Calendar | The day's events from a private `.ics` link, read only | `calendar-links.json` or `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
 | Plan | A click on a free time plans an hour. Done makes it an entry | `worklog.jsonl` |
 
 - Hours come only from what you start, stop or type. Agent chat turns are
