@@ -4,7 +4,8 @@
 #
 #   KRANG_XCRUN_BIN=scripts/fake-xcrun
 #
-# KRANG_FAKE_DEVICES=none lists every device as off, and `bad` fails.
+# KRANG_FAKE_DEVICES=none lists every device as off, `android` lists no
+# simulator, and `bad` fails.
 # KRANG_FAKE_TOLD names a file each command is written to.
 here=$(cd "$(dirname "$0")" && pwd)
 [ -z "${KRANG_FAKE_TOLD:-}" ] || echo "xcrun $*" >> "$KRANG_FAKE_TOLD"
@@ -13,6 +14,7 @@ shift
 case "$*" in
   "list devices available --json")
     [ "${KRANG_FAKE_DEVICES:-}" != bad ] || { echo "Unable to boot the Simulator service" >&2; exit 1; }
+    [ "${KRANG_FAKE_DEVICES:-}" != android ] || { echo '{"devices":{}}'; exit; }
     state=Booted
     [ "${KRANG_FAKE_DEVICES:-}" != none ] || state=Shutdown
     cat <<JSON

@@ -26,7 +26,8 @@ fresh=target/visual
 # The real path, not one through a link: the app shows a folder under the
 # home folder as ~/..., and only when the two paths are spelled alike.
 work=$(cd "$(mktemp -d)" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+metro=""
+trap 'rm -rf "$work"; [ -z "$metro" ] || kill "$metro"' EXIT
 rm -rf "$fresh"
 mkdir -p "$golden" "$fresh"
 for repo in demo-api tide-times ledger-app; do
@@ -71,6 +72,8 @@ done
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
+export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"
+export KRANG_EMULATOR_BIN="$PWD/scripts/fake-emulator"
 export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
 for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
@@ -430,6 +433,26 @@ JSON
 done
 done
 
+# An app for the preview scenes, outside the project roots. Its port is an
+# odd one, so the scenes never ask a Metro that really runs on this Mac.
+swim="$work/home/work/swim-log"
+mkdir -p "$swim"
+cat > "$swim/package.json" <<'JSON'
+{"scripts":{"start":"expo start --port 48081"},
+"dependencies":{"expo":"58.0.0","react-native":"0.89.0","react-native-web":"0.21.0"}}
+JSON
+for scene in preview-ios preview-android preview-none preview-ask; do
+  case $scene in preview-ios) ratio=0.36 ;; *) ratio=0.3 ;; esac
+  for theme in dark light; do
+    mkdir -p "$work/state-$scene-$theme"
+    cat > "$work/state-$scene-$theme/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"swim-log","named":true,"focus":1,"tree":{"split":{"axis":"vertical","ratio":$ratio,
+"a":{"pane":{"type":"chat","agent":"claude","directory":"$swim"}},
+"b":{"pane":{"type":"preview","directory":"$swim"}}}}}]}
+JSON
+  done
+done
+
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
@@ -552,4 +575,15 @@ scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
+# A made-up app on a made-up simulator and emulator, then none running.
+# Metro answers in the first scene only.
+case "${KRANG_VISUAL_ONLY:-preview-ios}" in preview-ios)
+  scripts/fake-metro 48081 "$swim" & metro=$!
+  scene preview-ios - 4 KRANG_SELFTEST_PROMPTS=' '
+  kill "$metro"; wait "$metro" 2>/dev/null || true; metro="" ;;
+esac
+scene preview-android - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_FAKE_DEVICES=android
+scene preview-none - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_FAKE_DEVICES=none
+# The picture goes into a chat that is typed and not sent.
+scene preview-ask - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=preview-ask KRANG_FAKE_DEVICES=android
 exit $failed
