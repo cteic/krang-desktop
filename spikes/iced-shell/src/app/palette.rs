@@ -11,6 +11,7 @@ pub enum NewPane {
     Chat(Agent),
     Files,
     Usage,
+    Work,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,9 +27,15 @@ pub enum Command {
     MoveTabLeft,
     MoveTabRight,
     SaveLayout,
+    OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 31] = [
+pub const COMMANDS: [(Command, &str); 37] = [
+    (
+        Command::Add(NewPane::Work, false),
+        "Add a work pane on the right: Krang Work issues",
+    ),
+    (Command::OpenProject, "Open a project"),
     (
         Command::Add(NewPane::Terminal, false),
         "Add a terminal pane on the right",
@@ -54,8 +61,16 @@ pub const COMMANDS: [(Command, &str); 31] = [
         "Add a Gemini chat pane on the right",
     ),
     (
+        Command::Add(NewPane::Chat(Agent::Antigravity), false),
+        "Add an Antigravity chat pane on the right",
+    ),
+    (
         Command::Add(NewPane::Chat(Agent::Qwen), false),
         "Add a Qwen Code chat pane on the right (local model)",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::OpenCode), false),
+        "Add an OpenCode chat pane on the right",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Local), false),
@@ -87,8 +102,16 @@ pub const COMMANDS: [(Command, &str); 31] = [
         "Add a Gemini chat pane below",
     ),
     (
+        Command::Add(NewPane::Chat(Agent::Antigravity), true),
+        "Add an Antigravity chat pane below",
+    ),
+    (
         Command::Add(NewPane::Chat(Agent::Qwen), true),
         "Add a Qwen Code chat pane below (local model)",
+    ),
+    (
+        Command::Add(NewPane::Chat(Agent::OpenCode), true),
+        "Add an OpenCode chat pane below",
     ),
     (
         Command::Add(NewPane::Chat(Agent::Local), true),
@@ -119,18 +142,37 @@ pub const COMMANDS: [(Command, &str); 31] = [
     (Command::SaveLayout, "Save the tab as a layout"),
 ];
 
+/// The commands to offer when only `available` agents are installed. A
+/// chat pane command for an agent with no program is left out.
+pub fn offered(available: &[Agent]) -> Vec<Command> {
+    COMMANDS
+        .iter()
+        .map(|(command, _)| *command)
+        .filter(|command| match command {
+            Command::Add(NewPane::Chat(agent), _) | Command::NewTab(NewPane::Chat(agent)) => {
+                available.contains(agent)
+            }
+            _ => true,
+        })
+        .collect()
+}
+
 pub struct Palette {
     pub query: String,
     pub matches: Vec<Command>,
     pub selected: usize,
+    /// What this palette may list, see [`offered`].
+    offered: Vec<Command>,
 }
 
 impl Palette {
-    pub fn new() -> Self {
+    /// A palette for a machine with these agents installed.
+    pub fn new(available: &[Agent]) -> Self {
         let mut palette = Self {
             query: String::new(),
             matches: Vec::new(),
             selected: 0,
+            offered: offered(available),
         };
         palette.filter();
         palette
@@ -139,8 +181,8 @@ impl Palette {
     pub fn filter(&mut self) {
         let ranked = fuzzy::rank(
             &self.query,
-            COMMANDS.iter().map(|(_, label)| *label),
-            COMMANDS.len(),
+            self.offered.iter().map(|command| label(*command)),
+            self.offered.len(),
         );
         self.matches = ranked
             .into_iter()
@@ -184,6 +226,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::Magnify => Some("Cmd+Shift+Enter"),
         Command::RefreshFiles => Some("Cmd+R"),
         Command::ToggleHidden => Some("Cmd+Shift+."),
+        Command::OpenProject => Some("Cmd+Shift+O"),
         _ => None,
     }
 }
@@ -194,7 +237,7 @@ mod tests {
 
     #[test]
     fn filters_by_fuzzy_name() {
-        let mut palette = Palette::new();
+        let mut palette = Palette::new(&Agent::ALL);
         assert_eq!(palette.matches.len(), COMMANDS.len());
         palette.query = "web below".into();
         palette.filter();
@@ -210,7 +253,7 @@ mod tests {
                 assert!(!label(Command::Add(NewPane::Chat(agent), down)).is_empty());
             }
         }
-        let mut palette = Palette::new();
+        let mut palette = Palette::new(&Agent::ALL);
         palette.query = "gemini chat right".into();
         palette.filter();
         assert_eq!(
@@ -223,6 +266,33 @@ mod tests {
             palette.chosen(),
             Some(Command::Add(NewPane::Chat(Agent::Local), true))
         );
+    }
+
+    #[test]
+    fn an_agent_that_is_not_installed_has_no_chat_pane_command() {
+        let installed = [Agent::Claude, Agent::Local];
+        let mut palette = Palette::new(&installed);
+        // Two commands, right and below, for each agent left out.
+        let hidden = (Agent::ALL.len() - installed.len()) * 2;
+        assert_eq!(palette.matches.len(), COMMANDS.len() - hidden);
+        palette.query = "gemini chat".into();
+        palette.filter();
+        assert!(
+            !palette
+                .matches
+                .iter()
+                .any(|command| matches!(command, Command::Add(NewPane::Chat(Agent::Gemini), _)))
+        );
+        palette.query = "claude chat below".into();
+        palette.filter();
+        assert_eq!(
+            palette.chosen(),
+            Some(Command::Add(NewPane::Chat(Agent::Claude), true))
+        );
+        // Panes that need no agent stay, even with none installed.
+        let bare = offered(&[]);
+        assert!(bare.contains(&Command::Add(NewPane::Terminal, false)));
+        assert!(bare.contains(&Command::Add(NewPane::Work, false)));
     }
 
     #[test]
@@ -242,8 +312,11 @@ mod tests {
         assert_eq!(pressed("d", false), Some(Action::SplitRight));
         assert_eq!(pressed("d", true), Some(Action::SplitDown));
         assert_eq!(pressed("t", false), Some(Action::NewTab));
+        assert_eq!(pressed("n", false), Some(Action::NewChat));
         assert_eq!(pressed("w", false), Some(Action::ClosePane));
         assert_eq!(pressed("w", true), Some(Action::CloseTab));
+        assert_eq!(pressed("o", true), Some(Action::Projects));
+        assert_eq!(keys(Command::OpenProject), Some("Cmd+Shift+O"));
         assert_eq!(keys(Command::Add(NewPane::Web, false)), None);
     }
 }

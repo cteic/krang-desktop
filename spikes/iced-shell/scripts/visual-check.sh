@@ -1,0 +1,118 @@
+#!/bin/sh
+# Visual regression check: draws a fixed set of screens with made-up data
+# and compares each with the picture kept in tests/visual.
+#
+#   scripts/visual-check.sh [binary]            compare, exit 1 on a change
+#   scripts/visual-check.sh --update [binary]   keep the new pictures
+#
+# The app draws its own window to a file, so this needs a GUI session but
+# no screen recording permission. A failed scene leaves its new picture in
+# target/visual for a person to look at.
+set -eu
+cd "$(dirname "$0")/.."
+
+update=no
+if [ "${1:-}" = "--update" ]; then update=yes; shift; fi
+bin=${1:-target/release/krang-shell}
+[ -x "$bin" ] || { echo "no binary at $bin: run cargo build --release" >&2; exit 2; }
+bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+
+golden=tests/visual
+# The share of pixels that may change, in percent. One changed word in a
+# label is about 0.2%, and two runs of one build on one Mac differ by none.
+limit=${KRANG_VISUAL_LIMIT:-0.05}
+fresh=target/visual
+# The real path, not one through a link: the app shows a folder under the
+# home folder as ~/..., and only when the two paths are spelled alike.
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+rm -rf "$fresh"
+mkdir -p "$golden" "$fresh"
+for repo in demo-api tide-times ledger-app; do
+  mkdir -p "$work/home/src/$repo/.git"
+done
+: > "$work/home/.zshrc"
+# A real repository, so starting on an issue makes a real worktree.
+git -C "$work/home/src/demo-api" init -q -b trunk
+git -C "$work/home/src/demo-api" -c user.name=Demo -c user.email=demo@example.com \
+  commit -q --allow-empty -m first
+
+export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
+export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
+export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
+for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE LOCAL; do
+  export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
+done
+
+cat > "$work/chat.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "chat"
+type = "chat"
+agent = "claude"
+directory = "$HOME/src/demo-api"
+TOML
+cat > "$work/work.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "work"
+type = "work"
+directory = "$HOME/src/demo-api"
+TOML
+
+failed=0
+# scene <name> <layout> <seconds> [NAME=value ...]
+# A layout of "-" starts the app with no layout, on a new state folder. A
+# NAME=value replaces what the scene sets, such as the scenario or the
+# window size.
+scene() {
+  name=$1 layout=$2 seconds=$3
+  shift 3
+  for theme in dark light; do
+    shot="$fresh/$name-$theme.bmp"
+    with=""
+    [ "$layout" = "-" ] || with="--layout $work/$layout.toml"
+    env KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-$name-$theme" \
+      KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS="$seconds" KRANG_SELFTEST_SHOT="$shot" "$@" \
+      perl -e 'alarm 60; exec @ARGV' "$bin" $with >/dev/null 2>&1 || true
+    if [ ! -s "$shot" ]; then
+      echo "FAIL $name-$theme: the app drew no picture"
+      failed=1
+    elif [ $update = yes ]; then
+      sips -s format png "$shot" --out "$golden/$name-$theme.png" >/dev/null
+      echo "kept $name-$theme"
+    elif [ ! -f "$golden/$name-$theme.png" ]; then
+      echo "FAIL $name-$theme: no kept picture, run with --update"
+      failed=1
+    else
+      sips -s format bmp "$golden/$name-$theme.png" --out "$work/golden.bmp" >/dev/null
+      if result=$(python3 scripts/compare-bmp.py "$work/golden.bmp" "$shot" "$limit"); then
+        echo "ok   $name-$theme: $result"
+        rm -f "$shot"
+      else
+        echo "FAIL $name-$theme: $result, see $shot"
+        failed=1
+      fi
+    fi
+  done
+}
+
+scene chat-empty chat 2 KRANG_SELFTEST_PROMPTS=' '
+scene chat-turns chat 9
+scene palette chat 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=palette
+scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
+scene work-start work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
+
+# The same screens in a window under 900 points wide, where the rail
+# becomes a bar across the top.
+narrow=KRANG_WINDOW_SIZE=820x600
+scene chat-turns-narrow chat 9 $narrow
+scene work-issue-narrow work 2 $narrow KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
+
+# Three projects in the rail. The list of projects over them is not a
+# scene: its text cursor blinks every half second and the picture is taken
+# a whole second after it opens, so 22 pixels changed from run to run.
+projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HOME/src/tide-times,$HOME/src/ledger-app"
+scene projects - 1 $projects
+exit $failed

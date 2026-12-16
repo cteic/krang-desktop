@@ -12,7 +12,7 @@
 #   anything else: a short Markdown reply with a code block and a tool call
 
 prompt=$(cat | tr '\n' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g')
-session="fake-$$"
+session="${KRANG_FAKE_SESSION:-fake-$$}"
 codex=false
 previous=""
 while [ $# -gt 0 ]; do

@@ -27,6 +27,10 @@ pub enum ChatMessage {
     /// Ask the agent for the next model in its list from the next message on.
     NextModel,
     Link(String),
+    /// Put a reply, or one block of code from it, on the clipboard.
+    Copy(String),
+    /// Send the last message again, after a failed or stopped turn.
+    Retry,
 }
 
 struct Run {
@@ -36,6 +40,14 @@ struct Run {
 
 pub struct ChatPane {
     pub agent: Agent,
+    /// The agents installed on this machine, which the agent button
+    /// cycles through.
+    pub(super) available: Vec<Agent>,
+    /// The chat was opened on a sensitive issue, so it stays on a model
+    /// that runs on this machine.
+    pub(super) local_only: bool,
+    /// When the turn now running, or the one that just ended, began.
+    pub(super) turn_began: Option<std::time::Instant>,
     /// The model to ask for. None leaves the agent on its own default.
     pub(super) model: Option<String>,
     local_default: String,
@@ -83,6 +95,9 @@ impl ChatPane {
         }
         let mut pane = Self {
             agent,
+            available: Agent::ALL.to_vec(),
+            local_only: false,
+            turn_began: None,
             model: None,
             local_default,
             local_choices,
@@ -116,9 +131,20 @@ impl ChatPane {
         !self.is_running() && self.transcript.items.is_empty()
     }
 
+    /// Keeps the chat on agents whose model runs on this machine, going
+    /// by where each agent's settings send its requests now.
+    pub fn keep_local(&mut self) {
+        self.keep_where(crate::chat::harness::runs_on_this_machine);
+    }
+
+    fn keep_where(&mut self, here: impl Fn(Agent) -> bool) {
+        self.local_only = true;
+        self.available.retain(|agent| here(*agent));
+    }
+
     pub fn next_agent(&mut self) {
         if self.can_switch_agent() {
-            self.agent = self.agent.next();
+            self.agent = crate::chat::harness::next(self.agent, &self.available);
             self.model = None;
             self.transcript.session_id = None;
         }
@@ -215,14 +241,24 @@ impl ChatPane {
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
+        let mut args = self.agent.args(&request);
+        // An agent that takes the prompt as an argument gets nothing typed
+        // on standard input.
+        let typed = match self.agent.prompt_arg(&prompt) {
+            Some(arg) => {
+                args.push(arg);
+                String::new()
+            }
+            None => prompt,
+        };
         match runner::start(
             self.agent,
             runner::Launch {
-                args: self.agent.args(&request),
+                args,
                 env: kd.map(|(_, env)| env).unwrap_or_default(),
             },
             directory.as_deref(),
-            prompt,
+            typed,
             pane,
             run,
             sender.clone(),
@@ -231,7 +267,8 @@ impl ChatPane {
                 self.run = Some(Run {
                     id: run,
                     group: started.group,
-                })
+                });
+                self.turn_began = Some(std::time::Instant::now());
             }
             Err(error) => self.transcript.start_failed(error),
         }
@@ -263,6 +300,12 @@ impl ChatPane {
                 false
             }
             RunOutput::Exit { code, stderr } => {
+                // Codex says a patch was refused only on standard error.
+                if self.agent == Agent::Codex {
+                    for refusal in crate::chat::codex::refusals(&stderr) {
+                        self.transcript.apply(refusal);
+                    }
+                }
                 self.transcript.exit(code, &stderr);
                 self.run = None;
                 true
@@ -289,6 +332,16 @@ impl ChatPane {
 
     /// The note at the right of the pane's status line: what the agent is
     /// doing, and what the chat has cost.
+    /// What the agent is doing, for the rail: running, or failed last
+    /// turn. None when it is waiting for the person.
+    pub fn activity(&self) -> Option<Step> {
+        match (self.transcript.status, self.run.is_some()) {
+            (_, true) => Some(Step::Running),
+            (Status::Error, _) => Some(Step::Failed),
+            _ => None,
+        }
+    }
+
     pub fn status_note(&self) -> String {
         let state = match (self.transcript.status, self.run.is_some()) {
             (_, true) => "Running",
@@ -301,93 +354,184 @@ impl ChatPane {
         }
     }
 
-    pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
-        let message = move |message: ChatMessage| Message::Chat(id, message);
-        let settings = style::prose(mode, focused, size::PROSE);
-        let viewer = ProseViewer { focused };
+    /// What an empty chat shows: which agent it is on, where, and what
+    /// the agent may do.
+    fn welcome(&self) -> Element<'_, ChatMessage> {
+        let place = match self.directory.as_deref() {
+            Some(directory) => style::tilde(&expand_home(directory)),
+            None => String::from("~"),
+        };
+        let may = match (self.agent.has_tools(), self.mode) {
+            // Antigravity has no read-only mode. Its plan mode is the
+            // nearest, and it writes its plan to a file of its own.
+            (true, Mode::ReadOnly) if self.agent == Agent::Antigravity => {
+                "It plans before it acts and asks before changing this folder. It may write a plan file of its own."
+            }
+            (false, _) => "It answers in text and cannot touch your files.",
+            (true, Mode::ReadOnly) => "It can read this folder. It cannot change anything yet.",
+            (true, Mode::Edit) => "It can read and edit files in this folder.",
+        };
+        column![
+            text(self.agent.label())
+                .size(size::TITLE)
+                .font(style::ui_strong()),
+            text(place)
+                .size(size::BODY)
+                .font(style::mono())
+                .style(style::muted),
+            text(may).size(size::BODY).style(style::muted),
+        ]
+        .spacing(space::M)
+        .width(Length::Fill)
+        .padding(Padding::default().top(measure::WELCOME_TOP))
+        .into()
+    }
 
-        let mut items = column![].spacing(space::XL);
-        for (index, item) in self.transcript.items.iter().enumerate() {
-            let element: Element<'_, Message> = match item {
-                Item::User { text: said } => row![
-                    style::mark(),
-                    column![
-                        text("You").size(size::META).style(style::muted),
-                        text(said.clone())
-                            .size(size::ASK)
-                            .font(style::ui_strong())
-                            .line_height(style::leading::DISPLAY),
-                    ]
-                    .spacing(space::XXS)
+    fn item_view<'a>(
+        &'a self,
+        index: usize,
+        item: &'a Item,
+        settings: markdown::Settings,
+        focused: bool,
+    ) -> Element<'a, ChatMessage> {
+        match item {
+            Item::User { text: said } => row![
+                Space::new().width(Length::FillPortion(1)),
+                container(
+                    text(said.as_str())
+                        .size(size::PROSE)
+                        .line_height(style::leading::DISPLAY)
+                )
+                .padding(Padding::from([space::L, space::XXL]))
+                .width(Length::FillPortion(5))
+                .style(style::bubble(focused)),
+            ]
+            .into(),
+            Item::Assistant {
+                text: said,
+                streaming,
+                stopped,
+                ..
+            } => {
+                let mut body = column![].spacing(space::M);
+                if let Some((_, content)) = self.rendered.get(index).and_then(Option::as_ref) {
+                    body = body.push(markdown::view_with(content.items(), settings, &ProseViewer));
+                }
+                if *stopped {
+                    body = body.push(step(
+                        Step::Quiet,
+                        text("Stopped").size(size::BODY).style(style::muted),
+                    ));
+                }
+                if !*streaming && !said.trim().is_empty() {
+                    body = body.push(
+                        button(text("Copy").size(size::META).style(style::inherit))
+                            .padding(Padding::from([space::XXS, space::M]))
+                            .style(style::quiet)
+                            .on_press(ChatMessage::Copy(said.clone())),
+                    );
+                }
+                body.into()
+            }
+            Item::Tool { name, summary, .. } => step(
+                Step::Done,
+                row![
+                    text(name.as_str())
+                        .size(size::LABEL)
+                        .font(style::ui_strong())
+                        .wrapping(text::Wrapping::None),
+                    text(style::short_paths(
+                        summary,
+                        self.directory.as_deref().map(expand_home).as_deref()
+                    ))
+                    .size(size::MONO)
+                    .font(style::mono())
+                    .style(style::muted),
                 ]
                 .spacing(space::L)
+                .align_y(iced::Alignment::Center),
+            ),
+            Item::Note { text: note } => text(note.as_str())
+                .size(size::LABEL)
+                .style(style::muted)
                 .into(),
-                Item::Assistant { stopped, .. } => {
-                    let body: Element<'_, Message> =
-                        match self.rendered.get(index).and_then(Option::as_ref) {
-                            Some((_, content)) => {
-                                markdown::view_with(content.items(), settings, &viewer)
-                                    .map(move |url| message(ChatMessage::Link(url)))
-                            }
-                            None => Space::new().into(),
-                        };
-                    if *stopped {
-                        column![
-                            body,
-                            step(
-                                Step::Quiet,
-                                text("Stopped").size(size::BODY).style(style::muted)
-                            )
-                        ]
-                        .spacing(space::M)
-                        .into()
-                    } else {
-                        body
-                    }
-                }
-                Item::Tool { name, summary, .. } => step(
-                    Step::Done,
-                    row![
-                        text(name.clone())
-                            .size(size::BODY)
-                            .font(style::ui_strong())
-                            .wrapping(text::Wrapping::None),
-                        text(summary.clone())
-                            .size(size::MONO)
-                            .font(style::mono())
-                            .style(style::muted),
-                    ]
-                    .spacing(space::L)
-                    .align_y(iced::Alignment::Center),
-                ),
-                Item::Note { text: note } => text(note.clone())
+            Item::Error { text: error } => step(
+                Step::Failed,
+                column![
+                    text("Failed")
+                        .size(size::BODY)
+                        .font(style::ui_strong())
+                        .style(style::bad),
+                    container(text(error.as_str()).size(size::MONO).font(style::mono()))
+                        .padding(Padding::from([space::L, space::XL]))
+                        .width(Length::Fill)
+                        .style(style::well_bad),
+                ]
+                .spacing(space::M),
+            ),
+            Item::Permission {
+                tool,
+                target,
+                outcome,
+                ..
+            } => step(
+                Step::Failed,
+                row![
+                    text(match outcome {
+                        crate::chat::event::Outcome::Denied => "Not allowed",
+                        crate::chat::event::Outcome::Allowed => "Allowed",
+                    })
                     .size(size::LABEL)
-                    .style(style::muted)
-                    .into(),
-                Item::Error { text: error } => step(
-                    Step::Failed,
-                    column![
-                        text("Failed")
-                            .size(size::BODY)
-                            .font(style::ui_strong())
-                            .style(style::bad),
-                        container(text(error.clone()).size(size::MONO).font(style::mono()))
-                            .padding(Padding::from([space::L, space::XL]))
-                            .width(Length::Fill)
-                            .style(style::well_bad),
-                    ]
-                    .spacing(space::M),
-                ),
-                Item::Usage { usage } => text(usage_line(usage))
-                    .size(size::META)
-                    .style(style::muted)
-                    .into(),
-            };
-            items = items.push(element);
+                    .font(style::ui_strong()),
+                    text(format!("{tool} {target}"))
+                        .size(size::MONO)
+                        .font(style::mono())
+                        .style(style::muted),
+                ]
+                .spacing(space::L)
+                .align_y(iced::Alignment::Center),
+            ),
+            Item::Usage { usage } => text(usage_line(usage))
+                .size(size::META)
+                .style(style::muted)
+                .into(),
         }
+    }
 
-        let total = usage_line(&self.transcript.total);
-        let control = |label, enabled: bool, action| {
+    /// The last thing the person said, when its turn failed or was
+    /// stopped and nothing is running: what Retry sends again.
+    pub fn retryable(&self) -> Option<&str> {
+        if self.is_running() {
+            return None;
+        }
+        let items = &self.transcript.items;
+        let failed = items.iter().rev().find_map(|item| match item {
+            Item::Error { .. } | Item::Assistant { stopped: true, .. } => Some(true),
+            Item::Assistant { .. } | Item::User { .. } => Some(false),
+            _ => None,
+        });
+        if failed != Some(true) {
+            return None;
+        }
+        items.iter().rev().find_map(|item| match item {
+            Item::User { text } => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Puts the last message back in the box, ready to send again.
+    pub fn retry(&mut self) -> bool {
+        let Some(prompt) = self.retryable().map(str::to_string) else {
+            return false;
+        };
+        self.draft = text_editor::Content::with_text(&prompt);
+        true
+    }
+
+    /// The card a message is written in: the text, then who it goes to
+    /// and what they may do, then Send.
+    fn composer(&self, id: u64, focused: bool) -> Element<'_, ChatMessage> {
+        let control = |label, enabled: bool, action: ChatMessage| {
             button(
                 text(label)
                     .size(size::LABEL)
@@ -396,26 +540,51 @@ impl ChatPane {
             )
             .padding(Padding::from([space::XXS, space::M]))
             .style(style::quiet)
-            .on_press_maybe(enabled.then(|| message(action)))
+            .on_press_maybe(enabled.then_some(action))
         };
+        let (word, look, action): (_, fn(&iced::Theme, button::Status) -> button::Style, _) =
+            if self.is_running() {
+                ("Stop", style::danger, ChatMessage::Stop)
+            } else {
+                ("Send", style::primary, ChatMessage::Send)
+            };
+        let send = button(
+            text(word)
+                .size(size::LABEL)
+                .font(style::ui_strong())
+                .style(style::inherit),
+        )
+        .padding(Padding::from([space::S, space::XXL]))
+        .style(look)
+        .on_press(action);
+        let input = text_editor(&self.draft)
+            .id(Self::input_id(id))
+            .placeholder("Ask anything. Enter sends, Shift+Enter adds a line.")
+            .size(size::PROSE)
+            .padding(Padding::from([space::M, space::L]))
+            .height(Length::Shrink)
+            .max_height(measure::COMPOSER_MAX)
+            .style(style::page)
+            .on_action(ChatMessage::Draft)
+            .key_binding(|press| {
+                let enter = matches!(
+                    press.key,
+                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+                );
+                if enter && !press.modifiers.shift() && !press.modifiers.logo() {
+                    Some(text_editor::Binding::Custom(ChatMessage::Send))
+                } else {
+                    text_editor::Binding::from_key_press(press)
+                }
+            });
         let model = self
             .model_label()
             .map(|label| control(label, self.can_switch_model(), ChatMessage::NextModel).into());
-        let summary = row![
-            text(if total.is_empty() {
-                String::from("Nothing spent in this chat yet.")
-            } else {
-                format!("This chat: {total}")
-            })
-            .size(size::LABEL)
-            .style(style::muted)
-            .width(Length::Fill),
-            control(
-                self.agent.label(),
-                self.can_switch_agent(),
-                ChatMessage::NextAgent
-            ),
-        ]
+        let controls = row![control(
+            self.agent.label(),
+            self.can_switch_agent(),
+            ChatMessage::NextAgent
+        )]
         .extend(model)
         .push(control(
             match (self.agent.has_tools(), self.mode) {
@@ -426,50 +595,67 @@ impl ChatPane {
             self.agent.has_tools() && !self.is_running(),
             ChatMessage::ToggleMode,
         ))
-        .spacing(space::L)
+        .spacing(space::S)
         .align_y(iced::Alignment::Center);
+        // Send keeps its size in a narrow pane; the choices beside it clip.
+        let controls = row![container(controls).width(Length::Fill).clip(true), send]
+            .spacing(space::S)
+            .align_y(iced::Alignment::Center);
+        container(column![input, controls].spacing(space::XS))
+            .padding(space::M)
+            .style(style::composer_card(focused))
+            .into()
+    }
 
-        let action = if self.is_running() {
-            button(
-                text("Stop")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-            )
-            .style(style::danger)
-            .on_press(message(ChatMessage::Stop))
-        } else {
-            button(
-                text("Send")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-            )
-            .style(style::primary)
-            .on_press(message(ChatMessage::Send))
+    pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
+        let settings = style::prose(mode, focused, size::PROSE);
+        let mut items = column![].spacing(space::XXL);
+        if self.transcript.items.is_empty() {
+            items = items.push(self.welcome());
         }
-        .padding(Padding::from([space::L, space::XXL]));
-        let input = text_editor(&self.draft)
-            .id(Self::input_id(id))
-            .placeholder("Message the agent. Enter sends, Shift+Enter adds a line.")
-            .size(size::BODY)
-            .padding(Padding::from([space::L, space::XL]))
-            .height(Length::Shrink)
-            .max_height(measure::COMPOSER_MAX)
-            .style(style::composer)
-            .on_action(move |action| message(ChatMessage::Draft(action)))
-            .key_binding(move |press| {
-                let enter = matches!(
-                    press.key,
-                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+        for (index, item) in self.transcript.items.iter().enumerate() {
+            items = items.push(self.item_view(index, item, settings, focused));
+        }
+        if self.retryable().is_some() {
+            let failure = self
+                .transcript
+                .items
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Error { text } => Some(text.as_str()),
+                    _ => None,
+                });
+            let advice = failure.and_then(|text| crate::chat::failure::advice(self.agent, text));
+            let mut next = row![].spacing(space::L).align_y(iced::Alignment::Center);
+            next = next.push(
+                button(
+                    text("Retry")
+                        .size(size::LABEL)
+                        .font(style::ui_strong())
+                        .style(style::inherit),
+                )
+                .padding(Padding::from([space::XS, space::XL]))
+                .style(style::secondary)
+                .on_press(ChatMessage::Retry),
+            );
+            if let Some(advice) = advice {
+                next = next.push(
+                    text(advice)
+                        .size(size::LABEL)
+                        .style(style::muted)
+                        .width(Length::Fill),
                 );
-                if enter && !press.modifiers.shift() && !press.modifiers.logo() {
-                    Some(text_editor::Binding::Custom(message(ChatMessage::Send)))
-                } else {
-                    text_editor::Binding::from_key_press(press)
-                }
-            });
+            }
+            items = items.push(next);
+        }
 
+        let notice = |words: String| {
+            container(text(words).size(size::LABEL))
+                .padding(Padding::from([space::M, space::XL]))
+                .width(Length::Fill)
+                .style(style::notice)
+        };
         let mut foot = column![].spacing(space::M);
         if self.agent.asks_trust() && !self.trusted {
             foot = foot.push(
@@ -481,7 +667,7 @@ impl ChatPane {
                         button(text("Trust").size(size::LABEL).font(style::ui_strong()).style(style::inherit))
                             .padding(Padding::from([space::XS, space::XL]))
                             .style(style::secondary)
-                            .on_press(message(ChatMessage::Trust)),
+                            .on_press(ChatMessage::Trust),
                     ]
                     .spacing(space::L)
                     .align_y(iced::Alignment::Center),
@@ -490,13 +676,29 @@ impl ChatPane {
                 .style(style::notice),
             );
         }
-        foot = foot.push(summary).push(
-            row![input, action]
-                .spacing(space::L)
-                .align_y(iced::Alignment::End),
+        if self.local_only {
+            foot = foot.push(notice(String::from(
+                "Sensitive issue: this chat stays on a model that runs on this Mac.",
+            )));
+        }
+        if !self.available.contains(&self.agent) {
+            foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
+        }
+        let total = usage_line(&self.transcript.total);
+        foot = foot.push(self.composer(id, focused)).push(
+            container(
+                text(if total.is_empty() {
+                    String::from("Nothing spent in this chat yet.")
+                } else {
+                    format!("This chat: {total}")
+                })
+                .size(size::META)
+                .style(style::muted),
+            )
+            .padding(Padding::default().left(space::L)),
         );
 
-        column![
+        let page: Element<'_, ChatMessage> = column![
             scroll::anchored(
                 container(items.max_width(measure::READING))
                     .center_x(Length::Fill)
@@ -505,14 +707,15 @@ impl ChatPane {
             ),
             container(foot.max_width(measure::READING))
                 .center_x(Length::Fill)
-                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::XL)),
+                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
         ]
-        .into()
+        .into();
+        page.map(move |message| Message::Chat(id, message))
     }
 }
 
 /// One thing an agent did: a marker, then what it was.
-fn step<'a>(kind: Step, what: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn step<'a>(kind: Step, what: impl Into<Element<'a, ChatMessage>>) -> Element<'a, ChatMessage> {
     row![
         container(style::dot(kind)).padding(Padding::default().top(space::S)),
         what.into()
@@ -522,23 +725,22 @@ fn step<'a>(kind: Step, what: impl Into<Element<'a, Message>>) -> Element<'a, Me
 }
 
 /// Draws an agent's Markdown with the shell's own code blocks.
-struct ProseViewer {
-    focused: bool,
-}
+struct ProseViewer;
 
-impl<'a> markdown::Viewer<'a, String> for ProseViewer {
-    fn on_link_click(url: markdown::Uri) -> String {
-        url
+impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
+    fn on_link_click(url: markdown::Uri) -> ChatMessage {
+        ChatMessage::Link(url)
     }
 
     fn code_block(
         &self,
-        _settings: markdown::Settings,
-        _language: Option<&'a str>,
+        settings: markdown::Settings,
+        language: Option<&'a str>,
         code: &'a str,
-        _lines: &'a [markdown::Text],
-    ) -> Element<'a, String> {
-        style::code_block(code, self.focused)
+        lines: &'a [markdown::Text],
+    ) -> Element<'a, ChatMessage> {
+        let copy = ChatMessage::Copy(code.trim_end().to_string());
+        style::code_card(language, lines, settings, copy, ChatMessage::Link)
     }
 }
 
@@ -558,10 +760,48 @@ mod tests {
         pane.next_agent();
         assert_eq!(pane.agent, Agent::Gemini);
         pane.next_agent();
-        assert_eq!(pane.agent, Agent::Qwen);
+        assert_eq!(pane.agent, Agent::Antigravity);
         pane.transcript.send(String::from("hi"));
         pane.next_agent();
-        assert_eq!(pane.agent, Agent::Qwen);
+        assert_eq!(pane.agent, Agent::Antigravity);
+    }
+
+    #[test]
+    fn the_agent_button_skips_agents_that_are_not_installed() {
+        let mut pane = ChatPane::new(
+            Agent::Claude,
+            None,
+            Mode::ReadOnly,
+            false,
+            Transcript::default(),
+        );
+        pane.available = vec![Agent::Claude, Agent::Antigravity];
+        pane.next_agent();
+        assert_eq!(pane.agent, Agent::Antigravity);
+        pane.next_agent();
+        assert_eq!(pane.agent, Agent::Claude);
+        // Retry is offered only after a turn that failed or was stopped.
+        assert!(!pane.retry());
+        pane.transcript.send(String::from("why?"));
+        assert_eq!(pane.retryable(), None);
+        pane.transcript.items.push(Item::Error {
+            text: String::from("usage limit reached"),
+        });
+        assert_eq!(pane.retryable(), Some("why?"));
+        assert!(pane.retry());
+        assert_eq!(pane.draft.text().trim(), "why?");
+        // A chat on a sensitive issue never moves to a hosted agent.
+        pane.agent = Agent::Local;
+        pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
+        pane.keep_where(|agent| agent.runs_locally());
+        for _ in 0..3 {
+            pane.next_agent();
+            assert!(pane.agent.runs_locally());
+        }
+        // Qwen Code pointed at a hosted model is hosted, whatever its name.
+        pane.available = vec![Agent::Claude, Agent::Qwen, Agent::Local];
+        pane.keep_where(|agent| agent == Agent::Local);
+        assert_eq!(pane.available, vec![Agent::Local]);
     }
 
     #[test]

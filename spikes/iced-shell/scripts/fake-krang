@@ -1,0 +1,27 @@
+#!/bin/sh
+# A stand-in for `krang issue ls --json`, for showing the work pane without
+# a tracker. Every issue here is made up. Point the app at it:
+#
+#   KRANG_WORK_BIN=scripts/fake-krang
+cat <<'JSON'
+[
+  {"id":"DEMO-12","title":"Keep rows with a blank date on import","status":"todo","project":"demo-api",
+   "priority":"high","sensitivity":"normal","approved":true,
+   "description":"The CSV import drops every row whose date is blank. Keep the row and leave its date empty.",
+   "acceptance_criteria":["A row with a blank date is imported","The import report counts it as kept"]},
+  {"id":"DEMO-9","title":"Move the export to a streaming writer","status":"in_progress","project":"demo-api",
+   "priority":"medium","sensitivity":"normal","approved":true,"claimed_by":"codex"},
+  {"id":"DEMO-7","title":"Document the import format","status":"in_review","project":"demo-api",
+   "priority":"low","sensitivity":"normal","approved":true,"claimed_by":"claude-code",
+   "prs":["https://example.org/demo-api/pull/31"],
+   "log":[{"kind":"evidence","text":"pnpm test: 48 passed"},{"kind":"handoff","text":"Check the wording of the date section."}]},
+  {"id":"DEMO-14","title":"Reconcile the March payroll export","status":"todo","project":"demo-api",
+   "priority":"urgent","sensitivity":"sensitive","approved":true},
+  {"id":"DEMO-15","title":"Retry the upload on a timeout","status":"todo","project":"demo-api",
+   "priority":"medium","sensitivity":"normal","approved":true,"blocked_by":["DEMO-9"]},
+  {"id":"DEMO-16","title":"Try a column-level diff view","status":"backlog","project":"demo-api",
+   "priority":"low","sensitivity":"normal","approved":false},
+  {"id":"TIDE-3","title":"Show the next low tide on the home screen","status":"todo","project":"tide-times",
+   "priority":"medium","sensitivity":"normal","approved":true}
+]
+JSON

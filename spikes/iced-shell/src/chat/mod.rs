@@ -1,10 +1,16 @@
 //! The chat pane's model: agents, their stream formats and the transcript.
 
+pub mod antigravity;
+pub mod attach;
 pub mod claude;
 pub mod codex;
 pub mod event;
+pub mod failure;
 pub mod gemini;
+pub mod harness;
 pub mod local;
+pub mod opencode;
+pub mod quota;
 pub mod qwen;
 pub mod runner;
 pub mod transcript;
@@ -18,18 +24,24 @@ pub enum Agent {
     Claude,
     Codex,
     Gemini,
+    /// The Antigravity CLI, `agy`.
+    Antigravity,
     /// Qwen Code, an agent with tools, driving a model on the local Ollama.
     Qwen,
+    /// OpenCode, an agent with tools. Its own config names the model.
+    OpenCode,
     /// A model on the local Ollama, run by this app's own binary.
     Local,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 5] = [
+    pub const ALL: [Agent; 7] = [
         Agent::Claude,
         Agent::Codex,
         Agent::Gemini,
+        Agent::Antigravity,
         Agent::Qwen,
+        Agent::OpenCode,
         Agent::Local,
     ];
 
@@ -40,7 +52,9 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
+            Agent::Antigravity => "agy",
             Agent::Qwen => "qwen",
+            Agent::OpenCode => "opencode",
             Agent::Local => "krang-shell",
         }
     }
@@ -51,7 +65,9 @@ impl Agent {
             Agent::Claude => "KRANG_CLAUDE_BIN",
             Agent::Codex => "KRANG_CODEX_BIN",
             Agent::Gemini => "KRANG_GEMINI_BIN",
+            Agent::Antigravity => "KRANG_ANTIGRAVITY_BIN",
             Agent::Qwen => "KRANG_QWEN_BIN",
+            Agent::OpenCode => "KRANG_OPENCODE_BIN",
             Agent::Local => "KRANG_LOCAL_BIN",
         }
     }
@@ -61,7 +77,9 @@ impl Agent {
             Agent::Claude => claude::args(request),
             Agent::Codex => codex::args(request),
             Agent::Gemini => gemini::args(request),
+            Agent::Antigravity => antigravity::args(request),
             Agent::Qwen => qwen::args(request),
+            Agent::OpenCode => opencode::args(request),
             Agent::Local => local::args(request),
         }
     }
@@ -71,7 +89,9 @@ impl Agent {
             Agent::Claude => claude::parse_line(line),
             Agent::Codex => codex::parse_line(line),
             Agent::Gemini => gemini::parse_line(line),
+            Agent::Antigravity => antigravity::parse_line(line),
             Agent::Qwen => qwen::parse_line(line),
+            Agent::OpenCode => opencode::parse_line(line),
             Agent::Local => local::parse_line(line),
         }
     }
@@ -81,7 +101,9 @@ impl Agent {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini",
+            Agent::Antigravity => "Antigravity",
             Agent::Qwen => "Qwen Code (local)",
+            Agent::OpenCode => "OpenCode",
             Agent::Local => "Local (text only)",
         }
     }
@@ -92,7 +114,9 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
+            Agent::Antigravity => "antigravity",
             Agent::Qwen => "qwen",
+            Agent::OpenCode => "opencode",
             Agent::Local => "local",
         }
     }
@@ -127,6 +151,10 @@ impl Agent {
         match self {
             Agent::Claude => Some("KRANG_CLAUDE_MODELS"),
             Agent::Codex => Some("KRANG_CODEX_MODELS"),
+            // `agy models` prints the ids. They change, so none is fixed here.
+            Agent::Antigravity => Some("KRANG_ANTIGRAVITY_MODELS"),
+            // `opencode models` prints the `provider/model` names it takes.
+            Agent::OpenCode => Some("KRANG_OPENCODE_MODELS"),
             // Gemini has no picker yet; Qwen Code and Local take their
             // Ollama model from `KRANG_QWEN_MODEL` and `KRANG_LOCAL_MODEL`.
             Agent::Gemini | Agent::Qwen | Agent::Local => None,
@@ -149,8 +177,31 @@ impl Agent {
         models_from(listed.as_deref(), self.default_models())
     }
 
+    /// Whether the model runs on this machine, so nothing the agent is
+    /// given leaves it. Qwen Code and Local both use the local Ollama.
+    pub fn runs_locally(self) -> bool {
+        matches!(self, Agent::Qwen | Agent::Local)
+    }
+
+    /// The name the agent claims an issue under in Krang Work.
+    pub fn actor(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude-code",
+            Agent::Qwen => "qwen-code",
+            other => other.name(),
+        }
+    }
+
+    /// The prompt as an argument, for an agent that does not read it on
+    /// standard input.
+    pub fn prompt_arg(self, prompt: &str) -> Option<String> {
+        (self == Agent::Antigravity).then(|| antigravity::prompt_arg(prompt))
+    }
+
     /// Whether the app hands the agent the `kd` MCP server. Gemini CLI has
     /// no flag for a server, only its settings files, so it gets none yet.
+    /// The Antigravity CLI is the same: `agy mcp add` writes its settings.
+    /// So is OpenCode: `opencode mcp add` writes its config.
     pub fn takes_kd(self) -> bool {
         matches!(self, Agent::Claude | Agent::Codex | Agent::Qwen)
     }
@@ -267,6 +318,16 @@ mod tests {
         }
         assert_eq!(Agent::from_name("gpt"), None);
         assert_eq!(Agent::Codex.next(), Agent::Gemini);
+        assert_eq!(Agent::Gemini.next(), Agent::Antigravity);
+        assert_eq!(
+            Agent::Antigravity.prompt_arg("hi").as_deref(),
+            Some("-p=hi")
+        );
+        assert_eq!(Agent::Codex.prompt_arg("hi"), None);
+        assert_eq!(Agent::Qwen.next(), Agent::OpenCode);
+        assert_eq!(Agent::OpenCode.next(), Agent::Local);
+        assert_eq!(Agent::from_name("opencode"), Some(Agent::OpenCode));
+        assert_eq!(Agent::OpenCode.override_env(), "KRANG_OPENCODE_BIN");
         assert_eq!(Agent::Local.next(), Agent::Claude);
     }
 

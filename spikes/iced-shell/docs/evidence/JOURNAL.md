@@ -1,0 +1,759 @@
+# Development journal
+
+Raw notes for the case study, newest entry last. Each entry says what was
+found, decided, measured or got wrong, and when. Measured results and design
+opinion are labelled apart. Every figure names the command that produced it.
+
+How to take the same measurements: `scripts/measure-macos.sh <out-dir>`.
+Each milestone has a dated folder beside this file.
+
+## 2026-12-15: audit and baseline
+
+Harness and model: Claude Code, Claude Fable 5.2. Base commit `d3b9663` on
+`dev`. One human instruction started the session: a product brief naming
+seven P0 areas. A second message, 20 minutes in, asked for case study notes
+throughout. No other human input so far.
+
+### What exists (read from the code, not from the docs)
+
+| Area | State at `d3b9663` |
+| --- | --- |
+| Shell | Tabs of tiling panes, saved workspace, layout files, command palette |
+| Panes | Terminal, chat, web, files, Markdown editor, usage |
+| Chat agents | Claude Code, Codex, Gemini CLI, Qwen Code, Local (Ollama). Each resumes its own session |
+| Model choice | Claude and Codex cycle a list. Local list comes from a variable |
+| Permissions | Read only or edit per chat. No mode skips an agent's own checks |
+| Usage | A ledger of tokens and cost per reply, summed by agent |
+| `kd` | A pane tool and MCP server, checked per pane with a secret |
+| Tests | 208 unit tests and 12 Local-helper tests, per PR 27's description (not yet rerun here) |
+
+### What is missing against the brief
+
+| Brief item | Gap |
+| --- | --- |
+| Project navigation | No project exists in the code. A tab is the only grouping |
+| Chat-first | A new window opens one terminal |
+| Harness discovery | An agent that is not installed fails on the first send. Paths are set only by environment variable |
+| Antigravity, OpenCode | No adapter |
+| Retry, resume | Stop exists. Retry does not |
+| Permission requests | Agents run headless, so a request is refused, not shown |
+| Krang Work | No integration |
+| Worktrees, handoffs | None |
+
+### Tracker state
+
+Krang Work has three open Krang Desktop issues: CTE-250 (make the iced app
+the product, unapproved), CTE-291 (plugin management, deferred) and CTE-229
+(sensitive, hidden from this session). None is approved, so none can be
+claimed. The work below was asked for directly in the session.
+
+Open pull requests: one, PR 27 (list installed Ollama models), draft, all
+ten checks green.
+
+### Baseline, measured
+
+Folder: `2026-12-15-baseline`. Clean release build: 74.8 s wall
+(`time cargo build --release --locked`).
+
+| Measure | Value |
+| --- | --- |
+| Warm start to first frame, median of 5 | 137.5 ms (an earlier run of the same script gave 127.7 ms) |
+| Idle memory, a new window | 94 MB |
+| Idle memory, files, chat and terminal | 95 MB |
+| Idle CPU over 10 s | none measurable: CPU time unchanged |
+| Tabs after a restart | all three came back |
+
+Two runs of the script ten minutes apart differ by 10 ms at the median, so
+a later change of under about 15 ms is noise, not a result.
+
+### Baseline, observed in the pictures (opinion, not measurement)
+
+- `new-window-dark.png`: a new window is one terminal. Nothing says which
+  project it is, and nothing offers a chat.
+- `chat-light.png`: in a pane about 460 px wide the status line's path
+  runs under the pane controls, and the path is a temp folder clipped at
+  the start. The chat's cost line wraps to three lines.
+- The rail lists panes by kind only (`Files`, `Chat`, `Terminal`), so two
+  chats in one tab look the same.
+
+### Decisions
+
+- Build on the iced app in `spikes/iced-shell`. No framework change.
+- Pull requests stay under the repository's 400-line check, so the work
+  lands as a stack of small ones.
+- The measuring script went in first, before any product change, so every
+  later figure has a baseline from the same script.
+
+### Got wrong
+
+- The first version of the script reported the restart check by printing
+  the wrong lines of the self-test output. Fixed before the baseline was
+  committed. The figures in `results.md` are from the corrected run.
+
+## 2026-12-15: projects
+
+Three stacked changes: a saved list of projects, a switcher on
+Cmd+Shift+O, and a rail that groups tabs under their project.
+
+### Decisions
+
+- A project is a folder, named by its path. No project file is written
+  into the folder, so opening a project never changes a repository.
+- The switcher offers known projects first, then git repositories found
+  directly inside `~/src`. This avoided a native folder dialog, which
+  would have been the first new dependency.
+- Opening a project that has no tab makes one with a chat in the
+  project's folder. This is the first step towards a chat-first window.
+- Opening a project never closes or replaces a tab.
+
+### Measured, same script as the baseline
+
+Folder: `2026-12-15-projects`.
+
+| Measure | Baseline | With projects | Reading |
+| --- | --- | --- | --- |
+| Warm start to first frame, median of 5 | 137.5 ms | 141.1 ms | inside the 15 ms noise band: no change shown |
+| Idle memory, a new window | 94 MB | 94 MB | no change |
+| Idle memory, files, chat and terminal | 95 MB | 95 MB | no change |
+| Go to another project, request to frame (median / p99) | not possible | 5.04 / 6.51 ms | 20 switches among 3 projects |
+| Each tab's project after a restart | not applicable | 4 of 4 came back | two runs on one state folder |
+
+The switch time is from the request to the second redraw after it, the
+same probe the files pane uses. It is the app's own time to draw the other
+project, not the time for pixels to reach the display. An earlier run of
+the same scenario by hand gave a median of 2.3 ms, so the figure moves
+with what else the machine is doing.
+
+No baseline exists for "time to switch project", because the baseline had
+no projects. The honest comparison is against doing it by hand: find the
+right tab among unnamed ones. That was not timed.
+
+### Observed in the pictures (opinion)
+
+- `projects-dark.png`: the rail now answers "which project is this" at a
+  glance. The star is quiet enough to ignore.
+- A new project's chat is an empty pane with a composer at the bottom.
+  It needs an empty state that says which agent and folder it is on.
+- The chat's status line now shows `~/src/...` instead of the full path.
+
+### Got wrong
+
+- The first cut of the rail and switcher was one change of 612 lines. The
+  repository's check allows 400. It was split into two after the fact,
+  which cost about ten minutes and a second build.
+- The first self-test toggled the favourite on every run, so a second run
+  removed the star the first had set. It now only adds one.
+
+## 2026-12-15: which harnesses this Mac has
+
+Checked with `command -v` and each tool's `--version`. No model was asked
+anything except the one Antigravity turn below.
+
+| Harness | Installed | Version |
+| --- | --- | --- |
+| Claude Code (`claude`) | yes | 2.1.347 |
+| Codex (`codex`) | yes | 0.175.0 |
+| Antigravity CLI (`agy`) | yes | 1.5.31 |
+| Ollama (`ollama`) | yes | 0.32.15, six models pulled |
+| Gemini CLI (`gemini`) | no | |
+| Qwen Code (`qwen`) | no | |
+| OpenCode (`opencode`) | no | |
+
+Finding: two of the app's five chat agents (Gemini, Qwen Code) cannot run
+on the machine the app is built for, and the one Google harness that is
+installed has no adapter. The agent button still cycles through both
+missing agents, and a send to one fails with "was not found".
+
+### Antigravity CLI, verified
+
+Read from `agy --help`, then one turn in an empty folder:
+`agy --output-format stream-json --mode plan --print-timeout 90s -p='Reply with the single word ok.'`
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Headless mode | `-p` / `--print` | help |
+| Stream format | NDJSON with `event` of `init`, `step_update`, `result` | the turn: 19 lines |
+| Session id | `conversation_id` on `init`; resume with `--conversation <id>` | the turn, help |
+| Modes | `plan`, `accept-edits`, `auto` | help |
+| Model choice | `--model <id>`; `agy models` lists 20 ids | help, command |
+| Tokens | input, output and thinking tokens on `result.usage`. No price | the turn |
+| Quota | `agy usage` prints weekly and five-hour limits remaining, with reset times. `--json` exists | command |
+| MCP | `agy mcp add`, saved in its settings. No per-run flag | help |
+
+Got wrong, first try: `agy -p --output-format stream-json ...` with the
+prompt on standard input. The CLI took `--output-format` as the prompt and
+exited 2 with a clear message. The prompt has to be joined to the flag as
+`-p='...'`. Every other adapter in the app sends the prompt on standard
+input, so this one needs its own path.
+
+Observed, one run, so indicative only: in `plan` mode the model answered a
+one-word request by writing an implementation plan file under
+`~/.gemini/antigravity-cli/brain/` and asking for approval. The turn took
+12.5 s and 27,871 tokens. Read only for Antigravity therefore behaves as
+"plan", not as "answer without editing". No other read-only mode exists.
+
+Not verified: what a failed turn or a refused permission looks like in the
+stream. The adapter's handling of those two is written from the shape of
+the successful events and is a guess until a real failure is captured.
+
+## 2026-12-15: chat first, and finding the installed agents
+
+Measured on the `feat/harness-discovery` build. Full table and pictures:
+`2026-12-15-chat-first/`.
+
+| Measure | Baseline | This build |
+| --- | --- | --- |
+| Warm start to first frame, median of 5 | 137.5 ms | 123.2 ms |
+| Idle memory, a new window | 94 MB | 90 MB |
+| Idle memory, files, chat and terminal | 95 MB | 96 MB |
+| Go to another project, median / p99 | not in the build | 6.02 / 12.40 ms |
+
+The start time moved by less than the 15 ms spread between runs of one
+build, so this is "no slower", not "faster". A new window now opens a chat
+where it opened a terminal. A chat starts no shell, which is the likely
+reason the new window holds 4 MB less. Not verified by profiling.
+
+Decided alone, reversible: a new window opens a chat on the first installed
+agent in the order Claude Code, Codex, Antigravity, Gemini, Qwen Code,
+Local. `KRANG_START=terminal` restores the old start. Cmd+N opens a chat
+and Cmd+T a terminal.
+
+## 2026-12-15: Krang Work in the app
+
+Three changes: a reader (`src/work`), a pane that lists issues, and a
+button that starts a chat on a ready issue.
+
+How the app reads the tracker: it runs `krang issue ls --json` and parses
+the answer. It does not open the tracker's files. Development and every
+picture used a made-up store, first a scratch folder through
+`KRANG_WORK_DIR`, then `scripts/fake-krang`. The real store was never read
+through the command line during this work, because the lab's privacy rule
+says a hosted model reaches it only through the filtered connector.
+
+Rules the code holds, each with a unit test:
+
+| Rule | Where |
+| --- | --- |
+| An issue starts only when approved, unclaimed and waiting on nothing open | `work::readiness` |
+| A sensitive issue is offered only to agents whose model runs on this Mac | `work::agents_for` |
+| An issue with no sensitivity set counts as sensitive | `work::parse` |
+| A chat opened on a sensitive issue cannot switch to a hosted agent | `ChatPane::keep_local` |
+| The window checks the agent again when the button is pressed | `App::work` |
+
+Decided alone, to confirm with the owner: the app has no approve or accept
+button. It prints the command for each. The issue's brief is typed into the
+chat and not sent, and the chat starts read only.
+
+Got wrong: the pane came to 522 changed lines against a limit of 400. It
+was split after the fact into a list PR and a start PR. The same happened
+to the sidebar earlier. Lesson for the write-up: size the slice before
+writing it, not after.
+
+## 2026-12-15: the look of a chat
+
+Asked for by the owner part way through: "as polished as Claude Desktop or
+ChatGPT". Before: `2026-12-15-chat-first/chat-dark.png`. After:
+`2026-12-15-polish/chat-wide-dark.png` and `chat-empty-dark.png`.
+
+| Change | Kind of evidence |
+| --- | --- |
+| Code blocks take syntax colours and a Copy button | picture; contrast test at 4.5:1 |
+| The person's message is a bubble, a reply runs full width with Copy | picture; a design judgement |
+| Message box, agent, model, permission and Send share one card | picture; a design judgement |
+| An empty chat names its agent, folder and what the agent may do | picture |
+| Retry after a failed or stopped turn | unit test |
+| A usage limit, a sign-in failure and a busy provider each get one plain line | unit test on four real-shaped messages |
+| The rail names each chat by issue or agent and marks running and failed | picture |
+
+Measured on the finished build (`2026-12-15-polish/results.md`): first
+frame 132.9 ms, idle 90 MB and 95 MB, project switch 8.26 / 24.06 ms. The
+switch p99 doubled against the earlier 12.40 ms. With 20 switches the p99
+is the single slowest one, so this may be noise. Not investigated yet.
+
+The limit advice reads the agent's own error text. The app shows no quota
+figure of its own. Only Antigravity was found to print remaining quota
+(`agy usage`), and that is not wired in yet.
+
+## 2026-12-15: checking the look by machine
+
+The owner asked whether iced has a visual regression framework and said
+the UI must be properly tested.
+
+Found: iced publishes a test crate, `iced_test`, with a simulator and
+picture snapshots. It is not among this project's dependencies and was not
+tried, so nothing here claims it fits. This app's window also holds
+native web views and a vendored copy of two iced crates, which a headless
+simulator may not cover. Unverified either way.
+
+Done instead, with what the app already has: the app can draw its own
+window to a file. `scripts/visual-check.sh` draws six screens in dark and
+light with made-up data and compares each with a kept picture.
+
+| Check | Result |
+| --- | --- |
+| Same build, two runs in a row, 12 pictures | 0.000% of pixels differ on all 12 |
+| Two different screens compared | 9.4% differ, the check fails |
+| First attempt at the palette scene | wrong: the picture was taken before the palette opened, and was byte-for-byte the empty chat. Caught by the two files having the same size |
+
+Limits: typed text in a message box is not in the app's own picture. The
+CI step reports and does not block, because the runner's drawing has not
+been compared with a developer's Mac.
+
+## 2026-12-15: where a person stepped in
+
+| When | What the owner said | Effect |
+| --- | --- | --- |
+| After the first PRs | A case study is needed: keep pictures, numbers and notes | This journal and the dated folders |
+| During the Krang Work reader | Make it as polished as Claude Desktop or ChatGPT | The chat look work above |
+| During the evidence run | The UI must be properly tested | The visual check |
+
+One tool action was refused during the session: a force push meant to
+tidy a branch that held evidence files. The branch was fixed with a second
+commit and the evidence moved to its own branch. No history was rewritten.
+
+## 2026-12-15: where session worktrees go
+
+The owner decided every session that may edit files gets its own
+worktree, said sibling worktree folders clutter the source folder, and
+asked for the layout to be researched. The owner leaned to nesting.
+
+Compared three layouts in `docs/worktree-layout.md`: nested
+(`<project>/main` with `<project>/worktrees/<task>`), a bare repository
+with every branch beside it, and a central hidden folder.
+
+Measured with git 2.54.0 on made-up repositories in a scratch folder:
+
+| Check | Result |
+| --- | --- |
+| Move a flat checkout into `<project>/main` | Its worktrees fail with `not a git repository` until `git worktree repair` runs in the moved checkout |
+| `git worktree move` of each old worktree | The list shows the new path at once |
+| Rename the whole project folder | Plain `repair` does nothing. `repair <each worktree path>` fixes it |
+| `git worktree remove` with an untracked file | Refused |
+| `git worktree remove`, clean, one commit pushed and merged nowhere | Removed, exit 0, branch kept, nothing said |
+| Bare clone | No fetch refspec, so no `origin/HEAD`. Repair needs `--git-dir` |
+| Cargo in a nested worktree | Own workspace root and `target`. A `Cargo.toml` in `<project>` breaks it |
+
+Decision recommended: nested, as the owner leaned. A project still laid
+out flat gets its worktrees in `~/.krang-worktrees/<project>/<task>`
+until the owner migrates it. The app never moves a checkout.
+
+The fifth row is why `src/shell/worktree.rs` checks for unpushed commits
+itself and has no force option. Not verified: any editor, Spotlight, Time
+Machine, `node_modules` lookup, submodules. The module is tested against
+temporary repositories and is not called by the window yet. No real
+repository was moved.
+
+## 2026-12-15: what the agents say when they are refused or fail
+
+Real turns in a scratch repo of two made-up files, with the argument
+lists the adapters build. Raw output stayed out of the repository. The
+tests hold cut-down lines with made-up paths and ids. "Run" means a real
+turn showed it. "Help" means the CLI's own help text.
+
+### Claude Code 2.1.347
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | No tool call is tried and no event marks it. The model says plan mode blocks edits, and writes a plan file under its own folder in the home directory | Run |
+| Read only and the shell | Plan mode still ran a read-only shell command | Run, once |
+| Edit, file edit | `tool_use` Edit, then a tool result with `permission_decision` `accept`, source `config` | Run |
+| Edit, shell command the mode does not allow | Its own event: `system` / `permission_denied` with `tool_name` and `tool_use_id`. The result repeats it under `permission_denials` with the full input | Run |
+| Unknown model | An `assistant` line marked `is_api_error_message`, then a result with `is_error` true and `subtype` still `success`. Exit code 1 | Run, no tokens |
+| Unknown session id | Result `error_during_execution`: "No conversation found with session ID: ..." | Run, no tokens |
+| Allowance | A `rate_limit_event` line after each reply: `utilization`, `resetsAt` and `status` for a five-hour and a seven-day window | Run |
+| Answering a request | `--permission-prompt-tool` with an MCP tool. One allow and one deny both obeyed | Run |
+
+### Codex 0.175.0
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | No event on standard output for the rejected patch. One log line on standard error: "error=patch rejected: writing is blocked by read-only sandbox" | Run |
+| Read only, shell command that writes | No event and no log line. Only the model's words: "failed with Operation not permitted" | Run |
+| Edit, file edit | `file_change` item, started then completed, with the path and `kind` | Run |
+| Unknown model | A top-level `error` line and `turn.failed`, same words: "The '...' model is not supported when using Codex with a ChatGPT account." Exit code 1 | Run |
+| Unknown session id | Nothing on standard output. Standard error: "no rollout found for thread id ...". Exit code 1 | Run |
+| Allowance | `codex exec --json` prints none, and `codex --help` lists no command for it | Run, help |
+| Answering a request | Not in `codex exec`. The experimental `app-server` has approval requests and `account/rateLimits/read` | Its generated schema, not run |
+
+### Antigravity CLI 1.5.31
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Read only, asked to edit | The `edit_file` step ends in state `ERROR` with `tool_info.error.message`: "permission check failed for write_file ...". The result has `denied_actions` | Run |
+| Edit, file edit | `edit_file` step, `ACTIVE` then `DONE` | Run |
+| Edit, shell command | Refused, yet the `run_command` step ends in `DONE` like one that ran. Only `denied_actions` on the result says it did not. The file was not made | Run |
+| After any refusal | The result is `SUCCESS` with an empty `response`, and the exit code is 0. The model writes nothing | Run, twice |
+| Unknown model | One `result` line, status `ERROR`, with `error`: "invalid model selection ..." and the list of models. Exit code 1 | Run, no tokens |
+| Unknown conversation id | Status `ERROR`, `error`: `conversation "..." not found`. Exit code 1 | Run, no tokens |
+| Allowance and models | `agy usage --json` gives `remaining_fraction` and `reset_time` per limit. `agy models` prints an id, a tab and a label on each of 20 lines | Commands |
+| Answering a request | `agy acp` sends `session/request_permission` with `allow` and `deny`. A deny was obeyed | Run |
+
+### What changed in the code
+
+- A refusal is its own transcript line, "Not allowed", for all three.
+  Codex's comes from standard error through `codex::refusals`, which the
+  window does not call yet.
+- The Antigravity adapter read a refusal from a field that does not
+  exist, so a refused turn showed a tool step and then nothing.
+- Claude Code's unknown-model message was shown as a reply and then again
+  as a failure. It is now one failure.
+- Two phrases were added to the failure reader, for the unknown-model
+  messages of Claude Code and Codex, which matched nothing before. All
+  three captured messages are in its test.
+- `src/chat/quota.rs` reads `agy usage --json`, `agy models` and Claude
+  Code's `rate_limit_event`. Nothing shows them yet.
+- `docs/permission-requests.md` has the design for Allow once and Deny.
+
+### Got wrong, first try
+
+- The outside-the-folder test for Codex wrote its file. The scratch repo
+  sat under the temporary folder, which the workspace-write sandbox lets
+  an agent write to. A write in read-only mode gave the refusal instead.
+- The first permission prompt test asked Claude Code to run `touch`. Edit
+  mode allows it, so the prompt tool was never called. A `python3`
+  one-liner was.
+- A new transcript test counted seven items where there were six.
+
+### Not verified
+
+- A real usage limit, on purpose. The limit phrases are still typical
+  text, not captured text.
+- What `utilization` counts. The stream gives a number and no unit.
+- Whether Codex's `cached_input_tokens` is already inside `input_tokens`.
+  The adapter adds the two. In all three turns the cached count was the
+  smaller one, which fits either reading.
+- Why a plan-mode turn asked for `haiku` reported its tokens against a
+  Sonnet model. Seen once.
+- An Antigravity tool error that is not a refusal, and an allow through
+  `agy acp`.
+- A failed run that also writes to standard error shows a second failure
+  line under the first. Claude Code and Antigravity both did this for an
+  unknown model. That is in the transcript's exit handling, which this
+  work did not touch.
+
+### Real turns spent
+
+| Provider | Turns that reached a model | Failed starts, no tokens | Reported by the CLI |
+| --- | --- | --- | --- |
+| Claude Code | 4 | 2 | $0.16 in total, of which $0.14 was the plan-mode turn |
+| Codex | 3 | 2 | 350,707 input tokens, 293,693 of them cached, and 514 output tokens. No price |
+| Antigravity | 3, one through `agy acp` | 2 | 44,410 input and 1,900 output tokens. No price |
+
+## 2026-12-15: keeping conversations after a pane closes
+
+Found: a chat lived only in its pane. `workspace.json` held the transcript
+of open panes, so closing a chat pane lost the conversation.
+
+Built: the storage half of a history, `src/shell/history.rs`. One JSON
+file per conversation under `chats/`, an index beside them, delete to a
+trash folder, search over titles and then over what was said. It is not
+wired into the window yet, so nothing here has been seen on screen.
+
+Decided:
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| One file or one per conversation | One per conversation, plus an index | A bad file costs one conversation, and the list reads one file |
+| When is the index stale | Each row keeps its file's size and time written | Only new or changed files are read again |
+| A chat closed mid-reply | Saved as stopped, with the partial reply | The same rule the workspace uses for a restart mid-run |
+| Delete | Move to `chats/trash` | A slip loses nothing. Emptying the trash is a separate call |
+| Search | Plain substring, any case | Simple and correct first. No search index to go stale |
+| Sidebar headings | Today and Yesterday by calendar day, then the last 7 and 30 days | A calendar week would be empty every Monday |
+
+Measured, 1,000 made-up conversations of 20 messages, 13.8 MB in all, on
+this Mac while other builds were running (load average above 100), so
+treat the figures as upper bounds. Three runs each.
+
+| Call | Release build | Debug build |
+| --- | --- | --- |
+| List, index in place | 4.3 to 6.2 ms | 18.4 ms |
+| List, index missing, built from the files | 28.9 to 57.6 ms | 82.1 ms |
+| Search, words in no conversation (reads every file) | 53.0 to 76.4 ms | 337.0 ms |
+| Search, words in 11 titles (reads the other 989 files) | 40.5 to 82.4 ms | 395.0 ms |
+| Save one more conversation | 5.4 to 8.6 ms | 30.7 ms |
+
+Debug figures: `cargo test --lib -- --ignored --nocapture a_thousand`, one
+run. Release figures: the same steps through the public functions in a
+temporary test file that was not kept, because the crate's unit tests do
+not build with `--release` (errors in `src/app/scroll.rs`, not looked
+into).
+
+Got wrong on the way: three test expectations, not the code. One assumed
+a clock 13 hours ahead still put "11 hours ago" in yesterday. The tests
+caught a real gap too: a file with no title listed with an empty title,
+and now takes one from its first message.
+
+Not verified: search and listing on a slow or network disk, more than
+1,000 conversations, and two windows saving at the same moment. Two saves
+inside one window take turns. Two windows each mend the index from the
+files, which is not tested.
+
+## 2026-12-15: iced's own test crate, tried
+
+The entry above left `iced_test` untried. It is now a dev-dependency at
+0.14.0 and it works with this app. Adding it put two packages in the lock
+file: `iced_test` and `iced_selector`.
+
+What it is: a `Simulator` lays one view out with no window, finds a widget
+by its exact text, clicks its middle and hands back the messages the click
+sent. It can also draw the view to a picture. An `Emulator` runs a whole
+program with its tasks. That one was not tried: this app builds its program
+inside `app::run` and does not hand it out.
+
+| Question | Answer | How it was checked |
+| --- | --- | --- |
+| Does it build with the vendored `iced_winit` and `iced_graphics`? | Yes | `cargo test`: 233 passed, 2 ignored |
+| Can a pane be tested without the window? | Yes: 7 tests on the work pane, 3 on the usage pane | each clicks or finds text in `WorkPane::view` or `UsagePane::view` |
+| Can the whole window be laid out? | Yes, from a module under `app`, which may call `App::boot`, `update` and `view` | one ignored test clicks Add pane and finds the palette's commands |
+| Why is that test ignored? | Starting the app opens the `kd` socket in the state folder, and a test cannot name another folder without changing the process environment | read in `App::boot` |
+| Are its pictures the same from run to run? | Yes on this Mac: the same bytes in 7 runs with the wgpu renderer and 3 with tiny-skia | `Snapshot::matches_image` |
+| Are they the same on the CI runner? | Unverified | the picture test is ignored for that reason |
+
+Limits found by reading its source. A picture is compared byte for byte,
+with no leeway. A missing picture is written and counted as a pass, so the
+test here fails when a new file appears. The file name carries the
+renderer, so a runner with no GPU would look for a tiny-skia picture that
+is not kept. Native web views are not widgets and never appear. Tasks do
+not run in a `Simulator`, so a reply from an agent or the tracker has to be
+given to `update` by hand.
+
+The visual check grew from six scenes to nine, and its limit went from
+0.5% to 0.05% of pixels.
+
+| Check | Result |
+| --- | --- |
+| 18 pictures, two runs in a row after `--update` | 0.000% on all 18, both runs |
+| The list of projects, tried as a tenth scene | 0.002% on 3 of 4 pictures: the text cursor. Dropped |
+| First try at the projects scene | 0.17% to 0.30%, and it passed the old 0.5% limit. The temp folder's random name was on screen, because macOS spells that folder two ways and the app only shortens a path under the home folder when the spelling matches |
+| `--update` with the pointer over the window | one kept picture changed: a row was drawn as hovered. Not kept |
+| `--update`, the chat with turns, light | 22 pixels changed: the text cursor. Not kept |
+
+Session timing, with `KRANG_SELFTEST=session` and the stand-in agent. These
+are the app's own overhead plus the start of a shell script. They say
+nothing about a provider. The machine was busy with other builds, at a
+load average over 300, so the spread is wide.
+
+| Measure | Median of 5 | Runs |
+| --- | --- | --- |
+| New chat, Send to first agent event | 58.5 ms | 50.4 57.7 72.4 58.5 86.1 |
+| Resumed chat, Send to first agent event | 58.4 ms | 50.2 101.4 54.8 88.5 58.4 |
+| Chat after a restart | 4 of 4 items back, session id kept, the same session resumed 5 times | |
+
+The stand-in prints its whole reply at once, so Send to the end of the turn
+is the same figure. The test looks at the chat once a millisecond.
+
+Not done: a timing against a real provider, and any simulator test of the
+chat pane. An existing test, `vault::index::tests::a_walk_stops_at_its_limits`,
+failed once in five full runs and passed alone. Not looked into.
+## 2026-12-15: notifications, and giving an agent files and pictures
+
+Two modules with tests, `src/shell/notify.rs` and `src/chat/attach.rs`.
+Neither is called from the window yet. Everything below was run on this
+Mac, macOS 26.6.1, unless a line says it was not.
+
+### Which notification route works
+
+Tried with small scratch programs, then with the app's own `send`
+function built into scratch bundles. The scratch bundles used their own
+made-up bundle ids, not the app's, so the app's first question to the
+owner is still unasked.
+
+| Tried | What came back |
+| --- | --- |
+| Notification centre (`UNUserNotificationCenter`) from a bare binary | The process dies with an exception: no bundle. `send` checks for a bundle first |
+| The same from a bundle as `scripts/bundle-macos.sh` left it (the linker's signature only, `Info.plist` not bound) | Refused at once, error 1 of `UNErrorDomain`. Permission stays undecided, and nothing is asked |
+| The same from a bundle signed with `codesign --sign -`, kept under the scratch folder in `/private/tmp` | Refused at once: "Notifications are not allowed for this application" |
+| The same signed bundle under the home folder | The request waits for an answer. macOS is asking the person |
+| The old `NSUserNotification` | Delivered count 0, bare and bundled. Dropped |
+| `osascript -e 'display notification ...'` | Exit 0 in 0.27 s. No permission was asked of the caller |
+
+Decided: an app bundle uses the notification centre, a bare binary uses
+`osascript`. `scripts/bundle-macos.sh` now signs the bundle, checked with
+`codesign -dv`: `flags=0x2(adhoc)`, `Info.plist entries=9`. A bundle that
+macOS will not let ask falls back to `osascript`. A person's "no" does not.
+
+What a person must click once: Allow, on the question macOS shows at the
+first note from Krang Shell.
+
+Got wrong first: all the early tries ran from the scratch folder and were
+refused, which looked like "a bundle signed without an identity cannot
+ask". The same bundle under the home folder could. The place mattered.
+
+Found on the way: a question nobody answered left the permission at
+"denied" by the next run, about 30 seconds later, with nobody at the
+keyboard. Whether a person who is present gets longer is unverified. So a
+missed question means a trip to System Settings, and the README says so.
+The decision is kept by bundle id: it held after the bundle was rebuilt
+and signed again.
+
+Unverified: nobody saw the screen. No banner was confirmed by eye, by
+either route, nor the sender name `osascript` shows (widely reported as Script
+Editor, not checked here). The "Allow" path was never taken, so a granted post is
+untested: only refused, undecided and denied were seen. The notification
+centre shows no banner for the app in front unless the app asks for one,
+which `send` does not do, so a note for a chat in another tab while the
+window has the keyboard may go straight to the list.
+
+### How each agent takes a file and a picture
+
+One question per turn, with a made-up text file ("The harbour code is
+MARLIN-42.") and this repo's own `tests/visual/work-list-light.png` (which
+issue is under "In review": DEMO-7). A turn counted when both answers were
+right and the agent's own tool lines showed how it got them.
+
+| Agent | Text file | Picture | Outside the chat's folder |
+| --- | --- | --- | --- |
+| Claude Code 2.1.347 (haiku) | Path in the prompt, read with its Read tool: right | The same: right | Right with `--add-dir`, and also without it in read-only mode |
+| Codex 0.175.0 | Path in the prompt, read with `cat`: right | `--image <file>`: right, on a first turn and on `exec resume` | Right by full path in the read-only sandbox |
+| Antigravity 1.5.31 | Path in the prompt, `read_file`: right | The same: right | Right with `--add-dir` |
+| Qwen Code 0.30.1 on the local Ollama | Path in the prompt: no answer. Two turns printed their first line and nothing more, stopped after 16 minutes and after 270 seconds. The Mac's load average was over 600 at the time, so this says nothing either way | Not tried. Refused in code | Not tried |
+| Local helper | The app puts the file's words in the prompt. No turn run: unit test only | Refused in code | Not relevant: the app reads the file |
+| Gemini CLI | Not installed here. Path route written, not tried | Refused in code | Not tried |
+
+Not tried: Claude Code's `--input-format stream-json` with picture blocks
+(its help lists the flag), since the path route worked. Qwen Code's and
+Gemini's `@path` form. Any file that is neither text nor one of the four
+picture formats, such as a PDF: an agent with tools is given its path.
+
+Got wrong first: Codex's `--image` takes every word up to the next flag,
+so placed last it would take the `-` that means "prompt on standard
+input". It goes straight after `--json`, where a flag always follows.
+
+Real turns spent: Claude Code 3, Codex 2, Antigravity 2, Qwen Code 2 on the local model, neither finished,
+Local 0. No figure for cost: only what each CLI printed was read.
+
+Pasted pictures are kept under `attachments` in the state folder. An
+agent needs the file only while its turn runs, but a retry after a failed
+turn needs it again. Suggested: prune at start-up what is older than 30
+days. `prune` exists and nothing calls it.
+## 2026-12-15: the terminal engine, and opening a file from the terminal
+
+The owner asked whether the terminal should use Ghostty's package in place
+of its own, and for a Markdown file named in the terminal to open rendered
+in the app.
+
+Compared `alacritty_terminal` 0.26.0 with `libghostty-vt` in
+`docs/terminal-engine.md`. Recommendation: adopt later, not now.
+
+| Check | Result |
+| --- | --- |
+| `libghostty-vt` tags on GitHub | `vt-1.0.0` on 6 November 2026, `vt-1.1.0` on 10 December 2026 |
+| Its packaging document | Semantic versioning, an ABI check in CI, Zig 0.17 to build from source |
+| Official Rust crate | None. Three community crates, the newest release on `vt-1.0.1` |
+| Scratch build of `ghostty-vt` 0.9.0 on this Mac, no Zig | 31 s cold, a prebuilt library downloaded and checked by sha256 |
+| Fed it OSC 7, OSC 8, a joined emoji and a Kitty keyboard push | All read back as expected, exit 0 |
+| `KRANG_SELFTEST=terminal-latency`, debug build | 60 of 60 keys echoed, 18.3 ms median to echo |
+
+What the current engine lacks, read from the code: OSC 7, OSC 133, images,
+a Kitty keyboard encoder, IME, joined emoji and combining marks.
+
+Why not now: nothing asked for today needs a new engine. The move costs
+about 6 to 9 days by estimate, the C ABI is 39 days old, and no Rust crate
+both tracks the newest release and supports Linux at run time.
+
+`src/shell/paths.rs` finds file paths in a line of terminal or chat text,
+checks that the file exists, and says where to open it: Markdown rendered
+in the editor pane, other text in the editor, a folder in the files pane,
+the rest with the system. It is tested against made-up compiler, test
+runner, `git`, `ls` and `grep` lines. The window does not call it yet.
+
+Not verified: Ghostty's speed and memory in this app, its render state API,
+a Linux build with Zig, the effect on the macOS CI job, the day estimates,
+and the 1.0 announcement itself, which was found only in press reports.
+## 2026-12-15: Qwen Code and OpenCode on local models
+
+Installed with npm, no sudo:
+`npm install -g @qwen-code/qwen-code@latest opencode-ai@latest`.
+`qwen --version` prints 0.30.1 and `opencode --version` prints 1.19.6. npm
+skipped both packages' install scripts and both programs still run.
+
+Settings written, no secrets in either:
+
+| File | What was added |
+| --- | --- |
+| `~/.qwen/settings.json` | `modelProviders.openai` with three Ollama models at `http://127.0.0.1:11434/v1`, `env.OLLAMA_API_KEY = "ollama"` as the placeholder key, `security.auth.selectedType = "openai"`, `model.name = "qwen3.5:9b-q8_0"`. The keys already there were kept |
+| `~/.config/opencode/opencode.json` | New file. A provider `ollama` on `@ai-sdk/openai-compatible` at the same URL with the same three models, `model` and `small_model` set to `ollama/qwen3.5:9b-q8_0`, `enabled_providers: ["ollama"]`, `share: "disabled"`, `autoupdate: false`, `permission: { bash: "ask", webfetch: "ask" }` |
+
+Every turn below ran in a made-up two-file repo with the model
+`qwen3.5:9b-q8_0`. The turns that finished ran against a second Ollama
+server started for the test on port 11435, for the reason under "Got
+wrong".
+
+### OpenCode, verified
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Headless mode | `opencode run`, prompt on standard input | help, five turns |
+| Stream format | `--format json`: NDJSON with `type` of `step_start`, `tool_use`, `text`, `step_finish`, `error` | the turns |
+| Text | One `text` line for each finished block. No pieces | the turns |
+| Session id | `sessionID` on every line; resume with `--session <id>` | a second turn named the file the first one read |
+| Modes | `--agent plan` and `--agent build` | help, `opencode agent list` |
+| Model choice | `--model provider/model`; `opencode models` lists them | help, command |
+| Tokens | On each `step_finish`: input, output, reasoning, cache. `cost` was 0 | the turns |
+| Default with no config | `opencode models` listed only its maker's hosted models | command, before the config was written |
+| With the config | `opencode models` listed only the three `ollama/` models | command |
+| Shell in `build` | With no permission rule the shell ran unasked. With `bash: "ask"` it was refused: `permission requested: bash (git status --short); auto-rejecting` on standard error and a `tool_use` line with `status: "error"`. Exit code 0 | two turns |
+| Unknown model | One `error` line, `Unexpected server error. Check server logs for details.`, exit code 1 | one run |
+| Unknown session | Nothing on standard output, `Error: Session not found` on standard error, exit code 1 | one run |
+| Prompt size | 21,425 input tokens for a one-line question. This Mac's 63 skills are listed in it | the turn |
+
+### Qwen Code, verified
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Stream format | The shape the adapter expected: `system` init, `assistant`, `user`, `result` | four turns |
+| Streaming | Whole messages by default. `--include-partial-messages` adds `text_delta` and `thinking_delta` pieces in Claude Code's shape | one turn with the flag |
+| Session id | `session_id` on `init`; `--resume <id>` works | a second turn named the file the first one read |
+| Tokens | `result.usage` counts the whole session: 14,737 after the first turn, 22,227 after a second turn whose one call used 7,490 | the two turns |
+| Unknown model | `result` with `is_error: true` and the reason under `error.message`: `[API Error: 404 model 'no-such-model:1b' not found]`. Exit code 1 | one run |
+| Unknown session | Nothing on standard output, `No saved session found with ID ...` on standard error, exit code 1 | one run |
+| Settings against flags | A `modelProviders` entry with the model's id beat `--openai-base-url`: with the entry in place, a turn sent to port 11435 by flag made no request there | one run, the test server's log |
+| Edit mode | `auto-edit` wrote the file. The tool list had no shell tool, and the model's call to `bash` came back "not found in registry" | one turn |
+
+### What changed in the app
+
+- Qwen Code's adapter had drifted in two places. It took the turn's tokens
+  from `result.usage`, which would have counted a resumed chat's earlier
+  turns again on every message. It now counts each call from its own
+  `assistant` line. And it read a failure from `errors`, so a failed turn
+  showed `error_during_execution` in place of the reason.
+- It now passes `--include-partial-messages`, so a reply streams.
+- OpenCode is a seventh agent. Its tokens are counted for each step.
+- The palette offers a chat pane only for an installed agent.
+- A sensitive issue is offered to an agent by where its model runs now,
+  read from the two settings files above, not by the agent's name.
+- Agents are also looked for in `~/.local/share/mise/shims`, where both
+  tools landed. Both started from there with a bare `PATH`.
+
+### Got wrong
+
+- The first OpenCode config used the keys on its docs site today:
+  `providers`, `policies`, `update`. Version 1.19.6 dropped all three
+  without a word, and `opencode debug config` showed them gone. The keys
+  it reads are `provider`, `enabled_providers` and `autoupdate`, which its
+  published schema marks as deprecated.
+- The first turns never answered. The shared Ollama on port 11434 was
+  answering other work on this Mac, the load average was over 700, and a
+  one-line request to it timed out after 110 s. OpenCode gave up waiting
+  for headers after 300 s and tried again. Twenty-five minutes produced no
+  line. A second Ollama server on port 11435 with a 32,768 token context
+  answered the same turn in about seven minutes, and later ones in one to
+  three minutes. It was stopped after the runs.
+- The first Qwen Code turn was sent to port 11435 by flag and hung,
+  because the settings entry written an hour before sent it to 11434.
+  That is the evidence for "settings against flags" above. The entry was
+  taken out for the remaining Qwen Code turns and put back after.
+
+### Not verified
+
+- A finished turn through the two settings files as written, on port
+  11434. OpenCode's first request did reach that server and load the
+  model. No reply came back while the server was busy.
+- Either agent inside the app window. The adapters are tested against
+  the captured lines only.
+- OpenCode's `plan` agent refusing an edit. Asked to write a file, the
+  model asked a question and called no tool.
+- Whether `--safe-mode` keeps a folder's own `.qwen/settings.json` out,
+  and so whether a project can move Qwen Code's model off this Mac.
+- A project's own `opencode.json` is not read by the local-only check. It
+  can change the provider, as the test itself did to reach port 11435.

@@ -26,11 +26,14 @@ pub struct RunEvent {
 
 /// Where agents are usually installed. An app opened from the Dock inherits
 /// a bare PATH that has none of these.
-const EXTRA_BIN_DIRS: [&str; 4] = [
+const EXTRA_BIN_DIRS: [&str; 5] = [
     ".local/bin",
     ".cargo/bin",
     "/opt/homebrew/bin",
     "/usr/local/bin",
+    // Where mise puts a tool installed with `npm install -g`, such as
+    // Qwen Code and OpenCode, and the `node` they run on.
+    ".local/share/mise/shims",
 ];
 
 pub fn agent_path(home: Option<&Path>, inherited: Option<&str>) -> String {
@@ -54,20 +57,10 @@ pub fn agent_path(home: Option<&Path>, inherited: Option<&str>) -> String {
     parts.join(":")
 }
 
-/// The program for an agent: the override from the environment when set,
-/// which is how the tests run a fake agent, or the first match on the path.
-/// Local is this app's own binary, whatever it is called.
+/// The program for an agent, see [`super::harness`]. The override from
+/// the environment is how the tests run a fake agent.
 pub fn find_agent(agent: Agent, path: &str) -> Option<PathBuf> {
-    if let Some(program) = std::env::var_os(agent.override_env()).filter(|value| !value.is_empty())
-    {
-        return Some(PathBuf::from(program));
-    }
-    if agent == Agent::Local {
-        return std::env::current_exe().ok();
-    }
-    path.split(':')
-        .map(|dir| Path::new(dir).join(agent.program()))
-        .find(|candidate| candidate.is_file())
+    super::harness::program(agent, path)
 }
 
 pub struct Started {
@@ -96,8 +89,7 @@ pub fn start(
     let Launch { args, env } = launch;
     let home = dirs::home_dir();
     let path = agent_path(home.as_deref(), std::env::var("PATH").ok().as_deref());
-    let program = find_agent(agent, &path)
-        .ok_or_else(|| format!("{} was not found. Is it installed?", agent.program()))?;
+    let program = find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?;
     let mut command = Command::new(&program);
     command
         .args(args)
@@ -226,7 +218,7 @@ mod tests {
     fn install_directories_come_before_the_inherited_path() {
         assert_eq!(
             agent_path(Some(Path::new("/Users/x")), Some("/usr/bin:/bin")),
-            "/Users/x/.local/bin:/Users/x/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            "/Users/x/.local/bin:/Users/x/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/Users/x/.local/share/mise/shims:/usr/bin:/bin"
         );
         assert_eq!(agent_path(None, None), "/opt/homebrew/bin:/usr/local/bin");
     }

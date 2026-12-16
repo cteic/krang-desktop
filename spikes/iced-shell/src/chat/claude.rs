@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::event::{AgentEvent, Line, Usage, one_line, parse_json_line, str_at};
+use super::event::{AgentEvent, Line, Outcome, Usage, one_line, parse_json_line, str_at};
 use super::{KD_SAFE_TOOLS, KD_SERVER, Mode, RunRequest};
 
 /// The input fields that say most about a tool call, most telling first.
@@ -141,13 +141,69 @@ fn stream_events(value: &Value) -> Vec<AgentEvent> {
     }
 }
 
+fn permission(id: Option<&str>, tool: &str, target: String, outcome: Outcome) -> AgentEvent {
+    AgentEvent::Permission {
+        id: id.map(String::from),
+        tool: tool.to_string(),
+        target,
+        outcome,
+    }
+}
+
+/// A tool result says who decided it could run. Only a yes from whoever
+/// answers Claude's questions is worth a line: the mode's own yes is every
+/// ordinary tool call, and a no is reported by the two events below.
+fn answered_events(value: &Value) -> Vec<AgentEvent> {
+    let Some(results) = value.get("tool_result_meta").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    results
+        .iter()
+        .filter(|meta| {
+            let at = |key: &str| meta.pointer(&format!("/permission_decision/{key}"));
+            at("decision").and_then(Value::as_str) == Some("accept")
+                && at("source")
+                    .and_then(Value::as_str)
+                    .is_some_and(|source| source.starts_with("user"))
+        })
+        .map(|meta| permission(str_at(meta, "id"), "", String::new(), Outcome::Allowed))
+        .collect()
+}
+
+/// The tool calls the result lists as refused, with what each was asked.
+fn denial_events(value: &Value) -> Vec<AgentEvent> {
+    value
+        .get("permission_denials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|denial| {
+            Some(permission(
+                str_at(denial, "tool_use_id"),
+                str_at(denial, "tool_name")?,
+                denial
+                    .get("tool_input")
+                    .map(summarise_tool_input)
+                    .unwrap_or_default(),
+                Outcome::Denied,
+            ))
+        })
+        .collect()
+}
+
 fn assistant_events(value: &Value) -> Vec<AgentEvent> {
     let Some(content) = value.pointer("/message/content").and_then(Value::as_array) else {
         return Vec::new();
     };
+    // Claude Code writes an API failure as a message of its own. The
+    // result repeats it, and the transcript keeps one of the two.
+    let failed = value.get("is_api_error_message").and_then(Value::as_bool) == Some(true);
     content
         .iter()
         .filter_map(|block| match str_at(block, "type")? {
+            "text" if failed => str_at(block, "text")
+                .filter(|text| !text.is_empty())
+                .map(|text| AgentEvent::Error(text.to_string())),
             "text" => str_at(block, "text")
                 .filter(|text| !text.is_empty())
                 .map(|text| AgentEvent::Text(text.to_string())),
@@ -169,6 +225,7 @@ fn result_events(value: &Value) -> Vec<AgentEvent> {
     if let Some(session) = str_at(value, "session_id") {
         events.push(AgentEvent::Session(session.to_string()));
     }
+    events.extend(denial_events(value));
     let subtype = str_at(value, "subtype");
     let is_error = value.get("is_error").and_then(Value::as_bool) == Some(true);
     if is_error || subtype.is_some_and(|subtype| subtype != "success") {
@@ -224,8 +281,23 @@ pub fn parse_line(line: &str) -> Vec<AgentEvent> {
         Some("system") if str_at(&value, "subtype") == Some("init") => str_at(&value, "session_id")
             .map(|id| vec![AgentEvent::Session(id.to_string())])
             .unwrap_or_default(),
+        // The mode refused a tool call, as print mode does for anything
+        // it would otherwise ask about.
+        Some("system") if str_at(&value, "subtype") == Some("permission_denied") => {
+            str_at(&value, "tool_name")
+                .map(|tool| {
+                    vec![permission(
+                        str_at(&value, "tool_use_id"),
+                        tool,
+                        String::new(),
+                        Outcome::Denied,
+                    )]
+                })
+                .unwrap_or_default()
+        }
         Some("stream_event") => stream_events(&value),
         Some("assistant") => assistant_events(&value),
+        Some("user") => answered_events(&value),
         Some("result") => result_events(&value),
         _ => Vec::new(),
     }
@@ -349,6 +421,81 @@ mod tests {
         assert_eq!(events, [AgentEvent::Error("error_max_turns".into())]);
     }
 
+    /// Real lines from an edit-mode turn asked to run a command the mode
+    /// does not allow, cut to the fields read here. Ids are replaced.
+    const REFUSED: [&str; 3] = [
+        r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_01","decision_reason_type":"other","decision_reason":"This command requires approval","message":"This command requires approval","session_id":"s-1"}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"This command requires approval","is_error":true,"tool_use_id":"toolu_01"}]},"session_id":"s-1","tool_use_result":"Error: This command requires approval","tool_result_meta":[{"id":"toolu_01","non_execution_kind":"user-rejected","permission_decision":{"decision":"reject","source":"config"}}]}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s-1","total_cost_usd":0.1,"usage":{"input_tokens":8,"output_tokens":300},"permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_01","tool_input":{"command":"python3 -c \"open(\\\"made.txt\\\",\\\"w\\\").write(\\\"1\\\")\"","description":"Run the given python3 one-liner to write made.txt"}}],"terminal_reason":"completed"}"#,
+    ];
+
+    #[test]
+    fn a_refused_tool_is_a_denial_when_it_happens_and_again_in_the_result() {
+        let events: Vec<AgentEvent> = REFUSED.iter().flat_map(|line| parse_line(line)).collect();
+        let command = r#"python3 -c "open(\"made.txt\",\"w\").write(\"1\")""#;
+        assert_eq!(
+            events[..3],
+            [
+                permission(Some("toolu_01"), "Bash", String::new(), Outcome::Denied),
+                AgentEvent::Session("s-1".into()),
+                permission(Some("toolu_01"), "Bash", command.into(), Outcome::Denied),
+            ]
+        );
+        assert!(matches!(events[3], AgentEvent::Done(_)));
+        let mut transcript = crate::chat::transcript::Transcript::default();
+        transcript.send("run it".into());
+        events.into_iter().for_each(|event| transcript.apply(event));
+        let denials = transcript
+            .items
+            .iter()
+            .filter(|item| matches!(item, crate::chat::transcript::Item::Permission { .. }))
+            .count();
+        assert_eq!(denials, 1);
+    }
+
+    #[test]
+    fn a_yes_from_whoever_answers_is_kept_and_the_modes_own_yes_is_not() {
+        // Real: a tool result after a permission prompt tool said allow.
+        let asked = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_02","type":"tool_result","content":"(Bash completed with no output)","is_error":false}]},"tool_result_meta":[{"id":"toolu_02","permission_decision":{"decision":"accept","source":"user_temporary"}}]}"#;
+        assert_eq!(
+            parse_line(asked),
+            [permission(
+                Some("toolu_02"),
+                "",
+                String::new(),
+                Outcome::Allowed
+            )]
+        );
+        // Real: an edit that accept-edits mode let through by itself.
+        let mode = r#"{"type":"user","message":{"role":"user","content":[]},"tool_result_meta":[{"id":"toolu_03","permission_decision":{"decision":"accept","source":"config","reason_type":"mode"}}]}"#;
+        assert!(parse_line(mode).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_model_is_one_error_not_a_reply() {
+        // Real lines for `--model no-such-model-x`, cut to the fields read.
+        let said = "There's an issue with the selected model (no-such-model-x). It may not exist or you may not have access to it. Run --model to pick a different model.";
+        let message = serde_json::json!({"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":said}]},"error":"model_not_found","is_api_error_message":true,"api_error_status":404});
+        let result = serde_json::json!({"type":"result","subtype":"success","is_error":true,"api_error_status":404,"result":said,"permission_denials":[],"terminal_reason":"api_error"});
+        let mut transcript = crate::chat::transcript::Transcript::default();
+        transcript.send("hi".into());
+        for line in [message.to_string(), result.to_string()] {
+            for event in parse_line(&line) {
+                assert_eq!(event, AgentEvent::Error(said.into()));
+                transcript.apply(event);
+            }
+        }
+        assert_eq!(transcript.items.len(), 2);
+        // Real: `--resume` with an id that names no conversation.
+        let resume = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":null,"errors":["No conversation found with session ID: s-0"],"permission_denials":[],"num_turns":0}"#;
+        assert_eq!(
+            parse_line(resume),
+            [AgentEvent::Error(
+                "No conversation found with session ID: s-0".into()
+            )]
+        );
+    }
+
     #[test]
     fn unreadable_and_unknown_lines() {
         assert_eq!(
@@ -356,6 +503,7 @@ mod tests {
             [AgentEvent::Note("not json".into())]
         );
         assert!(parse_line(r#"{"type":"user"}"#).is_empty());
+        assert!(parse_line(r#"{"type":"rate_limit_event"}"#).is_empty());
         assert!(parse_line(r#"{"type":"assistant","message":{}}"#).is_empty());
         assert!(parse_line("   ").is_empty());
     }

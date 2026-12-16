@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::event::{AgentEvent, Line, Usage, one_line, parse_json_line, str_at};
+use super::event::{AgentEvent, Line, Outcome, Usage, one_line, parse_json_line, str_at};
 use super::{Mode, RunRequest};
 
 /// The arguments for one message. The final `-` says the prompt is on
@@ -140,6 +140,23 @@ fn item_events(item: &Value, completed: bool) -> Vec<AgentEvent> {
             .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+/// The refusals in what Codex wrote to standard error. `codex exec --json`
+/// puts no event on standard output when its sandbox rejects a patch: the
+/// only trace is one log line here, which names no file. A shell command
+/// the sandbox stops leaves no trace at all, only the model's own words.
+pub fn refusals(stderr: &str) -> Vec<AgentEvent> {
+    stderr
+        .lines()
+        .filter(|line| line.contains("error=patch rejected"))
+        .map(|_| AgentEvent::Permission {
+            id: None,
+            tool: String::from("Edit"),
+            target: String::new(),
+            outcome: Outcome::Denied,
+        })
+        .collect()
 }
 
 pub fn parse_line(line: &str) -> Vec<AgentEvent> {
@@ -303,6 +320,53 @@ mod tests {
         assert_eq!(
             parse_line(r#"{"type":"turn.failed","error":{"message":"quota"}}"#),
             [AgentEvent::Error("quota".into())]
+        );
+    }
+
+    #[test]
+    fn a_rejected_patch_is_read_from_standard_error() {
+        // Real: a read-only turn asked to edit a file. Standard output
+        // carried no item for the patch at all.
+        let stderr = "2026-12-15T10:59:45.350500Z ERROR codex_core::tools::router: error=patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings\n";
+        assert_eq!(
+            refusals(stderr),
+            [AgentEvent::Permission {
+                id: None,
+                tool: "Edit".into(),
+                target: String::new(),
+                outcome: Outcome::Denied,
+            }]
+        );
+        assert!(refusals("Reading prompt from stdin...\n").is_empty());
+    }
+
+    #[test]
+    fn an_unknown_model_fails_the_turn_once() {
+        // Real lines for `-c model="no-such-model-x"`.
+        let lines = [
+            r#"{"type":"item.completed","item":{"id":"item_1","type":"error","message":"Model metadata for `no-such-model-x` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}"#,
+            r#"{"type":"turn.started"}"#,
+            r#"{"type":"error","message":"The 'no-such-model-x' model is not supported when using Codex with a ChatGPT account."}"#,
+            r#"{"type":"turn.failed","error":{"message":"The 'no-such-model-x' model is not supported when using Codex with a ChatGPT account."}}"#,
+        ];
+        let mut transcript = crate::chat::transcript::Transcript::default();
+        transcript.send("hi".into());
+        lines
+            .iter()
+            .flat_map(|line| parse_line(line))
+            .for_each(|event| transcript.apply(event));
+        let errors: Vec<_> = transcript
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                crate::chat::transcript::Item::Error { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            crate::chat::failure::cause(errors[0]),
+            Some(crate::chat::failure::Cause::Model)
         );
     }
 }

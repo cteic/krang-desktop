@@ -15,6 +15,7 @@
 //! | `chat-scroll`       | Fills a chat past its pane and reports where it is scrolled |
 //! | `tabs`              | Names a tab, moves it, saves it as a layout, prints the tabs |
 //! | `files`             | Opens `KRANG_SELFTEST_DIR` in a files pane and times it   |
+//! | `session`           | Sends one chat message and times the reply; run twice to see a resume |
 //!
 //! `KRANG_SELFTEST_SHOT=<file.bmp>` writes what the window has drawn to a
 //! picture just before any scenario finishes. The app draws it itself, so
@@ -31,6 +32,8 @@
 //! `KRANG_SELFTEST_GAP_MS` sets the wait between sends), so a transcript with a tool step, code, a cost and an error is
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
+//! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
+//! and `work-start` also starts a chat on it.
 //!
 //! `chat-scroll` opens a chat in a new tab, sends it messages until the
 //! transcript is taller than the pane, and prints how much of it is out of
@@ -53,6 +56,25 @@
 //! under the folder to click in turn, a folder before what is in it; the
 //! panes of the tab are printed afterwards. `KRANG_SELFTEST_SHOW=restored`
 //! opens nothing new.
+//!
+//! `projects` prints the projects and each tab's project as they are at the
+//! start, so a second run on the same state shows what was restored. It
+//! then opens each folder in `KRANG_SELFTEST_PROJECTS` (separated by
+//! commas) as a project, makes the first a favourite, goes from project to
+//! project twenty times, and prints the time from each request to the
+//! frame that shows it. `KRANG_SELFTEST_SHOW=switcher` leaves the list of
+//! projects open.
+//!
+//! `session` first prints how many transcript items the first Claude Code
+//! chat came back with (`session_restored_items`) and whether it still has
+//! the agent's session id (`session_resume_id_kept`), opening a new chat
+//! when there is none. It then sends one message and prints the time from
+//! Send to the first thing the agent adds to the transcript, and to the end
+//! of the turn, then the session id, and exits. It looks at the chat once a
+//! millisecond, so the times are that coarse. A second run on the same
+//! `KRANG_STATE_DIR` shows what was restored and times a resumed turn. With
+//! `scripts/fake-agent` the times are the app's own overhead and the start
+//! of a shell script, not a provider.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -68,10 +90,13 @@ use super::chat::{ChatMessage, ChatPane};
 use super::editor::EditorMessage;
 use super::files::{FilesMessage, Nav};
 use super::palette::{Command, NewPane};
+use super::projects::ProjectMessage;
 use super::scroll::{Locate, Place};
 use super::shortcuts::Action as Shortcut;
 use super::terminal::TerminalPane;
+use super::work::WorkMessage;
 use super::{App, Body, Message, Pane};
+use crate::shell::projects::name_of;
 
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 
@@ -94,6 +119,8 @@ pub enum Plan {
     ChatScroll,
     Tabs,
     Files,
+    Projects,
+    Session,
 }
 
 impl Plan {
@@ -110,6 +137,8 @@ impl Plan {
             "chat-scroll" => Plan::ChatScroll,
             "tabs" => Plan::Tabs,
             "files" => Plan::Files,
+            "projects" => Plan::Projects,
+            "session" => Plan::Session,
             _ => return None,
         })
     }
@@ -193,6 +222,10 @@ pub struct SelfTest {
     edit_times: Vec<Duration>,
     nav_times: Vec<Duration>,
     files_started: Option<Instant>,
+    /// When the session test sent its message, and how many items the
+    /// transcript had then.
+    sent: Option<(Instant, usize)>,
+    first_event: bool,
     shot_taken: bool,
     vault_ready: bool,
     web_started: Instant,
@@ -214,6 +247,8 @@ impl SelfTest {
             edit_times: Vec::new(),
             nav_times: Vec::new(),
             files_started: None,
+            sent: None,
+            first_event: false,
             shot_taken: false,
             vault_ready: false,
             web_started: Instant::now(),
@@ -408,6 +443,10 @@ fn run(app: &mut App, step: Step) -> Task<Message> {
             after(Duration::from_secs(seconds()), Step::Finish),
         ]),
         (Plan::Showcase, Step::Show(number)) => showcase(app, number),
+        (Plan::Session, Step::Begin) => session(app, 0),
+        (Plan::Session, Step::Show(number)) => session(app, number),
+        (Plan::Projects, Step::Begin) => projects(app, 0),
+        (Plan::Projects, Step::Show(number)) => projects(app, number),
         (Plan::Files, Step::Begin) => files(app, 0),
         (Plan::Files, Step::Show(number)) => files(app, number),
         (Plan::Tabs, Step::Begin) => tabs(app, 0),
@@ -618,6 +657,36 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
+        // Opens the newest conversation in the chat history.
+        Ok("reopen") => match app.recent.first() {
+            Some(entry) => Task::done(Message::Reopen(entry.id.clone())),
+            None => Task::none(),
+        },
+        Ok(show @ ("work" | "work-start")) => {
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Work(work) => Some((*id, work.first_ready().cloned())),
+                _ => None,
+            });
+            match found {
+                Some((id, Some(issue))) => {
+                    let agents = crate::work::agents_for(&issue, &app.available);
+                    let start = agents
+                        .first()
+                        .filter(|_| show == "work-start")
+                        .map(|agent| {
+                            Message::Work(id, WorkMessage::Start(issue.id.clone(), *agent))
+                        });
+                    let select = Message::Work(id, WorkMessage::Select(issue.id));
+                    Task::batch([
+                        Task::done(select),
+                        start.map_or_else(Task::none, Task::done),
+                    ])
+                }
+                // The issues have not loaded yet.
+                Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
+                None => Task::none(),
+            }
+        }
         Ok("switcher") => {
             let editor = find_pane(app, |pane| matches!(pane.body, Body::Editor(_)));
             let pane = editor.and_then(|id| {
@@ -662,6 +731,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Terminal(_) => String::from("terminal"),
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
+            Body::Work(_) => String::from("work"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(
@@ -713,6 +783,7 @@ fn files(app: &mut App, number: u32) -> Task<Message> {
             }),
             focus: Some(0),
             maximized: false,
+            project: None,
         };
         let (tab, load) = app.build_tab(spec);
         app.tabs.push(tab);
@@ -859,6 +930,83 @@ fn tabs(app: &mut App, number: u32) -> Task<Message> {
     }
 }
 
+const PROJECT_SWITCHES: u32 = 20;
+
+fn report_projects(app: &App, name: &str) {
+    let known: Vec<String> = app
+        .projects
+        .ordered()
+        .iter()
+        .map(|project| {
+            format!(
+                "{}{}",
+                project.name(),
+                if project.favourite { "*" } else { "" }
+            )
+        })
+        .collect();
+    report(name, known.join(", "));
+    let of = |tab: &super::Tab| tab.project.as_deref().map_or_else(|| "-".into(), name_of);
+    let tabs: Vec<String> = app.tabs.iter().map(of).collect();
+    report(&format!("{name}_tabs"), tabs.join(", "));
+}
+
+fn projects(app: &mut App, number: u32) -> Task<Message> {
+    let next = |delay: u64| after(Duration::from_millis(delay), Step::Show(number + 1));
+    let folders: Vec<String> = std::env::var("KRANG_SELFTEST_PROJECTS")
+        .map(|list| {
+            list.split(',')
+                .filter(|folder| !folder.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = folders.len() as u32;
+    let open = |folder: &str| Message::Project(ProjectMessage::Open(folder.to_string()));
+    if number == 0 {
+        report_projects(app, "projects_at_start");
+    }
+    match number {
+        opening if opening < count => {
+            Task::batch([Task::done(open(&folders[opening as usize])), next(300)])
+        }
+        starring if starring == count => {
+            let plain =
+                |path: &String| app.projects.get(path).is_some_and(|known| !known.favourite);
+            let first = app
+                .tabs
+                .iter()
+                .find_map(|tab| tab.project.clone())
+                .filter(plain);
+            let star = first.map(|path| Message::Project(ProjectMessage::Favourite(path)));
+            Task::batch([star.map_or_else(Task::none, Task::done), next(300)])
+        }
+        switching if switching <= count + PROJECT_SWITCHES && count > 0 => {
+            let folder = &folders[(switching % count) as usize];
+            if let Some(selftest) = app.selftest.as_mut() {
+                selftest.probe = Some(Probe {
+                    since: Instant::now(),
+                    frames: 0,
+                });
+            }
+            Task::batch([Task::done(open(folder)), next(120)])
+        }
+        _ => {
+            if let Some(selftest) = app.selftest.as_mut() {
+                report_summary("project_switch_to_frame", &mut selftest.key_times);
+            }
+            report_projects(app, "projects_at_end");
+            let show = std::env::var("KRANG_SELFTEST_SHOW").as_deref() == Ok("switcher");
+            let shown = if show {
+                Task::done(Message::Shortcut(Shortcut::Projects))
+            } else {
+                Task::none()
+            };
+            Task::batch([shown, after(Duration::from_secs(seconds()), Step::Finish)])
+        }
+    }
+}
+
 fn first_chat(app: &App) -> Option<u64> {
     find_pane(app, |pane| matches!(pane.body, Body::Chat(_)))
 }
@@ -920,6 +1068,70 @@ fn chat_scroll(app: &mut App, number: u32) -> Task<Message> {
         step if step == streaming + 2 => Task::batch([measure(app, "settled"), next(300)]),
         _ => Task::done(Message::SelfTest(Step::Finish)),
     }
+}
+
+/// What the session test says to the agent.
+const SESSION_PROMPT: &str = "Why does the import drop rows with a blank date?";
+
+fn session(app: &mut App, number: u32) -> Task<Message> {
+    let next = |delay: u64| after(Duration::from_millis(delay), Step::Show(number + 1));
+    // The first chat on Claude Code, the agent the fake one answers as.
+    let claude = |pane: &Pane| matches!(&pane.body, Body::Chat(chat) if chat.agent == crate::chat::Agent::Claude);
+    let found = find_pane(app, claude).and_then(|id| match app.panes.get(&id) {
+        Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) => Some((id, chat)),
+        _ => None,
+    });
+    let Some((id, chat)) = found else {
+        if number > 0 {
+            return Task::done(Message::SelfTest(Step::Finish));
+        }
+        report("session_restored_items", 0);
+        report("session_resume_id_kept", false);
+        return Task::batch([
+            app.new_tab(NewPane::Chat(crate::chat::Agent::Claude)),
+            next(300),
+        ]);
+    };
+    let items = chat.transcript.items.len();
+    let running = chat.is_running();
+    let status = chat.transcript.status;
+    let session_id = chat.transcript.session_id.clone();
+    let Some(selftest) = app.selftest.as_mut() else {
+        return Task::none();
+    };
+    let Some((since, before)) = selftest.sent else {
+        if number == 0 {
+            report("session_restored_items", items);
+            report("session_resume_id_kept", session_id.is_some());
+            return next(300);
+        }
+        selftest.sent = Some((Instant::now(), items));
+        return Task::batch([say(id, SESSION_PROMPT), next(1)]);
+    };
+    // The message itself is one item. Anything past it came from the agent.
+    if !selftest.first_event && items > before + 1 {
+        selftest.first_event = true;
+        report(
+            "session_send_to_first_event_ms",
+            format!("{:.1}", millis(since.elapsed())),
+        );
+    }
+    let timed_out = since.elapsed() > Duration::from_secs(seconds());
+    if (items > before && !running) || timed_out {
+        report(
+            "session_send_to_done_ms",
+            format!("{:.1}", millis(since.elapsed())),
+        );
+        report("session_turn_status", format!("{status:?}").to_lowercase());
+        report("session_timed_out", timed_out);
+        report("session_items", items);
+        report("session_id", session_id.as_deref().unwrap_or("-"));
+        return Task::done(Message::SelfTest(Step::Finish));
+    }
+    after(Duration::from_millis(1), Step::Show(number))
 }
 
 /// A screenshot as an uncompressed BMP file: 24 bits a pixel, rows from
@@ -1042,5 +1254,51 @@ mod tests {
         // The last row comes first, as blue, green, red.
         assert_eq!(file[54..66], [3, 2, 1, 6, 5, 4, 9, 8, 7, 0, 0, 0]);
         assert_eq!(file[66..78], [0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0]);
+    }
+
+    /// Builds the real window state from a layout, lays the whole window
+    /// out with iced's test simulator, clicks a button in the rail and
+    /// gives the click to the real `update`. Starting the app opens the
+    /// `kd` socket in the state folder, so this runs only when asked, with
+    /// a throwaway folder:
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored whole_window
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn the_whole_window_lays_out_and_a_click_opens_the_palette() {
+        assert!(
+            std::env::var_os("KRANG_STATE_DIR").is_some(),
+            "set KRANG_STATE_DIR to a throwaway folder"
+        );
+        let layout = std::env::temp_dir().join(format!("krang-window-{}.toml", std::process::id()));
+        let source = "title = \"demo-api\"\n[[panes]]\nid = \"work\"\ntype = \"work\"\n\
+                      directory = \"/Users/demo/src/demo-api\"\n";
+        assert!(std::fs::write(&layout, source).is_ok());
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: vec![layout.clone()],
+            fresh: true,
+            selftest: None,
+        });
+        let _ = std::fs::remove_file(&layout);
+
+        let mut ui = iced_test::simulator(app.view());
+        for words in ["demo-api", "Work", "New chat", "Every project", "Refresh"] {
+            assert!(ui.find(words).is_ok(), "the window does not show {words}");
+        }
+        assert!(ui.find("Close the tab").is_err());
+        assert!(ui.click("Add pane").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [Message::Shortcut(Shortcut::Palette)]
+        ));
+        for message in sent {
+            let _ = app.update(message);
+        }
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("Close the tab").is_ok(), "the palette did not open");
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
     }
 }

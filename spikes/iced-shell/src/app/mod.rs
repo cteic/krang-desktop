@@ -7,6 +7,7 @@ mod feed;
 mod files;
 mod palette;
 mod probe;
+mod projects;
 mod scroll;
 pub mod selftest;
 mod shortcuts;
@@ -14,9 +15,11 @@ mod terminal;
 mod tool;
 mod usage;
 mod web;
+mod work;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use alacritty_terminal::event::Event as TermSignal;
@@ -33,7 +36,8 @@ use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
-use crate::shell::{store, tabs};
+use crate::shell::projects::{self as registry, Projects};
+use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -47,10 +51,12 @@ use editor::{EditorMessage, EditorPane, PreviewTarget};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
+use projects::{ProjectMessage, Switcher};
 use shortcuts::Action;
 use terminal::TerminalPane;
 use tool::{Tool, ToolCall};
 use web::{WebMessage, WebPane};
+use work::{WorkMessage, WorkPane};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -75,6 +81,11 @@ pub enum Message {
     WebPump,
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
+    Work(u64, WorkMessage),
+    /// Open a conversation from the chat history, by its name there.
+    Reopen(String),
+    /// The window came to the front, or left it.
+    WindowFocus(bool),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -102,6 +113,7 @@ pub enum Message {
     NoticeExpired(u64),
     PaletteQuery(String),
     PaletteRun(Option<Command>),
+    Project(ProjectMessage),
     /// Up or down in whichever list is open: the palette or the quick switcher.
     Step(i32),
     Frame(Instant),
@@ -115,6 +127,7 @@ enum Body {
     Chat(ChatPane),
     Files(FilesPane),
     Usage(usage::UsagePane),
+    Work(WorkPane),
 }
 
 struct Pane {
@@ -128,6 +141,8 @@ struct Tab {
     named: bool,
     grid: pane_grid::State<u64>,
     focus: Option<pane_grid::Pane>,
+    /// The folder of the project the tab belongs to, when it has one.
+    project: Option<String>,
 }
 
 pub struct App {
@@ -147,6 +162,16 @@ pub struct App {
     web: WebHost,
     vaults: HashMap<PathBuf, Option<Index>>,
     palette: Option<Palette>,
+    /// The agents whose programs are on this machine, found at start.
+    available: Vec<crate::chat::Agent>,
+    /// The projects the person has opened, and the list that opens one.
+    projects: Projects,
+    switcher: Option<Switcher>,
+    /// The chat history, newest first, read again after each save.
+    recent: Vec<history::Entry>,
+    /// Whether the window is in front, which decides if a turn's end is
+    /// worth a notification.
+    window_focused: bool,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -169,6 +194,9 @@ pub struct App {
 
 const PALETTE_INPUT: &str = "palette-input";
 const RENAME_INPUT: &str = "tab-name-input";
+/// How many closed conversations the rail lists.
+const RECENT_CHATS: usize = 8;
+const PROJECT_INPUT: &str = "project-input";
 /// How long a notice stays up.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 const NOWHERE: &str = "no-widget";
@@ -269,6 +297,17 @@ impl App {
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
             palette: None,
+            available: crate::chat::harness::available(),
+            projects: state_dir
+                .as_deref()
+                .filter(|_| persist)
+                .map(Projects::load)
+                .unwrap_or_default(),
+            switcher: None,
+            window_focused: true,
+            recent: store::state_dir()
+                .map(|dir| history::list(&dir))
+                .unwrap_or_default(),
             persist,
             state_dir,
             default_vault,
@@ -313,7 +352,7 @@ impl App {
             specs = saved.tabs;
         }
         if specs.is_empty() {
-            specs.push(app.new_tab_spec(NewPane::Terminal));
+            specs.push(app.new_tab_spec(app.first_pane()));
         }
         for spec in specs {
             let (tab, task) = app.build_tab(spec);
@@ -330,9 +369,25 @@ impl App {
 
     fn title(&self) -> String {
         let pane = self.focused_id().and_then(|id| self.pane_title(id));
-        match pane {
-            Some(title) => format!("{title} · Krang Shell"),
-            None => String::from("Krang Shell"),
+        let project = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.project.as_deref());
+        [pane, project.map(registry::name_of)]
+            .into_iter()
+            .flatten()
+            .chain([String::from("Krang Shell")])
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// What an empty window opens with: a chat on the first installed
+    /// agent, or a terminal when `KRANG_START=terminal`.
+    fn first_pane(&self) -> NewPane {
+        if std::env::var("KRANG_START").as_deref() == Ok("terminal") {
+            NewPane::Terminal
+        } else {
+            NewPane::Chat(crate::chat::harness::preferred(&self.available))
         }
     }
 
@@ -343,12 +398,23 @@ impl App {
             tree: Tree::Pane(self.new_pane_spec(kind)),
             focus: Some(0),
             maximized: false,
+            project: self
+                .tabs
+                .get(self.active)
+                .and_then(|tab| tab.project.clone()),
         }
     }
 
     /// A new pane of a kind, starting where the focused pane is working.
     fn new_pane_spec(&self, kind: NewPane) -> PaneSpec {
-        let directory = self.focused_id().and_then(|id| self.pane_directory(id));
+        let project = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.project.clone());
+        let directory = self
+            .focused_id()
+            .and_then(|id| self.pane_directory(id))
+            .or(project.clone().map(PathBuf::from));
         let kind = match kind {
             NewPane::Terminal => PaneKind::Terminal {
                 directory: directory.map(|dir| dir.to_string_lossy().into_owned()),
@@ -361,6 +427,10 @@ impl App {
             },
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
+            NewPane::Work => PaneKind::Work {
+                directory: project.clone(),
+                everything: project.is_none(),
+            },
             NewPane::Files => PaneKind::Files {
                 directory: Some(
                     directory
@@ -389,6 +459,7 @@ impl App {
             Body::Editor(pane) => Some(pane.root.clone()),
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
+            Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) => None,
         }
     }
@@ -443,9 +514,18 @@ impl App {
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
                 chat.model = model;
+                chat.available = self.available.clone();
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Work {
+                directory,
+                everything,
+            } => {
+                let (pane, load) = WorkPane::new(id, directory, everything);
+                task = load;
+                Body::Work(pane)
+            }
         };
         self.panes.insert(
             id,
@@ -508,6 +588,7 @@ impl App {
             named: spec.named,
             grid,
             focus,
+            project: spec.project,
         };
         if spec.maximized
             && let Some(focus) = focus
@@ -578,6 +659,10 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Work(work) => PaneKind::Work {
+                directory: work.directory.clone(),
+                everything: work.everything,
+            },
         };
         Some(PaneSpec {
             title: pane.title.clone(),
@@ -624,6 +709,7 @@ impl App {
                     tree,
                     focus,
                     maximized: tab.grid.maximized().is_some(),
+                    project: tab.project.clone(),
                 })
             })
             .collect();
@@ -693,9 +779,15 @@ impl App {
                 .clone()
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| String::from("web")),
-            Body::Chat(chat) => format!("chat · {}", chat.agent.label()),
+            // A chat is known by what was first asked in it, as in the
+            // history. An empty one is known by its agent.
+            Body::Chat(chat) if chat.transcript.items.is_empty() => {
+                format!("chat · {}", chat.agent.label())
+            }
+            Body::Chat(chat) => history::title_of(&chat.transcript, None),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
+            Body::Work(_) => String::from("work"),
         })
     }
 
@@ -710,7 +802,7 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let shown: Vec<u64> = if self.palette.is_some() {
+        let shown: Vec<u64> = if self.palette.is_some() || self.switcher.is_some() {
             Vec::new()
         } else {
             self.panes
@@ -825,6 +917,105 @@ impl App {
         Task::batch([task, self.files_effect(id, effect)])
     }
 
+    /// A work pane's message. Starting on an issue opens a chat beside the
+    /// pane with the issue typed in and not sent: the person reads it and
+    /// presses Send. The chat is read only until they say otherwise.
+    fn work(&mut self, id: u64, message: WorkMessage) -> Task<Message> {
+        let Some(Pane {
+            body: Body::Work(pane),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return Task::none();
+        };
+        let (issue, agent, place) = match &message {
+            WorkMessage::Start(issue, agent) => (issue.clone(), *agent, None),
+            WorkMessage::Placed(issue, agent, place) => {
+                (issue.clone(), *agent, Some(place.clone()))
+            }
+            _ => {
+                let task = pane.update(id, message);
+                self.save();
+                return task;
+            }
+        };
+        let (Some(issue), project) = (pane.issue(&issue).cloned(), pane.directory.clone()) else {
+            return Task::none();
+        };
+        let _ = pane.update(id, message);
+        // Checked on both steps: the list a button came from may be stale.
+        if !crate::work::agents_for(&issue, &self.available).contains(&agent) {
+            return self.say(format!("{} may not be given {}", agent.label(), issue.id));
+        }
+        let Some(place) = place else {
+            // Every session on an issue gets its own worktree and branch,
+            // made off the window's thread because git checks out files.
+            let (folder, title) = (
+                project.map(|folder| layout::expand_home(&folder)),
+                issue.title.clone(),
+            );
+            let name = issue.id.clone();
+            return Task::perform(
+                async move {
+                    let made = tokio::task::spawn_blocking(move || match folder {
+                        Some(folder) => {
+                            worktree::start(&folder, &name, &title, &worktree::Settings::load())
+                        }
+                        None => Err(String::from("the work pane has no project folder")),
+                    });
+                    made.await.unwrap_or_else(|error| Err(error.to_string()))
+                },
+                move |made| {
+                    Message::Work(
+                        id,
+                        WorkMessage::Placed(issue.id.clone(), agent, Arc::new(made)),
+                    )
+                },
+            );
+        };
+        // No worktree, no session: an agent never starts in the project's
+        // own checkout because making its worktree failed.
+        let place = match &*place {
+            Ok(place) => place.clone(),
+            Err(error) => return self.say(format!("{} was not started: {error}", issue.id)),
+        };
+        let chat = PaneKind::Chat {
+            agent,
+            directory: Some(place.path().to_string_lossy().into_owned()),
+            mode: crate::chat::Mode::ReadOnly,
+            trusted: false,
+            transcript: Default::default(),
+            model: None,
+        };
+        let opened = self.next_id;
+        let spec = PaneSpec {
+            title: Some(format!("{} · {}", issue.id, agent.label())),
+            kind: chat,
+        };
+        let task = self.split_beside(id, spec, false, true);
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            if issue.sensitive {
+                chat.keep_local();
+            }
+            chat.draft =
+                iced::widget::text_editor::Content::with_text(&crate::work::brief(&issue, agent));
+        }
+        let told = match &place {
+            worktree::Place::Worktree(plan) => {
+                self.say(format!("{} works on branch {}", issue.id, plan.branch))
+            }
+            worktree::Place::Folder(_) => self.say(format!(
+                "{} works in the project folder: it is not a git repository",
+                issue.id
+            )),
+        };
+        Task::batch([task, told])
+    }
+
     fn files_nav(&mut self, id: u64, nav: Nav) -> Task<Message> {
         let Some(Pane {
             body: Body::Files(files),
@@ -840,7 +1031,51 @@ impl App {
     /// Opens a file chosen in a files pane, in the pane for its type: a web
     /// page in a web pane, anything else in an editor. A pane of that kind
     /// in the same tab is used again; otherwise one opens beside the files.
+    /// Opens a path that a terminal or a chat showed, where its kind
+    /// belongs: a note as it reads, code in the editor, a folder in the
+    /// files pane. Anything else is shown in the Finder, not run.
+    fn open_found(&mut self, from: u64, found: &paths::Found) -> Task<Message> {
+        let Some(folder) = self.pane_directory(from) else {
+            return Task::none();
+        };
+        let Some(resolved) = paths::resolve(found, &folder) else {
+            return self.say(format!("No file at {}", found.text));
+        };
+        let address = resolved.path.to_string_lossy().into_owned();
+        match paths::how_to_open(resolved.kind) {
+            paths::Open::InEditorPreview => {
+                self.open_file_as(from, resolved.path, EditorMode::Preview)
+            }
+            paths::Open::InEditor => self.open_file(from, resolved.path),
+            paths::Open::InFiles => self.split_beside(
+                from,
+                PaneSpec {
+                    title: None,
+                    kind: PaneKind::Files {
+                        directory: Some(address),
+                        expanded: Vec::new(),
+                        hidden: false,
+                    },
+                },
+                false,
+                true,
+            ),
+            paths::Open::WithSystem if resolved.kind == paths::Kind::Image => {
+                let _ = open::that_detached(address);
+                Task::none()
+            }
+            paths::Open::WithSystem => {
+                reveal(&resolved.path);
+                Task::none()
+            }
+        }
+    }
+
     fn open_file(&mut self, from: u64, path: PathBuf) -> Task<Message> {
+        self.open_file_as(from, path, EditorMode::Edit)
+    }
+
+    fn open_file_as(&mut self, from: u64, path: PathBuf, mode: EditorMode) -> Task<Message> {
         let Some((tab, _)) = self.locate(from) else {
             return Task::none();
         };
@@ -883,7 +1118,16 @@ impl App {
                     )
                 });
                 match editor {
-                    Some(id) => Task::batch([self.show_in_editor(id, &path), self.focus_id(id)]),
+                    Some(id) => {
+                        let shown = self.show_in_editor(id, &path);
+                        // An editor already there keeps its own mode for
+                        // code. A note asked for as it reads is shown so.
+                        let read = match mode {
+                            EditorMode::Edit => Task::none(),
+                            mode => self.editor(id, EditorMessage::Mode(mode)),
+                        };
+                        Task::batch([shown, read, self.focus_id(id)])
+                    }
                     None => self.split_beside(
                         from,
                         PaneSpec {
@@ -891,7 +1135,7 @@ impl App {
                             kind: PaneKind::Editor {
                                 vault: None,
                                 path: Some(address),
-                                mode: EditorMode::Edit,
+                                mode,
                             },
                         },
                         false,
@@ -1014,6 +1258,8 @@ impl App {
 
     /// Ends what a pane runs: a terminal's shell, a chat's agent, a web view.
     fn drop_pane(&mut self, id: u64) {
+        // A closed chat stays in the history, so closing loses nothing.
+        self.keep_chat(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             match &mut pane.body {
                 Body::Chat(chat) => {
@@ -1033,7 +1279,7 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) => {}
+                Body::Files(_) | Body::Usage(_) | Body::Work(_) => {}
             }
         }
     }
@@ -1064,6 +1310,7 @@ impl App {
                             Body::Chat(_) => "chat",
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
+                            Body::Work(_) => "work",
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
@@ -1194,7 +1441,7 @@ impl App {
         }
         if self.tabs.is_empty() {
             let (tab, task) = {
-                let spec = self.new_tab_spec(NewPane::Terminal);
+                let spec = self.new_tab_spec(self.first_pane());
                 self.build_tab(spec)
             };
             self.tabs.push(tab);
@@ -1205,6 +1452,253 @@ impl App {
         self.active = self.active.min(self.tabs.len() - 1);
         self.save();
         self.show_tab()
+    }
+
+    fn save_projects(&self) {
+        if !self.persist {
+            return;
+        }
+        if let Some(dir) = &self.state_dir
+            && let Err(error) = self.projects.save(dir)
+        {
+            eprintln!("krang-shell: could not save the projects: {error}");
+        }
+    }
+
+    /// Opens the list of projects: the known ones, then the repositories
+    /// in the folders `KRANG_PROJECT_ROOTS` names.
+    fn open_switcher(&mut self) -> Task<Message> {
+        let listed = std::env::var(registry::ENV_ROOTS).ok();
+        let roots = registry::roots(listed.as_deref(), dirs::home_dir().as_deref());
+        self.palette = None;
+        self.switcher = Some(Switcher::new(&self.projects, registry::discover(&roots)));
+        self.sync_web();
+        iced::widget::operation::focus(PROJECT_INPUT)
+    }
+
+    /// Goes to a project: its tab when it has one, or else a new tab with
+    /// a chat in the project's folder. Nothing that is open is closed.
+    fn open_project(&mut self, path: &str) -> Task<Message> {
+        let Some(path) = projects::resolve(path) else {
+            return self.say(format!("{path} is not a folder"));
+        };
+        self.projects.open(&path);
+        self.save_projects();
+        let here = |tab: &Tab| tab.project.as_deref() == Some(path.as_str());
+        if self.tabs.get(self.active).is_some_and(here) {
+            return self.focus_task();
+        }
+        if let Some(index) = self.tabs.iter().position(here) {
+            self.active = index;
+            self.save();
+            return self.show_tab();
+        }
+        let chat = PaneKind::Chat {
+            agent: crate::chat::harness::preferred(&self.available),
+            directory: Some(path.clone()),
+            mode: crate::chat::Mode::ReadOnly,
+            trusted: false,
+            transcript: Default::default(),
+            model: None,
+        };
+        let (tab, task) = self.build_tab(TabSpec {
+            title: registry::name_of(&path),
+            named: false,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: chat,
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: Some(path),
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
+    /// Posts a notification for a turn that ended while the person was
+    /// looking elsewhere. The note names the chat and the agent, never
+    /// what was said.
+    fn note_turn_end(&mut self, id: u64) {
+        let visible = self.tab_of(id) == Some(self.active);
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return;
+        };
+        let seconds = chat
+            .turn_began
+            .take()
+            .map_or(0.0, |began| began.elapsed().as_secs_f32());
+        let failure = match chat.transcript.items.last() {
+            Some(crate::chat::transcript::Item::Error { text }) => Some(text.as_str()),
+            _ => None,
+        };
+        let kind = match failure {
+            Some(_) => notify::Kind::Failed,
+            None => notify::Kind::Done,
+        };
+        let settings = notify::settings();
+        if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
+            let title = history::title_of(&chat.transcript, None);
+            let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
+            let _ = notify::send(&note);
+        }
+    }
+
+    /// The tab a pane is in.
+    fn tab_of(&self, id: u64) -> Option<usize> {
+        let holds = |tab: &Tab| tab.grid.iter().any(|(_, known)| *known == id);
+        self.tabs.iter().position(holds)
+    }
+
+    /// Writes a chat to the history and reads the list again. A chat with
+    /// nothing said is not kept.
+    fn keep_chat(&mut self, id: u64) {
+        let Some(dir) = store::state_dir() else {
+            return;
+        };
+        let project = self
+            .tab_of(id)
+            .and_then(|tab| self.tabs[tab].project.clone());
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&id)
+        else {
+            return;
+        };
+        if chat.transcript.items.is_empty() {
+            return;
+        }
+        let name = chat
+            .transcript
+            .chat
+            .get_or_insert_with(history::new_id)
+            .clone();
+        let local_only = chat.local_only;
+        let saved = self.pane_spec(id).and_then(|spec| {
+            history::Saved::of(
+                &name,
+                &spec,
+                project.as_deref(),
+                local_only,
+                ledger::now_seconds(),
+            )
+        });
+        if let Some(saved) = saved {
+            if let Err(error) = history::save(&dir, &saved) {
+                eprintln!("krang-shell: the chat was not kept in the history: {error}");
+            }
+            self.recent = history::list(&dir);
+        }
+    }
+
+    /// The open pane that holds a conversation from the history.
+    fn pane_holding(&self, chat: &str) -> Option<u64> {
+        self.panes.iter().find_map(|(id, pane)| match &pane.body {
+            Body::Chat(held) if held.transcript.chat.as_deref() == Some(chat) => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// Shows a conversation from the history: the pane that holds it if it
+    /// is open, or else a new tab. Its next message resumes the agent's own
+    /// session.
+    fn reopen(&mut self, chat: &str) -> Task<Message> {
+        if let Some((id, index)) = self
+            .pane_holding(chat)
+            .and_then(|id| Some((id, self.tab_of(id)?)))
+        {
+            self.active = index;
+            let tab = &mut self.tabs[index];
+            tab.focus = tab
+                .grid
+                .iter()
+                .find(|(_, known)| **known == id)
+                .map(|(pane, _)| *pane);
+            self.save();
+            return self.show_tab();
+        }
+        let saved = store::state_dir().and_then(|dir| history::load(&dir, chat));
+        let Some(saved) = saved else {
+            return self.say(String::from("That chat is no longer in the history"));
+        };
+        let mut spec = saved.pane();
+        if let PaneKind::Chat { transcript, .. } = &mut spec.kind {
+            transcript.chat = Some(saved.id.clone());
+        }
+        // The tab goes under the project whose folder the chat ran in.
+        let project = saved
+            .directory
+            .as_deref()
+            .filter(|folder| self.projects.list.iter().any(|known| known.path == *folder));
+        let opened = self.next_id;
+        let (tab, task) = self.build_tab(TabSpec {
+            title: saved.title.clone(),
+            named: false,
+            tree: Tree::Pane(spec),
+            focus: Some(0),
+            maximized: false,
+            project: project.map(str::to_string),
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            // A chat that began on a sensitive issue stays on this Mac.
+            if saved.local_only {
+                chat.keep_local();
+            }
+        }
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
+    /// The newest conversations that are not open, for the rail: the shown
+    /// tab's project first when it has one.
+    fn recent_chats(&self) -> Vec<&history::Entry> {
+        let project = self.tab().project.as_deref().map(registry::name_of);
+        let closed = |entry: &&history::Entry| self.pane_holding(&entry.id).is_none();
+        let here = |entry: &&history::Entry| project.is_none() || entry.project == project;
+        self.recent
+            .iter()
+            .filter(closed)
+            .filter(here)
+            .take(RECENT_CHATS)
+            .collect()
+    }
+
+    fn project(&mut self, message: ProjectMessage) -> Task<Message> {
+        match message {
+            ProjectMessage::Open(path) => return self.open_project(&path),
+            ProjectMessage::Favourite(path) => {
+                self.projects.toggle_favourite(&path);
+                self.save_projects();
+            }
+            ProjectMessage::Query(query) => {
+                if let Some(switcher) = self.switcher.as_mut() {
+                    switcher.query = query;
+                    switcher.filter();
+                }
+            }
+            ProjectMessage::Pick(path) => {
+                let chosen = self.switcher.take().and_then(|switcher| switcher.chosen());
+                self.sync_web();
+                return match path.or(chosen) {
+                    Some(path) => self.open_project(&path),
+                    None => self.focus_task(),
+                };
+            }
+        }
+        Task::none()
     }
 
     fn new_tab(&mut self, kind: NewPane) -> Task<Message> {
@@ -1340,7 +1834,7 @@ impl App {
                 if self.renaming.take().is_some() {
                     return self.focus_task();
                 }
-                if self.palette.take().is_some() {
+                if self.palette.take().is_some() || self.switcher.take().is_some() {
                     self.sync_web();
                     return self.focus_task();
                 }
@@ -1354,11 +1848,16 @@ impl App {
                     self.sync_web();
                     return self.focus_task();
                 }
-                self.palette = Some(Palette::new());
+                self.palette = Some(Palette::new(&self.available));
                 self.sync_web();
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
+            Action::Projects => return self.open_switcher(),
             Action::NewTab => return self.new_tab(NewPane::Terminal),
+            Action::NewChat => {
+                let agent = crate::chat::harness::preferred(&self.available);
+                return self.new_tab(NewPane::Chat(agent));
+            }
             Action::SplitRight => return self.split(NewPane::Terminal, false),
             Action::SplitDown => return self.split(NewPane::Terminal, true),
             Action::Magnify => {
@@ -1608,12 +2107,20 @@ impl App {
                     // follows a reply as it streams unless the reader has
                     // scrolled back.
                     if chat.receive(event) {
+                        self.note_turn_end(pane);
+                        self.keep_chat(pane);
                         self.save();
                         for pane in self.panes.values_mut() {
                             if let Body::Usage(usage) = &mut pane.body {
                                 usage.refresh();
                             }
                         }
+                        // A finished turn may have claimed or submitted an issue.
+                        let ids: Vec<u64> = self.panes.keys().copied().collect();
+                        let again = ids
+                            .into_iter()
+                            .map(|id| self.work(id, WorkMessage::Refresh));
+                        return Task::batch(again.collect::<Vec<_>>());
                     }
                 }
             }
@@ -1623,6 +2130,9 @@ impl App {
             Message::WebPump => host::pump(),
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
+            Message::Work(id, message) => return self.work(id, message),
+            Message::Reopen(chat) => return self.reopen(&chat),
+            Message::WindowFocus(focused) => self.window_focused = focused,
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -1631,6 +2141,7 @@ impl App {
             }
             Message::Nav(nav) => {
                 if self.palette.is_none()
+                    && self.switcher.is_none()
                     && self.renaming.is_none()
                     && let Some(id) = self.focused_id()
                 {
@@ -1759,12 +2270,15 @@ impl App {
                     Some(Command::MoveTabLeft) => self.move_tab(-1),
                     Some(Command::MoveTabRight) => self.move_tab(1),
                     Some(Command::SaveLayout) => self.save_layout(),
+                    Some(Command::OpenProject) => self.open_switcher(),
                     None => self.focus_task(),
                 };
             }
             Message::Step(by) => {
                 if let Some(palette) = self.palette.as_mut() {
                     palette.step(by);
+                } else if let Some(switcher) = self.switcher.as_mut() {
+                    switcher.step(by);
                 } else if let Some(id) = self.focused_id()
                     && matches!(
                         self.panes.get(&id).map(|pane| &pane.body),
@@ -1778,6 +2292,7 @@ impl App {
                     return self.files_nav(id, if by < 0 { Nav::Up } else { Nav::Down });
                 }
             }
+            Message::Project(message) => return self.project(message),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
                     return selftest.frame(at);
@@ -1837,6 +2352,7 @@ impl App {
             Input::OpenLink(url) => {
                 let _ = open::that_detached(url);
             }
+            Input::OpenPath(found) => return self.open_found(id, &found),
             Input::Focus => {}
         }
         Task::none()
@@ -1853,6 +2369,11 @@ impl App {
         };
         match message {
             ChatMessage::Draft(action) => chat.draft.perform(action),
+            ChatMessage::Retry => {
+                if chat.retry() {
+                    return Task::done(Message::Chat(id, ChatMessage::Send));
+                }
+            }
             ChatMessage::Send => {
                 self.next_id += 1;
                 let link = self
@@ -1889,8 +2410,17 @@ impl App {
                 chat.next_model();
                 self.save();
             }
-            ChatMessage::Link(url) => {
-                let _ = open::that_detached(url);
+            ChatMessage::Link(url) => match file_link(&url) {
+                Some(found) => return self.open_found(id, &found),
+                None => {
+                    let _ = open::that_detached(url);
+                }
+            },
+            ChatMessage::Copy(copied) => {
+                return Task::batch([
+                    iced::clipboard::write(copied),
+                    self.say(String::from("Copied")),
+                ]);
             }
         }
         Task::none()
@@ -2070,6 +2600,12 @@ impl App {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     shortcuts::action(&key, modifiers).map(Message::Shortcut)
                 }
+                iced::Event::Window(iced::window::Event::Focused) => {
+                    Some(Message::WindowFocus(true))
+                }
+                iced::Event::Window(iced::window::Event::Unfocused) => {
+                    Some(Message::WindowFocus(false))
+                }
                 _ => None,
             }),
             window::close_requests().map(Message::CloseRequested),
@@ -2156,10 +2692,13 @@ impl App {
                 format!(
                     "{}, {}",
                     chat.agent.label(),
-                    chat.directory.as_deref().unwrap_or("~")
+                    chat.directory
+                        .as_deref()
+                        .map_or_else(|| "~".into(), |dir| style::tilde(&layout::expand_home(dir)))
                 ),
                 chat.status_note(),
             ),
+            Body::Work(work) => ("Work", work.context(), work.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens and cost by agent"),
@@ -2189,6 +2728,18 @@ impl App {
             .unwrap_or_else(|| tab.title.clone())
     }
 
+    /// What the agents in a tab are doing: running wins over failed.
+    fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
+        let states = tab
+            .grid
+            .iter()
+            .filter_map(|(_, id)| match &self.panes.get(id)?.body {
+                Body::Chat(chat) => chat.activity(),
+                _ => None,
+            });
+        states.max_by_key(|state| *state == style::Step::Running)
+    }
+
     fn tab_label(&self, tab: &Tab) -> String {
         style::clip_end(&self.tab_name(tab), measure::TAB_TITLE_CHARS)
     }
@@ -2203,6 +2754,26 @@ impl App {
             };
             let current = tab.focus == Some(pane);
             let (kind, _, _) = self.pane_status(*id);
+            // A chat is named by its issue or its agent, so the rail says
+            // who is working on what.
+            let chat = match self.panes.get(id) {
+                Some(Pane {
+                    title,
+                    body: Body::Chat(chat),
+                }) => Some((
+                    title
+                        .clone()
+                        .unwrap_or_else(|| chat.agent.label().to_string()),
+                    chat.activity(),
+                )),
+                _ => None,
+            };
+            let (name, activity) = match chat {
+                Some((name, activity)) => {
+                    (style::clip_end(&name, measure::TAB_TITLE_CHARS), activity)
+                }
+                None => (kind.to_string(), None),
+            };
             let mut label = row![].spacing(space::M).align_y(iced::Alignment::Center);
             if current {
                 label = label.push(
@@ -2212,15 +2783,21 @@ impl App {
                 );
             }
             label = label.push(
-                text(kind)
+                text(name)
                     .size(size::LABEL)
                     .font(if current {
                         style::ui_strong()
                     } else {
                         style::ui()
                     })
-                    .style(style::inherit),
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None),
             );
+            if let Some(activity) = activity {
+                label = label
+                    .push(Space::new().width(Length::Fill))
+                    .push(style::dot(activity));
+            }
             items = items.push(
                 button(label)
                     .width(Length::Fill)
@@ -2295,7 +2872,15 @@ impl App {
         .padding(space::NONE)
         .style(style::quiet)
         .on_press(Message::CloseTab(index));
-        row![select, close]
+        // A tab that is not shown still says its agent is working.
+        let busy = self.tab_activity(tab).filter(|_| !selected).map(|state| {
+            container(style::dot(state))
+                .padding(Padding::from([space::NONE, space::S]))
+                .into()
+        });
+        row![select]
+            .extend(busy)
+            .push(close)
             .spacing(space::XXS)
             .align_y(iced::Alignment::Center)
             .into()
@@ -2321,29 +2906,139 @@ impl App {
             .into()
     }
 
-    /// The tabs down the left of a wide window. The shown tab lists its
-    /// panes under it.
+    /// A project's heading in the rail: its name, which goes to it, and a
+    /// star that keeps it listed.
+    fn project_heading(&self, path: &str) -> Element<'_, Message> {
+        let current = self.tab().project.as_deref() == Some(path);
+        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
+        let name = text(style::clip_end(
+            &registry::name_of(path),
+            measure::TAB_TITLE_CHARS,
+        ))
+        .size(size::LABEL)
+        .font(style::ui_strong())
+        .style(style::inherit)
+        .wrapping(text::Wrapping::None);
+        let star = text(if favourite { "★" } else { "☆" })
+            .size(size::LABEL)
+            .style(style::inherit);
+        row![
+            button(name)
+                .width(Length::Fill)
+                .padding(Padding::from([space::S, space::M]))
+                .style(style::tab(current))
+                .on_press(Message::Project(ProjectMessage::Open(path.to_string()))),
+            button(
+                container(star)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill)
+            )
+            .width(measure::CONTROL)
+            .height(measure::CONTROL)
+            .padding(space::NONE)
+            .style(style::quiet)
+            .on_press(Message::Project(ProjectMessage::Favourite(
+                path.to_string()
+            ))),
+        ]
+        .spacing(space::XXS)
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    /// The rail down the left of a wide window: each project with its tabs
+    /// under it, then the tabs that belong to no project. The shown tab
+    /// lists its panes.
     fn rail(&self) -> Element<'_, Message> {
+        let of: Vec<Option<&str>> = self.tabs.iter().map(|tab| tab.project.as_deref()).collect();
+        let groups = projects::groups(&self.projects, &of);
+        let grouped = groups.iter().any(|group| group.project.is_some());
         let mut tabs = column![].spacing(space::XXS);
-        for (index, tab) in self.tabs.iter().enumerate() {
-            tabs = tabs.push(self.tab_button(index, tab, true));
-            if index == self.active {
-                tabs = tabs.push(self.outline());
+        for group in groups {
+            match group.project {
+                Some(path) => tabs = tabs.push(self.project_heading(path)),
+                None if grouped => {
+                    tabs = tabs.push(
+                        container(text("No project").size(size::META).style(style::muted))
+                            .padding(Padding::from([space::S, space::M]).top(space::L)),
+                    );
+                }
+                None => {}
+            }
+            let indent = if grouped { space::L } else { space::NONE };
+            for index in group.tabs {
+                let mut under = column![self.tab_button(index, &self.tabs[index], true)];
+                if index == self.active {
+                    under = under.push(self.outline());
+                }
+                tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
             }
         }
-        tabs = tabs.push(
-            button(text("New tab").size(size::BODY).style(style::inherit))
-                .width(Length::Fill)
-                .padding(Padding::from([space::S, space::L]))
-                .style(style::tab(false))
-                .on_press(Message::Shortcut(Action::NewTab)),
-        );
+        let recent = self.recent_chats();
+        if !recent.is_empty() {
+            tabs = tabs.push(
+                container(text("Recent chats").size(size::META).style(style::muted))
+                    .padding(Padding::from([space::S, space::M]).top(space::L)),
+            );
+        }
+        for entry in recent {
+            // Clipped by the row, not cut by a count of letters, so a
+            // title uses the width the rail has.
+            let line = container(
+                text(entry.title.as_str())
+                    .size(size::LABEL)
+                    .style(style::inherit)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .clip(true);
+            tabs = tabs.push(
+                button(line)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::XS, space::L]))
+                    .style(style::outline_item(false))
+                    .on_press(Message::Reopen(entry.id.clone())),
+            );
+        }
+        for (label, keys, action) in [
+            ("New chat", "Cmd+N", Action::NewChat),
+            ("New terminal", "Cmd+T", Action::NewTab),
+        ] {
+            let label = row![
+                text(label).size(size::BODY).style(style::inherit),
+                Space::new().width(Length::Fill),
+                style::keys(keys),
+            ]
+            .align_y(iced::Alignment::Center);
+            tabs = tabs.push(
+                button(label)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::tab(false))
+                    .on_press(Message::Shortcut(action)),
+            );
+        }
+        let open = button(
+            row![
+                text("Open project")
+                    .size(size::BODY)
+                    .font(style::ui_strong())
+                    .style(style::inherit),
+                Space::new().width(Length::Fill),
+                style::keys("Cmd+Shift+O"),
+            ]
+            .align_y(iced::Alignment::Center),
+        )
+        .padding(Padding::from([space::M, space::L]))
+        .style(style::secondary)
+        .on_press(Message::Shortcut(Action::Projects));
         column![
             scrollable(tabs)
                 .direction(style::scroll_direction())
                 .style(style::scrollbar)
                 .height(Length::Fill),
             self.notice_line(),
+            container(open).width(Length::Fill),
             container(self.add_pane_button(true)).width(Length::Fill),
         ]
         .spacing(space::L)
@@ -2353,6 +3048,48 @@ impl App {
                 .right(space::L),
         )
         .width(measure::RAIL)
+        .into()
+    }
+
+    fn switcher_view<'a>(&'a self, switcher: &'a Switcher) -> Element<'a, Message> {
+        let query = text_input(
+            "Open a project: type its name, or a folder",
+            &switcher.query,
+        )
+        .id(PROJECT_INPUT)
+        .size(size::QUERY)
+        .padding(space::NONE)
+        .style(style::bare_input)
+        .on_input(|query| Message::Project(ProjectMessage::Query(query)))
+        .on_submit(Message::Project(ProjectMessage::Pick(None)));
+        let choices = switcher
+            .matches
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let selected = index == switcher.selected;
+                let folder = style::tilde(std::path::Path::new(path));
+                style::choice_row(
+                    registry::name_of(path),
+                    Some(style::choice_note(
+                        style::clip_start(&folder, measure::PROJECT_PATH_CHARS),
+                        selected,
+                    )),
+                    selected,
+                    Message::Project(ProjectMessage::Pick(Some(path.clone()))),
+                )
+            })
+            .collect();
+        mouse_area(style::overlay(
+            style::panel(
+                query,
+                choices,
+                &[("Enter", "open"), ("Up, Down", "choose"), ("Esc", "close")],
+                measure::PALETTE,
+            ),
+            measure::OVERLAY_TOP,
+        ))
+        .on_press(Message::Shortcut(Action::Escape))
         .into()
     }
 
@@ -2408,6 +3145,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(),
+                Some(Body::Work(work)) => work.view(id, &self.available),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
@@ -2454,9 +3192,16 @@ impl App {
             .padding(Padding::default().left(space::L))
             .style(style::status_end(focused));
             let title_bar = pane_grid::TitleBar::new(
-                container(style::named(kind, context))
-                    .height(measure::CONTROL)
-                    .align_y(iced::Alignment::Center),
+                // Clipped, so a long folder stops at the pane's edge. In a
+                // narrow pane the two controls that stay are drawn over
+                // the title, so the title leaves them room.
+                container(
+                    container(style::named(kind, context))
+                        .height(measure::CONTROL)
+                        .align_y(iced::Alignment::Center)
+                        .clip(true),
+                )
+                .padding(Padding::default().right(measure::CONTROL * 2.0 + space::XL)),
             )
             .controls(pane_grid::Controls::dynamic(full, compact))
             .always_show_controls()
@@ -2537,6 +3282,9 @@ impl App {
         if let Some(palette) = &self.palette {
             layers = layers.push(self.palette_view(palette));
         }
+        if let Some(switcher) = &self.switcher {
+            layers = layers.push(self.switcher_view(switcher));
+        }
         layers.into()
     }
 }
@@ -2581,4 +3329,48 @@ fn open_vault(root: PathBuf) -> Task<Message> {
         },
         move |slot| Message::VaultOpened(root.clone(), slot),
     )
+}
+
+/// The file a chat link names, when it names one and not a web address.
+fn file_link(url: &str) -> Option<paths::Found> {
+    (!url.contains("://") || url.starts_with("file://"))
+        .then(|| paths::find(url).into_iter().next())
+        .flatten()
+}
+
+/// Shows a file in the Finder. A file a program named is not opened with
+/// whatever the system would run it with.
+fn reveal(path: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+    } else if let Some(parent) = path.parent() {
+        let _ = open::that_detached(parent);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_link;
+
+    #[test]
+    fn a_chat_link_to_a_file_opens_in_the_app_and_a_web_address_does_not() {
+        let named = |url: &str| file_link(url).map(|found| (found.text, found.line_no));
+        assert_eq!(
+            named("docs/plan.md"),
+            Some((String::from("docs/plan.md"), None))
+        );
+        assert_eq!(
+            named("src/main.rs:12"),
+            Some((String::from("src/main.rs"), Some(12)))
+        );
+        assert_eq!(
+            named("file:///Users/demo/notes/a.md"),
+            Some((String::from("/Users/demo/notes/a.md"), None))
+        );
+        assert_eq!(named("https://example.com/docs/plan.md"), None);
+        assert_eq!(named("mailto:demo@example.com"), None);
+    }
 }

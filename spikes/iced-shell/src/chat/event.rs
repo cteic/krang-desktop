@@ -19,8 +19,26 @@ pub enum AgentEvent {
     },
     /// An output line that could not be read, kept as it came.
     Note(String),
+    /// What the agent's own permission check decided about a tool call.
+    /// `id` is the tool call's id, when the agent gives one. `tool` or
+    /// `target` may be empty when the agent does not say.
+    Permission {
+        id: Option<String>,
+        tool: String,
+        target: String,
+        outcome: Outcome,
+    },
     Done(Usage),
     Error(String),
+}
+
+/// How a permission check ended. Denied covers a refusal by the mode and a
+/// no from whoever answers the agent's questions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Denied,
+    Allowed,
 }
 
 /// What a turn cost, as the agent reported it. Codex reports tokens but no

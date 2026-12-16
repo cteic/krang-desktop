@@ -93,10 +93,39 @@ window to use it. This is a six-line patch to the vendored `iced_winit`, see
 [vendor/README.md](vendor/README.md). `open -a` activates an app on its own,
 so start the binary inside the bundle directly as above.
 
+### What a new window opens with
+
+A window with nothing saved opens one chat, on the first agent installed
+that has tools: Claude Code, then Codex, Gemini, Antigravity, Qwen Code
+and OpenCode. With none of them it opens a Local chat. `KRANG_START=terminal` opens a
+terminal instead, as before.
+
+The app looks for each agent's program when it starts. The agent button in
+a chat's footer cycles through the installed ones only, the palette has an
+"Add a ... chat pane" command only for an installed agent, and a chat whose
+agent is missing says so above the message box before you send.
+
+A program is found in this order:
+
+1. The agent's variable, such as `KRANG_CODEX_BIN`.
+2. `settings.toml` beside the saved workspace:
+
+   ```toml
+   [agents]
+   codex = "~/tools/codex"
+   antigravity = "/opt/google/agy"
+   ```
+
+3. The first match in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin`,
+   `/usr/local/bin`, `~/.local/share/mise/shims`, then the `PATH`.
+
+A name under `[agents]` that is no agent is reported on standard error and
+the file is not used. The file is read once, at start.
+
 ### Chat agents
 
-A chat pane talks to one of five agents. The palette has an "Add a ... chat
-pane" command for each, `kd chat --agent` and layouts take the lowercase
+A chat pane talks to one of seven agents. The palette has an "Add a ... chat
+pane" command for each one that is installed, `kd chat --agent` and layouts take the lowercase
 name, and the agent's name in the pane's footer switches an empty chat to
 the next one.
 
@@ -105,11 +134,14 @@ the next one.
 | Claude Code | `claude` | `claude -p --output-format stream-json ...`     | `--permission-mode plan` / `acceptEdits` |
 | Codex       | `codex`  | `codex exec --json ...`                         | `-s read-only` / `workspace-write` |
 | Gemini      | `gemini` | `gemini --output-format stream-json ...`        | `--approval-mode plan` / `auto_edit` |
+| Antigravity | `antigravity` | `agy --output-format stream-json ... -p=<message>` | `--mode plan` / `accept-edits` |
 | Qwen Code   | `qwen`   | `qwen --output-format stream-json ...` on Ollama | `--approval-mode plan` / `auto-edit` |
+| OpenCode    | `opencode` | `opencode run --format json ...`              | `--agent plan` / `build`          |
 | Local       | `local`  | this app's own binary as `krang-shell --local-agent` | text only, no tools          |
 
 Each one keeps its session between messages: Claude, Gemini and Qwen Code
-with `--resume`, Codex with `exec resume`.
+with `--resume`, Codex with `exec resume`, Antigravity with
+`--conversation`, OpenCode with `--session`.
 
 A Claude or Codex chat pane picks its model with the model button in its
 footer. Each press moves to the next model in the list, then back to the
@@ -122,6 +154,8 @@ entry records the model it asked for.
 | ----------- | -------------------- | ---------------------------- | --------------------- |
 | Claude Code | `KRANG_CLAUDE_MODELS` | `haiku`, `sonnet`, `opus`    | `--model <name>`      |
 | Codex       | `KRANG_CODEX_MODELS`  | none, so no picker           | `-c model="<name>"`   |
+| Antigravity | `KRANG_ANTIGRAVITY_MODELS` | none, so no picker      | `--model <id>`        |
+| OpenCode    | `KRANG_OPENCODE_MODELS` | none, so no picker         | `--model <provider/model>` |
 
 Each variable takes names separated by commas, such as
 `KRANG_CODEX_MODELS=gpt-a,gpt-b`. A layout sets a chat's starting model
@@ -133,11 +167,54 @@ refuses to run headless in a folder it has not trusted, so until you press
 Trust in the pane it gets no `--skip-trust`, and a run there fails unless
 the folder is already trusted in Gemini itself.
 
+Antigravity is the `agy` command, signed in with `agy login`. The app
+stores no Google credential. Read only is the CLI's `plan` mode: the agent
+may write a plan into its own folder under your home directory, and
+nothing into the project. `agy models` prints the ids
+`KRANG_ANTIGRAVITY_MODELS` takes. It reports tokens and no price, so its
+cost shows as unknown. It gets no `kd` yet: the CLI takes an MCP server
+only from its settings.
+
 Qwen Code is an agent with tools that runs a model on your own Ollama,
 through its OpenAI-style endpoint at `$OLLAMA_HOST/v1`. Install it with
 `npm install -g @qwen-code/qwen-code`. Its turns cost nothing, so the usage
 pane counts them as free. Until you press Trust it runs with `--safe-mode`,
 which keeps the folder's own context files, hooks and MCP servers out.
+Its tokens are counted for each model call, so one reply can add several
+usage lines. An entry under `modelProviders` in `~/.qwen/settings.json`
+whose `id` is the model's name outranks the base URL the app passes, so
+such an entry decides where that model runs.
+
+OpenCode is the `opencode` command. Install it with
+`npm install -g opencode-ai`. The app does not choose its model: OpenCode
+reads its provider and default model from `~/.config/opencode/opencode.json`,
+and `opencode models` prints the names `KRANG_OPENCODE_MODELS` takes. With
+no config it uses its maker's hosted models, so to keep it on this Mac the
+config must name a local provider and enable only that one:
+
+```json
+{
+  "model": "ollama/qwen3.5:9b-q8_0",
+  "enabled_providers": ["ollama"],
+  "share": "disabled",
+  "permission": { "bash": "ask", "webfetch": "ask" },
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://127.0.0.1:11434/v1" },
+      "models": { "qwen3.5:9b-q8_0": {} }
+    }
+  }
+}
+```
+
+Read only is OpenCode's `plan` agent and edit is its `build` agent. `build`
+follows the `permission` rules in that config, and with none it runs shell
+commands unasked. The app never passes `--auto`. OpenCode prints tokens for
+each model call, so one reply can add several usage lines. It gets no `kd`
+yet: it takes an MCP server only from its config. It reads a folder's own
+`opencode.json` and has no flag to leave it out, so the Trust button does
+nothing for it.
 
 Local sends the conversation to Ollama's `/api/chat` with streaming on,
 over plain http with no extra dependency. It costs nothing, and the pane
@@ -151,7 +228,7 @@ model. See [how to import a downloaded GGUF](docs/local-model-setup.md).
 | `OLLAMA_HOST`       | Where Ollama listens, `host:port` or `http://host:port` | `http://127.0.0.1:11434` |
 | `KRANG_LOCAL_MODEL` | The Ollama model the Local agent uses         | `qwen3.5:9b-q8_0`        |
 | `KRANG_QWEN_MODEL`  | The Ollama model Qwen Code uses               | `qwen3.6:35b-a3b-coding-mxfp8` |
-| `KRANG_CLAUDE_BIN`, `KRANG_CODEX_BIN`, `KRANG_GEMINI_BIN`, `KRANG_QWEN_BIN`, `KRANG_LOCAL_BIN` | Another program to run as that agent, such as the fake agent | the first match on the PATH, or this app for Local |
+| `KRANG_CLAUDE_BIN`, `KRANG_CODEX_BIN`, `KRANG_GEMINI_BIN`, `KRANG_ANTIGRAVITY_BIN`, `KRANG_QWEN_BIN`, `KRANG_OPENCODE_BIN`, `KRANG_LOCAL_BIN` | Another program to run as that agent, such as the fake agent | the first match on the PATH, or this app for Local |
 
 A thinking model such as the default thinks before it writes, and the pane
 shows only the answer, so the first words can take a while.
@@ -169,6 +246,57 @@ The fake agent streams a Markdown reply with a tool call, cost and tokens. A
 message containing `slow` streams for ten seconds (try Stop), `error` fails
 with an error result, and `crash` exits with a message on standard error.
 
+### Notifications
+
+`src/shell/notify.rs` decides when the end of a turn is worth a macOS
+notification, and posts it. The chat pane does not call it yet.
+
+A note goes out only when the person is not looking at that chat: another
+app has the keyboard, or the chat is in another tab. A finished turn must
+also have taken 10 seconds or more. A failed turn, or an agent that waits
+on the person, always counts. The words are the chat's title, the agent
+and the outcome, such as "Codex finished in demo-api" or "Claude Code
+failed: usage limit". The reply and the agent's own error text never go
+into a note, so nothing private reaches a lock screen.
+
+```toml
+# settings.toml, in the state folder
+[notifications]
+enabled = true
+after_seconds = 10
+```
+
+The app bundle posts through the system's notification centre, under its
+own name. `scripts/bundle-macos.sh` signs the bundle for this Mac only,
+because macOS refuses to let an unsigned bundle ask. The first note makes
+macOS ask once whether Krang Shell may send notifications: click Allow. If
+that question is missed, turn them on under System Settings, Notifications,
+Krang Shell. A "no" there is respected. A binary run without a bundle, as
+`cargo run` does, posts through `osascript`, which macOS shows as coming
+from Script Editor. `KRANG_QUIET=1`, a self-test and a test run post nothing.
+
+### Attaching files and pictures
+
+`src/chat/attach.rs` turns files into what each agent takes. The message
+box does not call it yet.
+
+| Agent | A text file | A picture |
+| --- | --- | --- |
+| Claude Code | Its path, listed above the prompt | The same: it reads the picture itself |
+| Codex | Its path, listed above the prompt | `--image <file>` |
+| Antigravity | Its path, listed above the prompt | The same |
+| Qwen Code (local) | Its path (not seen to work: no reply in two tries) | Refused, with the reason |
+| Gemini | Its path (not tried: not installed here) | Refused |
+| Local (text only) | Its words, put in the prompt | Refused |
+
+A picture is told by its first bytes, not its name: PNG, JPEG, GIF or
+WebP, up to 10 MB. A text file may be up to 1 MB. `@src/main.rs` in a
+draft names a file in the chat's folder, and `@"my notes.txt"` one with a
+space. A mention never reaches outside that folder, by `..`, a full path
+or a link. A pasted picture is kept under `attachments` in the state
+folder, named from its bytes. A chat marked local only refuses to send
+anything to an agent that is not a model on this Mac.
+
 ### Where things are kept
 
 The workspace (tabs and their names, panes, each pane's directory, note,
@@ -180,8 +308,76 @@ with `--layout` does not save, as in the current app.
 
 Layouts saved from the app go in the `layouts` folder beside that file.
 
+### Chat history
+
+Each conversation is kept in a file of its own, `chats/<id>.json` in the
+same folder, so a chat can be found again after its pane is closed. The
+file holds the title, agent, model, folder, project, permission and the
+whole transcript. `chats/index.json` holds everything but the transcripts,
+so the list opens without reading every file. The app builds that index
+again from the files when it is missing or out of date, and a file it
+cannot read is left out of the list and not touched.
+
+| What happens | What is kept |
+| --- | --- |
+| A chat in which nothing was said | Nothing |
+| A chat closed in the middle of a reply | The part that had arrived, marked stopped |
+| A chat opened on a sensitive issue | A `local_only` mark, so reopening it stays on a model that runs on this Mac |
+| Delete | The file moves to `chats/trash`. Nothing is removed until the trash is emptied |
+
+The files are plain JSON and are not encrypted. The storage is in
+`src/shell/history.rs`. Showing the list in the window is not built yet.
+
 A new editor pane opens the folder in `KRANG_VAULT`, or else the folder the
 app was started in.
+
+## Projects
+
+A project is a folder you work in. The rail lists each project with its
+tabs under it, then the tabs that belong to no project.
+
+| To | Do this |
+| -- | ------- |
+| Open a project | Press Cmd+Shift+O, or the **Open project** button. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click its name in the rail. A project with no tab gets one, with a chat in the project's folder. |
+| Keep a project listed | Click its star. Favourites come first, by name. |
+
+- The list offers the projects you have opened, then every git repository
+  directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
+  folders to look in.
+- A new tab or pane in a project starts in the project's folder.
+- The rail shows every project that has a tab, every favourite, and the
+  five opened most recently.
+- Opening a project closes nothing. The projects are kept in
+  `projects.json` beside the saved workspace, and each tab keeps its
+  project across a restart.
+
+## Worktrees
+
+A worktree is a second working folder of one git repository, on its own
+branch. Each agent session that may edit files is meant to get one, so two
+sessions never edit the same files. `src/shell/worktree.rs` plans, makes,
+lists, checks and removes them. The window does not call it yet.
+
+| Project folder | A session's worktree goes in |
+| -- | ------- |
+| `~/src/demo/main`, with `worktrees` beside it or nothing else in `demo` | `~/src/demo/worktrees/<task>` |
+| Anything else, such as a flat `~/src/demo` | `~/.krang-worktrees/demo/<task>` |
+
+- `KRANG_WORKTREE_ROOT=/work/trees` moves the second place. So does
+  `root = "/work/trees"` under `[worktrees]` in `settings.toml`. The
+  variable wins.
+- The branch is `feat/<issue id>-<title>` in lower case, at most 50
+  characters, such as `feat/cte-123-short-title`. A taken name gets `-2`.
+- The branch starts from the remote's default branch (`origin/HEAD`), or
+  else from the branch the project is on. No branch name is assumed.
+- A worktree is removed only when it has no changed file, no new file and
+  no commit that is neither on a remote nor merged. There is no way to
+  force it. Ignored files, such as build output, do not stop a removal and
+  go with the folder. The branch is always kept.
+
+`docs/worktree-layout.md` compares the layouts and says how to move an
+existing flat checkout to `<project>/main`. The app never moves one.
 
 ## Tabs
 
@@ -204,7 +400,9 @@ Cmd is the Super key on Linux.
 
 | Keys                     | Action                                         |
 | ------------------------ | ---------------------------------------------- |
-| Cmd+T                    | New tab                                        |
+| Cmd+N                    | New tab with a chat on the first installed agent |
+| Cmd+T                    | New tab with a terminal                        |
+| Cmd+Shift+O              | Open a project                                 |
 | Cmd+D, Cmd+Shift+D       | Split right, split down (a new terminal)       |
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
@@ -258,6 +456,100 @@ A folder as a tree. Add one from the palette (**Add a files pane**), with
 - The pane reads its folder again when it gets the keyboard, on Cmd+R, and
   with its **Refresh** button. It does not watch the disk: see RESULTS.md.
 
+## The work pane
+
+A project's issues from Krang Work, the issue tracker. Add one from the
+palette (**Add a work pane**) or with `type = "work"` in a layout.
+
+- The pane runs `krang issue ls --json` off the window's thread and reads
+  the answer. It never opens the tracker's files and never writes to it.
+  `KRANG_WORK_BIN` names another program, such as `scripts/fake-krang`,
+  which prints made-up issues.
+- Issues sit under four headings: **In progress** (who has it), **In
+  review**, **Ready to start** and **Waiting**. A project folder `tonnta`
+  shows the tracker's `tonnta` and `tonnta-expo-launch`. **Every project**
+  shows all of them.
+- Click an issue for its description, what it is done by, the evidence a
+  worker submitted, its pull requests and its handoff.
+- An issue that is approved, unclaimed and not waiting on an open issue
+  has a **Start with ...** button per installed agent. It opens a chat
+  beside the pane with the issue typed in and not sent. The chat is read
+  only until you change that, and you press Send.
+- A sensitive issue is offered only to an agent whose model runs on this
+  Mac, and its chat cannot switch to a hosted agent. An issue with no
+  sensitivity set counts as sensitive. Local always counts. Qwen Code
+  counts while `OLLAMA_HOST` is on this Mac and `~/.qwen/settings.json` has
+  no `modelProviders` entry that sends its model elsewhere. OpenCode counts
+  only while its global `opencode.json` enables just providers whose
+  `baseURL` is `localhost`, `127.0.0.1` or `::1`. A config the app cannot
+  read counts as hosted. A project's own `opencode.json` is not checked.
+- The app cannot approve an issue or accept its result. The pane shows the
+  command for each: `krang issue approve` and `krang issue review`.
+- The list is read again when a chat reply ends and on **Refresh**.
+
+## Checking the look
+
+Four layers check the window. Each catches what the one before cannot.
+
+| Layer | Run it with | What it catches | What it cannot |
+| --- | --- | --- | --- |
+| Unit tests | `cargo test` | Rules with no window: parsing, sorting, which agents an issue may go to | Whether anything is on screen |
+| Simulator tests | `cargo test` | A pane laid out with no window: a text is there, a click on it sends the right message, the pane then shows the right thing | Colours, overlap, and panes that need the app running: chat, terminal, web |
+| Self-test scenarios | `KRANG_SELFTEST=<name>` on the app | The real window from start to exit: what a restart brings back, and times | What the window looks like |
+| Visual check | `scripts/visual-check.sh` | What the real window draws, in dark and light, wide and narrow | Typed text in a message box, web views, and it needs a GUI session |
+
+The simulator tests use iced's own test crate, `iced_test`, as a
+dev-dependency. They live beside the code in `src/app/work.rs` and
+`src/app/usage.rs`, find a widget by its exact words and click its middle.
+Two more are marked `#[ignore]` and run only when asked:
+
+- `KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored whole_window` builds
+  the real window state, lays the whole window out and clicks a button in
+  the rail. It opens the `kd` socket, so it must not run on your own state
+  folder.
+- `cargo test -- --ignored kept_picture` compares the work pane with the
+  pictures in `tests/snapshots`, pixel for pixel. A picture is only right
+  for the renderer and fonts that drew it, so this is not run in CI.
+
+`scripts/visual-check.sh` draws nine screens in dark and light with made-up
+data and compares each with the picture kept in `tests/visual`. The app
+draws its own window to a file, so the check needs a GUI session and no
+screen recording permission.
+
+- A scene fails when more than 0.05% of its pixels change by more than a
+  small step. `KRANG_VISUAL_LIMIT` sets another share. Its new picture
+  stays in `target/visual`.
+- After a change you meant, run `scripts/visual-check.sh --update`, look at
+  the pictures, and commit them with the change.
+- Scenes: an empty chat, a chat with a reply, code and a failure, the
+  palette, the work pane, an open issue, a chat started from an issue, the
+  chat and the open issue again in a window 820 points wide, and three
+  projects in the rail.
+- Typed text in a message box is not in the app's own picture, so the
+  check does not cover it.
+- Keep the pointer off the window while it runs: a row under the pointer
+  is drawn as hovered. The text cursor blinks, and can change 22 pixels of
+  a chat scene. That is under the limit.
+
+## Opening a file from a terminal or a chat
+
+Hold Cmd and click a file path in a terminal, such as `src/main.rs:12` in a
+compiler error. A link to a file in a chat reply opens the same way with a
+plain click.
+
+| What the path is | Where it opens |
+| --- | --- |
+| A Markdown file | The editor pane, showing the note as it reads |
+| Code or other text | The editor pane |
+| A folder | A files pane beside |
+| A picture | The system's viewer |
+| Anything else | Shown in the Finder, never run |
+
+- A path is read against the pane's folder, then the home folder for `~/`.
+- A path that names no file opens nothing and says so.
+- A path that wraps onto a second terminal row is not joined.
+- The editor does not jump to the line number yet.
+
 ## The usage pane
 
 Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
@@ -284,7 +576,7 @@ always matches the app.
 | `kd view <path> [--down]` | Opens a file in an editor, or a folder in a files pane | `kd view src/main.rs` |
 | `kd web <url-or-path> [--down]` | Opens a web pane | `kd web http://localhost:3000` |
 | `kd term [dir] [--down] [-- command...]` | Opens a terminal, and types a first command into it | `kd term api -- pnpm dev` |
-| `kd chat [--agent claude\|codex\|gemini\|qwen\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
+| `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
 | `kd mcp` | Serves these commands as MCP tools on standard input and output | `claude mcp add krang -- kd mcp` |
@@ -367,7 +659,7 @@ agent cannot type into a new terminal or start an agent that may edit.
 | Claude Code | no `kd`: plan mode refuses every MCP tool | the four safe tools run unasked |
 | Codex | the four safe tools | the four safe tools run unasked |
 | Qwen Code | the four safe tools, once the folder is trusted | the same |
-| Gemini, Local | no `kd` | no `kd` |
+| Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`
 still need the agent's own approval. A headless agent cannot ask, so they
@@ -439,6 +731,7 @@ mode = "split"              # edit, split or preview
 | `web`      | `url` (URL, `localhost:3000` or a path)     | as in the app                       |
 | `chat`     | `agent`, `directory`, `mode`                | as in the app                       |
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
+| `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
 | `graph`    | `directory`                                 | opens the folder as a vault in an editor pane; there is no graph pane |
 
 Every pane also takes `title` and `is_focused`.

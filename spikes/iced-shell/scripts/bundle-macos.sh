@@ -32,4 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+# Signed for this Mac only, with no identity. macOS lets only a signed
+# bundle ask to send notifications.
+codesign --force --sign - "$app"
 echo "$app"

@@ -49,6 +49,8 @@ pub enum Input {
     Copy,
     Paste(String),
     OpenLink(String),
+    /// A file path under the pointer on a Cmd+click, as the screen has it.
+    OpenPath(crate::shell::paths::Found),
     Focus,
 }
 
@@ -122,6 +124,8 @@ struct State {
     held: Option<MouseButton>,
     pressed_at: (usize, usize),
     scroll_pixels: f32,
+    /// The keys held, for a click: a mouse event does not carry them.
+    keys: keyboard::Modifiers,
 }
 
 impl State {
@@ -228,6 +232,12 @@ impl<Message> TerminalView<'_, Message> {
         let line = ((y / cell.height) as usize).min(self.snapshot.rows.len().saturating_sub(1));
         let right_half = x % cell.width > cell.width / 2.0;
         (line, column, right_half)
+    }
+
+    /// A file path written at a cell. Whether the file exists is for the
+    /// app to say: the view does not know the shell's folder.
+    fn path_at(&self, line: usize, column: usize) -> Option<crate::shell::paths::Found> {
+        crate::shell::paths::at(&self.snapshot.row_text(line), column)
     }
 
     fn report_mouse(
@@ -337,6 +347,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TerminalView<'_, Messag
         let mode = self.snapshot.mode;
         let modifiers = keyboard::Modifiers::default();
         match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(keys)) => {
+                state.keys = *keys;
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
                 text,
@@ -413,6 +426,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TerminalView<'_, Messag
                         let (line, column) = state.pressed_at;
                         if let Some(url) = self.snapshot.link_at(line, column) {
                             shell.publish((self.on_input)(Input::OpenLink(url)));
+                        } else if state.keys.command()
+                            && let Some(found) = self.path_at(line, column)
+                        {
+                            shell.publish((self.on_input)(Input::OpenPath(found)));
                         }
                     }
                 } else if let Some(held) = state.held.take()
@@ -486,7 +503,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TerminalView<'_, Messag
             return mouse::Interaction::Idle;
         }
         let (line, column, _) = self.cell_at(layout.bounds(), cell, position);
-        if self.snapshot.link_at(line, column).is_some() {
+        if self.snapshot.link_at(line, column).is_some()
+            || (state.keys.command() && self.path_at(line, column).is_some())
+        {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::Text

@@ -73,6 +73,14 @@ pub enum PaneKind {
     },
     /// What each agent used, read from the token ledger.
     Usage,
+    /// A project's Krang Work issues.
+    Work {
+        #[serde(default)]
+        directory: Option<String>,
+        /// Show every project's issues, not only this folder's.
+        #[serde(default)]
+        everything: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +130,10 @@ pub struct TabSpec {
     pub focus: Option<usize>,
     #[serde(default)]
     pub maximized: bool,
+    /// The folder of the project the tab belongs to, when it has one. A
+    /// layout file names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,6 +182,10 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             },
         },
         "usage" => PaneKind::Usage,
+        "work" => PaneKind::Work {
+            directory: text(table, "directory"),
+            everything: table.get("everything").and_then(toml::Value::as_bool) == Some(true),
+        },
         "files" => PaneKind::Files {
             directory: text(table, "directory"),
             expanded: Vec::new(),
@@ -334,6 +350,7 @@ pub fn parse_layout(source: &str) -> Result<TabSpec, String> {
         tree,
         focus,
         maximized: false,
+        project: None,
     })
 }
 
@@ -372,6 +389,10 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
             set("directory", directory.as_deref());
         }
         PaneKind::Usage => set("type", Some("usage")),
+        PaneKind::Work { directory, .. } => {
+            set("type", Some("work"));
+            set("directory", directory.as_deref());
+        }
         PaneKind::Chat {
             agent,
             directory,
@@ -547,6 +568,7 @@ pub fn as_layout(tab: &TabSpec) -> TabSpec {
         tree: tree(&tab.tree),
         focus: tab.focus,
         maximized: false,
+        project: None,
     }
 }
 
@@ -761,6 +783,7 @@ mode = "edit"
             },
             focus: Some(1),
             maximized: true,
+            project: None,
         };
         let file = match write_layout(&tab) {
             Ok(file) => file,
