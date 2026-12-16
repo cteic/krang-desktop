@@ -72,13 +72,20 @@ fn reset_of(meter: &Meter) -> Option<u64> {
     stamped.or_else(|| meter.reset_time.as_deref().and_then(instant))
 }
 
+/// The share left, when the agent gave a share: Antigravity what is left,
+/// Codex a percentage used.
+fn left_of(meter: &Meter) -> Option<f64> {
+    let used = meter.used_percent.map(|used| 1.0 - used / 100.0);
+    meter.remaining_fraction.or(used)
+}
+
 fn level_of(meter: &Meter) -> Level {
     let refused = meter
         .status
         .as_deref()
         .map(|status| status.starts_with("rejected") || status.starts_with("blocked"));
     let warned = meter.status.as_deref().map(|status| status != "allowed");
-    match (meter.remaining_fraction, refused, warned) {
+    match (left_of(meter), refused, warned) {
         (Some(left), _, _) if left <= 0.0 => Level::Out,
         (_, Some(true), _) => Level::Out,
         (Some(left), _, _) if left <= NEAR_LEFT => Level::Near,
@@ -91,7 +98,7 @@ fn level_of(meter: &Meter) -> Level {
 /// How tight a limit is among others of the same level: less left, or
 /// more used, sorts later.
 fn tightness(meter: &Meter) -> f64 {
-    match (meter.remaining_fraction, meter.utilization) {
+    match (left_of(meter), meter.utilization) {
         (Some(left), _) => 1.0 - left,
         (None, Some(used)) => used,
         (None, None) => 0.0,
@@ -105,6 +112,9 @@ fn words(meter: &Meter, now: u64) -> String {
     let mut said = vec![names.join(", ").replace('_', " ")];
     if let Some(left) = meter.remaining_fraction {
         said.push(format!("{:.0}% left", left * 100.0));
+    }
+    if let Some(used) = meter.used_percent {
+        said.push(format!("{used:.0}% used"));
     }
     if let Some(used) = meter.utilization {
         said.push(format!("utilization {used}"));
@@ -139,11 +149,8 @@ pub struct Share {
 pub fn share(agent: Agent, readings: &[Reading], now: u64) -> Option<Share> {
     let reading = latest(readings, agent)?;
     let meter = tightest(reading, now)?;
-    let used = match (meter.remaining_fraction, meter.utilization) {
-        (Some(left), _) => 1.0 - left,
-        (None, Some(used)) => used,
-        (None, None) => return None,
-    };
+    // Claude Code's `utilization` has no stated unit, so it is not a share.
+    let used = 1.0 - left_of(meter)?;
     (0.0..=1.0).contains(&used).then(|| Share {
         used,
         level: level_of(meter),
@@ -288,14 +295,14 @@ mod tests {
                 Agent::Claude,
                 60,
                 vec![
-                    meter("five_hour", None, Some(0.25), Some("allowed")),
-                    meter("seven_day", None, Some(0.5), Some("allowed")),
+                    meter("five_hour", Some(0.75), None, Some("allowed")),
+                    meter("seven_day", Some(0.5), None, Some("allowed")),
                 ],
             ),
             read(
                 Agent::Codex,
                 60,
-                vec![meter("weekly", None, None, Some("allowed"))],
+                vec![meter("weekly", None, Some(0.5), Some("allowed"))],
             ),
         ];
         let shown = share(Agent::Claude, &readings, NOW).unwrap();

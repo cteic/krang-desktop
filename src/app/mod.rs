@@ -994,6 +994,18 @@ impl App {
         }
     }
 
+    /// The mark in the Mac's menu bar, with how many chats wait for the
+    /// person. A self-test leaves the menu bar alone.
+    fn show_in_menu_bar(&self) {
+        use crate::chat::state::State;
+        if !self.persist || notify::quiet() {
+            return;
+        }
+        let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
+        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count();
+        crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
+    }
+
     fn settings_facts(&self) -> settings::Facts {
         settings::Facts {
             look_fixed: Mode::from_env().is_some(),
@@ -1039,7 +1051,10 @@ impl App {
                 self.choose(|prefs| prefs.outside_usage = count);
                 return self.read_glance();
             }
-            Set::MenuBar(on) => self.choose(|prefs| prefs.menu_bar = on),
+            Set::MenuBar(on) => {
+                self.choose(|prefs| prefs.menu_bar = on);
+                self.show_in_menu_bar();
+            }
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
                     reveal(&dir.join(crate::chat::harness::SETTINGS_FILE));
@@ -1108,7 +1123,9 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let covered = self.palette.is_some() || self.switcher.is_some() || self.breaks.blocking();
+        let drawer = self.bar.drawer.is_some() && self.width < measure::NARROW;
+        let covered =
+            self.palette.is_some() || self.switcher.is_some() || drawer || self.breaks.blocking();
         let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
@@ -2753,6 +2770,7 @@ impl App {
         }
         self.note_running();
         self.live = self.sessions();
+        self.show_in_menu_bar();
         task
     }
 

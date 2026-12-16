@@ -4,6 +4,7 @@ pub mod history;
 pub mod jsonl;
 pub mod layout;
 pub mod ledger;
+pub mod menu_bar;
 pub mod notify;
 pub mod only;
 pub mod paths;
