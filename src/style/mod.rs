@@ -154,6 +154,8 @@ pub mod measure {
     pub const BLOCK: f32 = 18.0;
     /// The column of hour names beside the timeline.
     pub const HOUR_NAME: f32 = 44.0;
+    /// The least width that shows a week: seven columns and the hours.
+    pub const WEEK: f32 = 720.0;
     /// The widest a column of prose gets.
     pub const READING: f32 = 660.0;
     /// The widest box the person's own message takes in that column.
