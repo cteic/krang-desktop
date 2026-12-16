@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use super::Agent;
 
 mod secret;
+mod source;
 
 pub use secret::{HIDDEN, Secret, scrub};
+pub use source::{KEY_SOURCES, Verdict, judge, key_source};
 
 /// How an agent's turns are paid for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
