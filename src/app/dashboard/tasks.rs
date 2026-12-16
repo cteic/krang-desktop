@@ -116,6 +116,10 @@ impl DashboardPane {
         } else if self.issues.value.is_none() {
             page = page.push(label("Reading the issues...").style(style::muted));
         }
+        if let Some(error) = &self.unkept {
+            let words = format!("The choice about sensitive titles was not kept: {error}.");
+            page = page.push(label(words).style(style::bad));
+        }
         if self.issues.value.is_some() {
             page = page.push(self.together(id, &rows));
             page = page.push(self.list(id, rows, projects, tight));

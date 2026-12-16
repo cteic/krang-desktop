@@ -169,3 +169,29 @@ fn a_tracker_that_fails_says_so_and_the_last_list_stays() {
     assert!(shows(&pane, "Document the import format"));
     assert_eq!(pane.status_note(), "Failed");
 }
+
+#[test]
+fn the_choice_to_show_sensitive_titles_is_remembered_and_starts_off() {
+    let dir = std::env::temp_dir().join(format!("krang-sensitive-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = || pane_of(work::parse(LISTING).unwrap_or_default(), Some(dir.clone()));
+    let title = "Reconcile the payroll export";
+    let mut first = open();
+    send(&mut first, DashboardMessage::Filter(Filter::All));
+    assert!(!shows(&first, title));
+    let mut other = open();
+    click(&mut first, 1200.0, "Show sensitive titles");
+    assert!(shows(&first, title) && open().reveal);
+    // A dashboard that was open all along follows when it reads again.
+    send(&mut other, DashboardMessage::Refresh);
+    assert!(other.reveal);
+    click(&mut first, 1200.0, "Show sensitive titles");
+    assert!(!shows(&first, title) && !open().reveal);
+    // A folder that cannot be written to: the choice holds, and it says so.
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "a file").unwrap();
+    click(&mut first, 1200.0, "Show sensitive titles");
+    send(&mut first, DashboardMessage::Refresh);
+    assert!(first.reveal && first.unkept.is_some());
+    let _ = std::fs::remove_file(&dir);
+}

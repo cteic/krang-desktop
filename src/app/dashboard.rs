@@ -7,7 +7,7 @@
 //! a narrow pane one of the two is shown at a time.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use iced::{Alignment, Element, Length, Padding, Size, Task};
 
 use crate::chat::state::State;
 use crate::shell::ledger::{self, Entry};
+use crate::shell::prefs::{self, Prefs};
 use crate::shell::projects::Projects;
 use crate::style::{self, measure, size, space};
 use crate::work::briefing::{self, Clock, Today};
@@ -118,8 +119,11 @@ pub struct DashboardPane {
     issues: Part<Vec<Issue>>,
     desk: Desk,
     today: Option<Today>,
-    /// Show sensitive titles. Off at start, and not saved.
+    /// Show sensitive titles. Off until the person asks, then kept in
+    /// their preferences.
     reveal: bool,
+    /// Why that choice could not be kept, if it could not.
+    unkept: Option<String>,
     filter: Filter,
     scope: Scope,
     /// The groups that show every issue they have.
@@ -164,6 +168,11 @@ fn heading<'a>(name: &'a str, count: Option<usize>) -> Element<'a, Message> {
     line.into()
 }
 
+/// What the person last chose about sensitive titles.
+fn shows_sensitive(state_dir: Option<&Path>) -> bool {
+    state_dir.is_some_and(|dir| Prefs::load(dir).show_sensitive)
+}
+
 impl DashboardPane {
     pub fn new(id: u64, state_dir: Option<PathBuf>) -> (Self, Task<Message>) {
         let pane = Self::empty(state_dir);
@@ -180,7 +189,8 @@ impl DashboardPane {
             issues: Part::loading(),
             desk: Desk::default(),
             today: None,
-            reveal: false,
+            reveal: shows_sensitive(state_dir.as_deref()),
+            unkept: None,
             filter: Filter::default(),
             scope: Scope::default(),
             full: BTreeSet::new(),
@@ -195,6 +205,11 @@ impl DashboardPane {
     fn reload(&mut self, id: u64) -> Task<Message> {
         (self.now, self.offset) = wall_clock();
         self.loaded = Instant::now();
+        // Another dashboard, or the settings, may have changed it.
+        if self.state_dir.is_some() && self.unkept.is_none() {
+            self.reveal = shows_sensitive(self.state_dir.as_deref());
+            self.render();
+        }
         self.briefing.loading = true;
         self.issues.loading = true;
         load(id, self.state_dir.clone(), self.desk.version)
@@ -253,6 +268,9 @@ impl DashboardPane {
             }
             DashboardMessage::Sensitive(reveal) => {
                 self.reveal = reveal;
+                let keep = |dir| prefs::change(dir, |prefs| prefs.show_sensitive = reveal);
+                let kept = self.state_dir.as_deref().map(keep);
+                self.unkept = kept.and_then(Result::err).map(|error| error.to_string());
                 self.render();
             }
             DashboardMessage::Filter(filter) => {
