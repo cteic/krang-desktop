@@ -200,6 +200,16 @@ impl Breaks {
         matches!(self.stored.timer.phase, Phase::Break(_))
     }
 
+    /// Whether a break is on, and whether a Pomodoro or deep work block
+    /// runs, for alerts that keep quiet then.
+    pub fn quiet_times(&self) -> (bool, bool) {
+        let focus = matches!(
+            &self.stored.timer.phase,
+            Phase::Running(running) if running.mode != Mode::Stopwatch && running.paused_at.is_none()
+        );
+        (self.on_break(), focus)
+    }
+
     /// Whether the cover is up.
     pub fn blocking(&self) -> bool {
         self.on_break() && self.settings.overlay && !self.aside()

@@ -348,10 +348,7 @@ impl App {
                 .iter()
                 .filter(|tab| !shown && tab.project.as_deref() == Some(path.as_str()))
                 .flat_map(|tab| tab.grid.iter())
-                .filter_map(|(_, id)| match &self.panes.get(id)?.body {
-                    Body::Chat(chat) => Some(chat.state()),
-                    _ => None,
-                }),
+                .filter_map(|(_, id)| self.pane_state(*id)),
         );
         let name = text(registry::name_of(&path))
             .size(size::BODY)
