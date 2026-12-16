@@ -7,6 +7,7 @@ use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
+use crate::chat::guard;
 use crate::chat::local::Installed;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
@@ -489,9 +490,11 @@ impl ChatPane {
             true => crate::chat::harness::runs_on_this_machine(self.agent),
             false => self.agent.runs_locally(),
         };
+        let mut given: Vec<PathBuf> = Vec::new();
         let attached = self
             .attachments(&prompt, folder.as_deref())
             .and_then(|files| {
+                given.extend(files.iter().map(|file| file.path.clone()));
                 let folder = folder.as_deref();
                 attach::apply(
                     self.agent,
@@ -511,6 +514,9 @@ impl ChatPane {
                 return;
             }
         };
+        if self.mode == Mode::ReadOnly {
+            args = guard::confine(self.agent, args, &self.place(folder, given));
+        }
         // An agent that takes the prompt as an argument gets nothing typed
         // on standard input.
         let typed = match self.agent.prompt_arg(&prompt) {
@@ -543,6 +549,20 @@ impl ChatPane {
             Err(error) => self.transcript.start_failed(error),
         }
         self.refresh();
+    }
+
+    /// What a read-only turn may read.
+    fn place(&self, folder: Option<PathBuf>, attached: Vec<PathBuf>) -> guard::Place {
+        let home = dirs::home_dir().unwrap_or_default();
+        let inherited = std::env::var("PATH").ok();
+        let path = runner::agent_path(Some(&home), inherited.as_deref());
+        guard::Place {
+            program: runner::find_agent(self.agent, &path),
+            home: std::fs::canonicalize(&home).unwrap_or(home),
+            folder,
+            attached,
+            trusted: self.trusted,
+        }
     }
 
     /// The process group of the agent now running.
@@ -717,6 +737,9 @@ impl ChatPane {
                 "It plans before it acts and asks before changing this folder. It may write a plan file of its own."
             }
             (false, _) => "It answers in text and cannot touch your files.",
+            (true, Mode::ReadOnly) if matches!(self.agent, Agent::Claude | Agent::Codex) => {
+                "It can read this folder and no other. It cannot change anything yet."
+            }
             (true, Mode::ReadOnly) => "It can read this folder. It cannot change anything yet.",
             (true, Mode::Edit) => "It can read and edit files in this folder.",
         };

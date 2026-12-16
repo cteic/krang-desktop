@@ -529,7 +529,7 @@ impl App {
             },
             NewPane::Chat(agent) => PaneKind::Chat {
                 agent,
-                directory: directory.map(|dir| dir.to_string_lossy().into_owned()),
+                directory: self.chat_folder(directory),
                 mode: crate::chat::Mode::ReadOnly,
                 trusted: false,
                 transcript: Default::default(),
@@ -539,6 +539,16 @@ impl App {
             },
         };
         PaneSpec { title: None, kind }
+    }
+
+    /// Where a new chat works: the folder it was opened from, or a folder
+    /// of its own when that is the home folder, which holds everything.
+    fn chat_folder(&self, directory: Option<PathBuf>) -> Option<String> {
+        let home = dirs::home_dir();
+        directory
+            .filter(|dir| Some(dir) != home.as_ref())
+            .or_else(|| crate::chat::guard::loose_folder(self.state_dir.as_deref()?).ok())
+            .map(|dir| dir.to_string_lossy().into_owned())
     }
 
     fn pane_directory(&self, id: u64) -> Option<PathBuf> {
