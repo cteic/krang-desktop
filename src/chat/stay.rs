@@ -252,6 +252,7 @@ mod tests {
     fn endpoints(host: Option<&str>, qwen: &str, opencode: Option<&str>) -> Endpoints {
         Endpoints {
             ollama_host: host.map(String::from),
+            local_overridden: false,
             qwen_model: String::from(qwen),
             qwen_settings: None,
             opencode_config: opencode.map(String::from),
