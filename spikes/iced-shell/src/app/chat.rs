@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use iced::widget::{Space, button, column, container, markdown, row, text, text_editor};
 use iced::{Element, Length, Padding};
 
-use crate::chat::event::{AgentEvent, Usage};
+use crate::chat::event::{AgentEvent, Outcome, Usage};
+use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
 use crate::chat::transcript::{Item, Status, Transcript};
 use crate::chat::{Agent, KdLink, Mode, RunRequest};
@@ -13,7 +14,10 @@ use crate::shell::layout::expand_home;
 use crate::shell::ledger;
 use crate::style::{self, Step, measure, size, space};
 
+use super::tool::ToolCall;
 use super::{Message, scroll};
+
+mod asking;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -31,6 +35,12 @@ pub enum ChatMessage {
     Copy(String),
     /// Send the last message again, after a failed or stopped turn.
     Retry,
+    /// The person's answer to the permission request on show. The number
+    /// is the request the buttons were drawn for.
+    Permit {
+        number: u64,
+        allow: bool,
+    },
 }
 
 struct Run {
@@ -61,6 +71,9 @@ pub struct ChatPane {
     /// Parsed Markdown for each transcript item that is a message, kept in
     /// step with the transcript so a frame never parses anything.
     rendered: Vec<Option<(usize, markdown::Content)>>,
+    /// What the agent has asked to do and the person has not answered.
+    /// Never saved: a request does not outlive its turn.
+    permits: Queue<ToolCall>,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -108,6 +121,7 @@ impl ChatPane {
             draft: text_editor::Content::new(),
             run: None,
             rendered: Vec::new(),
+            permits: Queue::default(),
         };
         pane.refresh();
         pane
@@ -276,6 +290,7 @@ impl ChatPane {
     }
 
     pub fn stop(&mut self) {
+        self.refuse_waiting(permit::STOPPED);
         if let Some(run) = self.run.take() {
             runner::stop_group(run.group);
             self.transcript.stop();
@@ -306,6 +321,7 @@ impl ChatPane {
                         self.transcript.apply(refusal);
                     }
                 }
+                self.refuse_waiting(permit::ENDED);
                 self.transcript.exit(code, &stderr);
                 self.run = None;
                 true
@@ -335,6 +351,9 @@ impl ChatPane {
     /// What the agent is doing, for the rail: running, or failed last
     /// turn. None when it is waiting for the person.
     pub fn activity(&self) -> Option<Step> {
+        if self.needs_person() {
+            return Some(Step::Waiting);
+        }
         match (self.transcript.status, self.run.is_some()) {
             (_, true) => Some(Step::Running),
             (Status::Error, _) => Some(Step::Failed),
@@ -344,6 +363,7 @@ impl ChatPane {
 
     pub fn status_note(&self) -> String {
         let state = match (self.transcript.status, self.run.is_some()) {
+            _ if self.needs_person() => "Needs you",
             (_, true) => "Running",
             (Status::Error, _) => "Failed",
             _ => "Ready",
@@ -475,14 +495,22 @@ impl ChatPane {
                 outcome,
                 ..
             } => step(
-                Step::Failed,
+                match outcome {
+                    Outcome::Denied => Step::Failed,
+                    Outcome::Allowed => Step::Done,
+                },
                 row![
                     text(match outcome {
-                        crate::chat::event::Outcome::Denied => "Not allowed",
-                        crate::chat::event::Outcome::Allowed => "Allowed",
+                        Outcome::Denied => "Not allowed",
+                        Outcome::Allowed => "Allowed",
                     })
                     .size(size::LABEL)
-                    .font(style::ui_strong()),
+                    .font(style::ui_strong())
+                    .style(|theme| match outcome {
+                        Outcome::Denied => style::bad(theme),
+                        Outcome::Allowed => text::Style::default(),
+                    })
+                    .wrapping(text::Wrapping::None),
                     text(format!("{tool} {target}"))
                         .size(size::MONO)
                         .font(style::mono())
@@ -684,6 +712,7 @@ impl ChatPane {
         if !self.available.contains(&self.agent) {
             foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
         }
+        foot = foot.extend(self.permit_view());
         let total = usage_line(&self.transcript.total);
         foot = foot.push(self.composer(id, focused)).push(
             container(

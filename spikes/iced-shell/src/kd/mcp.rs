@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::cli::{self, Caller, Parsed};
 use super::client;
-use super::protocol::{Command, Request, Response, VERSION};
+use super::protocol::{Command, Request, Response, VERSION, Verdict};
 
 /// The protocol versions this server speaks, newest first.
 pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -89,6 +89,9 @@ where
             .get("arguments")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
+        if name == PERMIT_TOOL {
+            return Ok(self.permit(arguments));
+        }
         let send = match &mut self.send {
             Ok(send) => send,
             Err(error) => return Ok(tool_result(error.clone(), true)),
@@ -111,6 +114,45 @@ where
             ),
             Err(error) => tool_result(error, true),
         })
+    }
+}
+
+impl<F> Server<F>
+where
+    F: FnMut(Command) -> Result<Response, String>,
+{
+    /// Asks the app whether a tool call may run, and waits for the person.
+    /// Whatever goes wrong on the way is a no.
+    fn permit(&mut self, arguments: &Map<String, Value>) -> Value {
+        let input = arguments.get("input").cloned().unwrap_or_else(|| json!({}));
+        let word = |key: &str| arguments.get(key).and_then(Value::as_str);
+        let verdict = match (word("tool_name"), &mut self.send) {
+            (None, _) => Verdict::deny("The request named no tool, so it was not shown."),
+            (_, Err(error)) => Verdict::Deny(error.clone()),
+            (Some(tool), Ok(send)) => {
+                let asked = send(Command::Permit {
+                    tool: tool.to_string(),
+                    input: input.clone(),
+                    id: word("tool_use_id").unwrap_or_default().to_string(),
+                });
+                match asked {
+                    Ok(response) => Verdict::read(&response),
+                    Err(error) => {
+                        Verdict::Deny(format!("The request did not reach the person: {error}"))
+                    }
+                }
+            }
+        };
+        tool_result(permit_reply(&verdict, input).to_string(), false)
+    }
+}
+
+/// What Claude Code's permission check reads: allow with the input as it
+/// came, or deny with a message for the model. The input is never changed.
+pub fn permit_reply(verdict: &Verdict, input: Value) -> Value {
+    match verdict {
+        Verdict::Allow => json!({ "behavior": "allow", "updatedInput": input }),
+        Verdict::Deny(why) => json!({ "behavior": "deny", "message": why }),
     }
 }
 
@@ -145,7 +187,11 @@ struct Tool {
     description: &'static str,
 }
 
-const TOOLS: [Tool; 6] = [
+/// The tool Claude Code's permission check calls. An agent's allowed tools
+/// never include it.
+pub const PERMIT_TOOL: &str = "kd_permit";
+
+const TOOLS: [Tool; 7] = [
     Tool {
         name: "kd_view",
         description: "Krang Shell pane tool: opens a file in an editor pane, or a folder in a files pane, beside the calling pane.",
@@ -169,6 +215,10 @@ const TOOLS: [Tool; 6] = [
     Tool {
         name: "kd_panes",
         description: "Krang Shell pane tool: lists the window's tabs and panes as JSON.",
+    },
+    Tool {
+        name: PERMIT_TOOL,
+        description: "Krang Shell pane tool: asks the person at the chat pane whether one tool call may run. The permission check calls it. Calling it yourself grants nothing.",
     },
 ];
 
@@ -218,13 +268,22 @@ fn schema(name: &str) -> Value {
             }),
             vec![],
         ),
+        PERMIT_TOOL => (
+            json!({
+                "tool_name": { "type": "string", "description": "The tool that wants to run." },
+                "input": { "type": "object", "description": "The tool call's input, shown to the person as it is." },
+                "tool_use_id": { "type": "string", "description": "The tool call's id." },
+            }),
+            vec!["tool_name", "input"],
+        ),
         _ => (json!({}), vec![]),
     };
     json!({
         "type": "object",
         "properties": properties,
         "required": required,
-        "additionalProperties": false,
+        // The permission check may send fields this version does not know.
+        "additionalProperties": name == PERMIT_TOOL,
     })
 }
 
@@ -464,7 +523,13 @@ mod tests {
         assert_eq!(
             names,
             [
-                "kd_view", "kd_web", "kd_term", "kd_chat", "kd_title", "kd_panes"
+                "kd_view",
+                "kd_web",
+                "kd_term",
+                "kd_chat",
+                "kd_title",
+                "kd_panes",
+                "kd_permit"
             ]
         );
         for tool in &tools {
@@ -567,10 +632,80 @@ mod tests {
         );
     }
 
+    fn permit_call(server: &mut Server<impl FnMut(Command) -> Result<Response, String>>) -> Value {
+        let arguments = json!({
+            "tool_name": "Bash",
+            "input": { "command": "rm -rf build", "description": "Clean" },
+            "tool_use_id": "toolu_01",
+        });
+        let answer = server.handle(&call_line("kd_permit", arguments));
+        let result = answer.map(|answer| answer["result"].clone());
+        assert_eq!(
+            result.as_ref().map(|result| &result["isError"]),
+            Some(&json!(false))
+        );
+        result
+            .and_then(|result| result["content"][0]["text"].as_str().map(String::from))
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_permit_call_asks_the_app_and_returns_the_input_unchanged() {
+        let (mut server, sent) = fake(Verdict::Allow.response());
+        assert_eq!(
+            permit_call(&mut server),
+            json!({
+                "behavior": "allow",
+                "updatedInput": { "command": "rm -rf build", "description": "Clean" },
+            })
+        );
+        assert_eq!(
+            *sent.borrow(),
+            [Command::Permit {
+                tool: String::from("Bash"),
+                input: json!({ "command": "rm -rf build", "description": "Clean" }),
+                id: String::from("toolu_01"),
+            }]
+        );
+    }
+
+    #[test]
+    fn anything_but_the_apps_yes_is_a_deny() {
+        let said_no = Verdict::deny("The person said no.").response();
+        let (mut server, _) = fake(said_no);
+        assert_eq!(
+            permit_call(&mut server),
+            json!({ "behavior": "deny", "message": "The person said no." })
+        );
+        // An answer to some other command, a refusal and a lost socket.
+        for response in [
+            Response::done(),
+            Response::err("busy"),
+            Response::data(json!({ "tabs": [] })),
+        ] {
+            let (mut server, _) = fake(response);
+            assert_eq!(permit_call(&mut server)["behavior"], json!("deny"));
+        }
+        let lost = |_: Command| Err::<Response, String>(String::from("the app closed"));
+        let mut server = Server::new(Ok(lost), PathBuf::from("/work/demo"));
+        assert_eq!(permit_call(&mut server)["behavior"], json!("deny"));
+        assert_eq!(permit_call(&mut outside())["behavior"], json!("deny"));
+        // A call that names no tool is never shown, so it is never allowed.
+        let (mut server, sent) = fake(Verdict::Allow.response());
+        let answer = server.handle(&call_line("kd_permit", json!({ "input": {} })));
+        assert!(answer.is_some_and(|answer| {
+            answer["result"]["content"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("\"deny\""))
+        }));
+        assert!(sent.borrow().is_empty());
+    }
+
     #[test]
     fn outside_a_pane_every_tool_call_says_so() {
         let mut server = outside();
-        for tool in tools() {
+        for tool in tools().iter().filter(|tool| tool["name"] != PERMIT_TOOL) {
             let name = tool["name"].as_str().unwrap_or_default();
             let answer = server.handle(&call_line(name, json!({ "path": "a" })));
             let result = answer.map(|answer| answer["result"].clone());

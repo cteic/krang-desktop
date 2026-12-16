@@ -327,6 +327,19 @@ mod tests {
     }
 
     #[test]
+    fn no_kd_command_asks_for_or_answers_a_permission_request() {
+        let cwd = Path::new("/work/demo");
+        for word in ["permit", "allow", "deny", "answer", "approve"] {
+            for rest in [vec![], vec!["allow"], vec!["--allow"], vec!["toolu_01"]] {
+                let mut args = vec![word.to_string()];
+                args.extend(rest.into_iter().map(String::from));
+                assert!(parse(&args, cwd).is_err(), "{args:?}");
+            }
+        }
+        assert!(!USAGE.contains("permit"));
+    }
+
+    #[test]
     fn view_takes_a_path_from_where_kd_runs() {
         assert_eq!(
             sent("view src/main.rs"),

@@ -487,6 +487,44 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The dashboard
+
+One screen for the start of the day, across every project. Add one from
+the palette (**Add a dashboard pane**) or with `type = "dashboard"` in a
+layout. It reads the tracker through the `krang` command and never writes
+to it. `KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and
+made-up issues.
+
+| Part | What it shows | Where it comes from |
+| --- | --- | --- |
+| Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
+| Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
+| In progress | Who has which issue, and the chats running or failed now | The tracker's claims, and the window |
+| Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
+| Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
+| Projects | Favourites, then recent projects, with open issues each | The saved projects |
+
+- The app never approves or accepts. A review or approval row ends in the
+  command you run, such as `krang issue review DEMO-7 --accept`. Click it
+  to copy it.
+- A sensitive issue shows its id and project and the words "Title hidden".
+  **Show sensitive titles** shows them. It is off each time the app starts.
+  An issue with no sensitivity set counts as sensitive.
+- The briefing lists issues too, so any line of it that names a sensitive
+  issue by id or by title is cut down to the id while titles are hidden.
+  The rest of the briefing is your own notes and is shown as written. If
+  the issue list did not load, the briefing is held back until you show
+  sensitive titles.
+- Each part loads on its own. If `krang briefing` fails, the top says so
+  and the lists still load. If the issue list fails, Today and Projects
+  still show.
+- It reads again on **Refresh** and when it is opened. It has no timer of
+  its own.
+- A click on a project goes to that project. **Open work** and **Usage**
+  send a message that the window does not act on yet.
+- `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
+  kept picture shows the same date every day.
+
 ## Checking the look
 
 Four layers check the window. Each catches what the one before cannot.
@@ -512,6 +550,7 @@ Two more are marked `#[ignore]` and run only when asked:
   for the renderer and fonts that drew it, so this is not run in CI.
 
 `scripts/visual-check.sh` draws nine screens in dark and light with made-up
+`scripts/visual-check.sh` draws seven screens in dark and light with made-up
 data and compares each with the picture kept in `tests/visual`. The app
 draws its own window to a file, so the check needs a GUI session and no
 screen recording permission.
@@ -525,6 +564,10 @@ screen recording permission.
   palette, the work pane, an open issue, a chat started from an issue, the
   chat and the open issue again in a window 820 points wide, and three
   projects in the rail.
+  palette, the work pane, an open issue, a chat started from an issue, and
+  the usage pane at its top, at its subscriptions and at its end.
+  palette, the work pane, an open issue, a chat started from an issue, and
+  the dashboard.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
 - Keep the pointer off the window while it runs: a row under the pointer
@@ -552,15 +595,78 @@ plain click.
 
 ## The usage pane
 
-Each reply a chat pane finishes is written to `ledger.jsonl`, beside the
-saved workspace: the agent, the folder, the tokens in and out, and the cost
-when the agent reports one. The usage pane (Cmd+K, "Add a usage pane") sums
-the ledger by agent for the last 24 hours, the last 7 days and all time, and
-says what share of the tokens went to agents that cost nothing. It reads the
-ledger again whenever a chat reply ends.
+The usage pane (Cmd+K, "Add a usage pane") shows what the agents used and
+what each subscription has left. It shows a figure only when it has a
+source, and names the source beside it:
 
-Codex reports tokens but no price, so its cost shows as unknown and its
-tokens never count as free.
+- **Counted by this app**: turns, days, hours, projects, last use. Each
+  reply a chat pane finishes is one line in `ledger.jsonl`, beside the
+  saved workspace: the agent, the model asked for, the folder, the time.
+- **Printed by a CLI**: tokens in and out, a cost, an allowance. A CLI that
+  prints none gets "none", never a guess.
+- **Typed by you**: plans and prices, in `settings.toml` in the state
+  folder. Every key is optional:
+
+```toml
+[subscriptions.claude]
+plan = "Max"
+monthly = 100.0
+currency = "USD"
+renews_day = 12
+```
+
+What is on the pane, top to bottom:
+
+| Part | What it shows |
+| --- | --- |
+| Window switch | Today, 7 days or 30 days. Each is whole local days ending today |
+| Tiles | Turns, tokens in, tokens out, the cost the CLIs printed, the share that ran on this Mac, the busiest hours |
+| What the numbers show | Observations with the figures they rest on |
+| Tokens per day | 30 days of stacked columns, one colour per agent, with a legend and a table of the chosen days |
+| Subscriptions and allowance | A card per hosted agent: the typed plan, the period's turns, the last turn, the plan price per turn, the printed cost, and each limit the CLI printed |
+| By agent, model, project | A bar and a table row each: tokens, turns, in, out, printed cost |
+| Local and hosted | Two split bars, turns and tokens, with the counts in words |
+
+Three figures need care:
+
+- **Plan price per turn** is your typed monthly price divided by the turns
+  this app counted in the period. Turns run outside this app are not in
+  it.
+- **API-equivalent value** is the sum of the cost Claude Code prints for
+  each turn. It is the CLI's figure for the same work through the API. It
+  is not money paid on a subscription.
+- **Allowance** is shown as printed. Antigravity prints the share left and
+  a reset time. Claude Code prints a `utilization` number with no unit, so
+  the pane shows the number and draws no meter for it. Codex, Gemini and
+  the local agents print none.
+
+"Refresh allowance" runs `agy usage --json` away from the window's thread
+and keeps the reading in `quota-history.jsonl` with the time it was read.
+It spends no model turn. Nothing else on the pane starts a program.
+
+The observations, and when each appears:
+
+| Observation | Appears when |
+| --- | --- |
+| A subscription is idle | A typed plan, and no turn for 14 days |
+| An allowance was left unused | A weekly limit printed half or more left in its last 24 hours, counted over resets in a row. Or every reading for 7 days printed it untouched |
+| Two agents share a project | Two hosted agents each ran 5 turns in one project in 7 days, and one printed 0.7 or more of a weekly limit left |
+| Small turns go to a costly agent | 10 or more turns under 500 tokens, a quarter of that agent's turns in 7 days, and a local model answered turns that small here in 30 days |
+| A limit is hit often | 3 turns ended at a usage limit in 7 days |
+
+No observation names a saving. The only money in one is a plan price you
+typed or a cost a CLI printed, each called what it is.
+
+To see the pane with made-up data:
+
+```sh
+scripts/fake-ledger /tmp/krang-demo
+KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
+  KRANG_ANTIGRAVITY_BIN=scripts/fake-agent target/release/krang-shell
+```
+
+Not wired yet: nothing writes Claude Code's limits or the limit hits while
+a chat runs. `spend::history::record` and `record_hit` are there for it.
 
 ## kd: drive the app from a terminal pane
 
@@ -662,8 +768,9 @@ agent cannot type into a new terminal or start an agent that may edit.
 | Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`
-still need the agent's own approval. A headless agent cannot ask, so they
-are refused, as its own shell commands are. Gemini CLI takes an MCP server
+still need the agent's own approval. Claude Code asks you in the pane, see
+"When an agent asks permission" below. Any other headless agent cannot
+ask, so they are refused, as its own shell commands are. Gemini CLI takes an MCP server
 only from its settings files, so it gets no `kd` yet.
 
 The app sets these in every terminal pane's shell:
@@ -697,6 +804,43 @@ How a request is checked:
 The secret is in the pane's environment, so every program started in that
 pane can read it. That is what lets a script use `kd`. It does not protect
 against a program the person runs in the pane on purpose.
+
+## When an agent asks permission
+
+A Claude Code chat in edit mode edits files in its folder without asking.
+For anything else that edit mode would refuse, such as most shell
+commands, it now asks you. The request appears above the message box:
+
+- the tool's name, and the whole command or path with every other field
+  of the request, never shortened;
+- **Allow once**, which lets that one call run as it is written;
+- **Deny**, which refuses it and tells the agent you said no.
+
+![A chat pane showing a request to run a shell command, with Deny and Allow once](docs/evidence/2026-12-15-permission/request-waiting-dark.png)
+
+Nothing runs while a request waits. The chat's marker in the rail turns
+into a ring and the pane's status reads "Needs you", so a chat in another
+tab shows that it is waiting. If several requests arrive, the pane shows
+one at a time and says how many more wait.
+
+| If you | The answer is |
+| ------ | ------------- |
+| click Allow once | yes, for that one call |
+| click Deny | no |
+| press Stop, close the pane or quit the app | no |
+| do nothing for 25 minutes | no |
+
+There is no "always allow". Each request is asked again, and no setting or
+variable answers for you. A rule that should always hold belongs in Claude
+Code's own settings. Only a click in that pane answers: `kd` has no command
+for it, and another pane or agent cannot answer.
+
+The transcript keeps each answer as a line, "Allowed" or "Not allowed".
+
+Read-only chats and the other agents do not ask yet. For them a call that
+would need a question is refused, and the pane shows "Not allowed".
+[docs/permission-requests.md](docs/permission-requests.md) says how it
+works, what each CLI offers, and what is not known.
 
 ## Layout files
 

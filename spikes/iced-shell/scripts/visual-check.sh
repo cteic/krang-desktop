@@ -59,12 +59,49 @@ id = "work"
 type = "work"
 directory = "$HOME/src/demo-api"
 TOML
+# The dashboard opens from a saved workspace, not a layout file, because
+# only then does the app read the saved projects. The dashboard's date, its turns of today and its projects are fixed, so
+# its picture is the same on every day. The clock is 09:00 UTC on Monday
+# 2 March 2026, and the scene runs in UTC.
+dashboard_now=1772442000
+for theme in dark light; do
+  state="$work/state-dashboard-$theme"
+  mkdir -p "$state"
+  cat > "$state/ledger.jsonl" <<JSON
+{"at":$((dashboard_now - 3600)),"agent":"claude","usage":{"cost_usd":0.21,"input_tokens":18400,"output_tokens":2100}}
+{"at":$((dashboard_now - 1800)),"agent":"codex","usage":{"input_tokens":9200,"output_tokens":800}}
+{"at":$((dashboard_now - 900)),"agent":"local","usage":{"cost_usd":0.0,"input_tokens":16900,"output_tokens":1800}}
+{"at":$((dashboard_now - 600)),"agent":"qwen","usage":{"cost_usd":0.0,"input_tokens":11000,"output_tokens":1300}}
+JSON
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Dashboard","named":true,"tree":{"pane":{"type":"dashboard"}}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
+JSON
+done
+
+cat > "$work/usage.toml" <<TOML
+title = "Usage"
+[[panes]]
+id = "usage"
+type = "usage"
+TOML
+# A made-up ledger, read at a fixed time so its days never move.
+usage="KRANG_USAGE_NOW=1797336000 TZ=UTC"
+for state in usage usage-plans usage-end; do
+  for theme in dark light; do
+    scripts/fake-ledger "$work/state-$state-$theme"
+  done
+done
 
 failed=0
 # scene <name> <layout> <seconds> [NAME=value ...]
 # A layout of "-" starts the app with no layout, on a new state folder. A
 # NAME=value replaces what the scene sets, such as the scenario or the
 # window size.
+# With a workspace saved in the scene's state folder, "-" opens that.
 scene() {
   name=$1 layout=$2 seconds=$3
   shift 3
@@ -115,4 +152,8 @@ scene work-issue-narrow work 2 $narrow KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST
 # a whole second after it opens, so 22 pixels changed from run to run.
 projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HOME/src/tide-times,$HOME/src/ledger-app"
 scene projects - 1 $projects
+scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
+scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
+scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
+scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
 exit $failed

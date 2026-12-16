@@ -32,8 +32,12 @@
 //! `KRANG_SELFTEST_GAP_MS` sets the wait between sends), so a transcript with a tool step, code, a cost and an error is
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
+//! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
-//! and `work-start` also starts a chat on it.
+//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=permit`
+//! waits for the first chat to show a permission request and leaves it on
+//! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
+//! click on that button would. That variable does nothing in a normal run.
 //!
 //! `chat-scroll` opens a chat in a new tab, sends it messages until the
 //! transcript is taller than the pane, and prints how much of it is out of
@@ -657,11 +661,33 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
     match std::env::var("KRANG_SELFTEST_SHOW").as_deref() {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
+        Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
+        Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
         // Opens the newest conversation in the chat history.
         Ok("reopen") => match app.recent.first() {
             Some(entry) => Task::done(Message::Reopen(entry.id.clone())),
             None => Task::none(),
         },
+        Ok("permit") => permit(app, number),
+        // Presses "Refresh allowance" in the first usage pane.
+        // `usage-plans` scrolls the pane down to its subscriptions and
+        // `usage-end` to its end.
+        Ok(show @ ("allowance" | "usage-plans" | "usage-end")) => {
+            match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
+                Some(id) if show == "allowance" => {
+                    let refresh = super::usage::UsageMessage::RefreshAllowance;
+                    Task::done(Message::Usage(id, refresh))
+                }
+                Some(id) => iced::widget::operation::scroll_to(
+                    super::usage::UsagePane::scroll_id(id),
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(if show == "usage-end" { 1e6 } else { 900.0 }),
+                    },
+                ),
+                None => Task::none(),
+            }
+        }
         Ok(show @ ("work" | "work-start")) => {
             let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
                 Body::Work(work) => Some((*id, work.first_ready().cloned())),
@@ -708,6 +734,46 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
     }
 }
 
+/// The answer a self-test gives to a permission request, when it is told
+/// to give one. Without a self-test there is no answer, whatever the
+/// variable says: in a normal run only the person's click answers.
+fn scripted_permit(plan: Option<Plan>, answer: Option<&str>) -> Option<bool> {
+    plan?;
+    match answer? {
+        "allow" => Some(true),
+        "deny" => Some(false),
+        _ => None,
+    }
+}
+
+/// Waits for a chat to show a permission request, then answers it if the
+/// self-test was told to, and waits for the next.
+fn permit(app: &App, number: u32) -> Task<Message> {
+    let again = after(Duration::from_millis(200), Step::Show(number));
+    let asked = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+        Body::Chat(chat) => Some((*id, chat.permit_number()?)),
+        _ => None,
+    });
+    let Some((id, request)) = asked else {
+        return again;
+    };
+    let told = std::env::var("KRANG_SELFTEST_PERMIT").ok();
+    match scripted_permit(Plan::from_env(), told.as_deref()) {
+        Some(allow) => {
+            report("permit_answered", if allow { "allow" } else { "deny" });
+            let answer = ChatMessage::Permit {
+                number: request,
+                allow,
+            };
+            Task::batch([Task::done(Message::Chat(id, answer)), again])
+        }
+        None => {
+            report("permit_waiting", request);
+            Task::none()
+        }
+    }
+}
+
 fn first_files(app: &App) -> Option<u64> {
     find_pane(app, |pane| matches!(pane.body, Body::Files(_)))
 }
@@ -732,6 +798,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
             Body::Work(_) => String::from("work"),
+            Body::Dashboard(_) => String::from("dashboard"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(
@@ -1223,6 +1290,46 @@ fn finish(app: &mut App) -> Task<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_variable_answers_a_permission_request_outside_a_self_test() {
+        // A normal run has no plan, so the variable is never an answer.
+        for told in ["allow", "deny", "yes", "always", ""] {
+            assert_eq!(scripted_permit(None, Some(told)), None);
+        }
+        assert_eq!(scripted_permit(None, None), None);
+        // In a self-test only the two exact words answer.
+        assert_eq!(
+            scripted_permit(Some(Plan::Showcase), Some("allow")),
+            Some(true)
+        );
+        assert_eq!(
+            scripted_permit(Some(Plan::Showcase), Some("deny")),
+            Some(false)
+        );
+        for told in [Some("always"), Some("Allow"), Some(""), None] {
+            assert_eq!(scripted_permit(Some(Plan::Showcase), told), None);
+        }
+        // The plan comes from `KRANG_SELFTEST` alone, and a name that is
+        // not a scenario is no plan.
+        let source = include_str!("selftest.rs");
+        let reads = source
+            .matches("std::env::var(\"KRANG_SELFTEST_PERMIT\")")
+            .count();
+        assert_eq!(reads, 1, "one place reads the variable");
+        let app_sources = [
+            include_str!("mod.rs"),
+            include_str!("chat.rs"),
+            include_str!("tool.rs"),
+            include_str!("../chat/permit.rs"),
+            include_str!("../kd/mcp.rs"),
+            include_str!("../kd/server.rs"),
+            include_str!("../kd/protocol.rs"),
+        ];
+        for source in app_sources {
+            assert!(!source.contains("KRANG_SELFTEST_PERMIT"));
+        }
+    }
 
     #[test]
     fn summary_reports_median_p99_and_max() {

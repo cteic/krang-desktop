@@ -757,3 +757,218 @@ wrong".
   and so whether a project can move Qwen Code's model off this Mac.
 - A project's own `opencode.json` is not read by the local-only check. It
   can change the provider, as the test itself did to reach port 11435.
+## 2026-12-15: answering a permission request in the pane
+
+A Claude Code chat in edit mode now shows what it wants to do with
+**Allow once** and **Deny**, and obeys the answer. The design and the
+rules are in `docs/permission-requests.md`. Pictures are in
+`2026-12-15-permission/`: a request waiting, an allowed one and a denied
+one, all drawn by the app with the fake agent and made-up data.
+
+### Verified, and how
+
+| Fact | How |
+| --- | --- |
+| Allow once is obeyed | Real `claude` 2.1.347 through the built app, in a scratch repo. The prompt asked for a `python3` one-liner that writes a file. The pane showed the request, the answer was allow, and the file was there afterwards |
+| Deny is obeyed | The same run in a second scratch repo with the answer deny. No file. The model wrote that the tool returned "The person said no." |
+| Who answered in those two runs | The self-test, not a hand: `KRANG_SELFTEST=showcase`, `KRANG_SELFTEST_SHOW=permit` and `KRANG_SELFTEST_PERMIT=allow` or `deny` send the same message the button sends |
+| The request reaches the pane through the real `kd mcp` and socket | Both real runs, and the fake agent, which pipes a `kd_permit` call into the `kd` it was given |
+| Claude Code gives up on a silent prompt tool after 1800 s | One real turn against a stand-in tool that slept 2700 s. The stream has the error at 30 minutes and 1 second after the tool call. The late allow ran nothing |
+| An answer after 1500 s, the app's own limit, is still obeyed | A second real turn against the stand-in, sleeping 1500 s and then allowing. The file was written |
+| A second client cannot answer | Test on the real socket loop: four made-up answer commands with either pane's secret are refused, and the first request still waits |
+| Stop, exit, time out and close are each a no | Tests on the pane with a real process group, and on the socket's wait with a 50 ms limit |
+| No variable answers outside a self-test | Test on `scripted_permit`, and a test that only `selftest.rs` names the variable |
+| An older saved transcript loads | Test with a transcript as the build before this one wrote it |
+
+Checks at the last commit: `cargo fmt --check`, `cargo clippy --locked
+--offline --all-targets -- -D warnings`, and `cargo test --locked
+--offline --all-targets`: 257 passed in the library, 12 in
+`tests/local_helper.rs`.
+
+### Seen in the pictures (opinion)
+
+- The request reads clearly: the tool's name, the whole command wrapped
+  in a fixed-width face, then `description:` under it.
+- With an untrusted folder the Trust notice and the request stack as two
+  blocks of the same colour. They are hard to tell apart at a glance.
+- Allow once is the filled button and Deny the outlined one, so the eye
+  lands on Allow. That may be the wrong way round for a safety question.
+- "Allowed" in the transcript repeats the command the Bash step above it
+  already shows.
+- The rail's ring for "needs you" is small. It shows in the picture, but
+  nothing else in the rail changes.
+
+### Got wrong, first try
+
+- The time limit was written as 30 minutes while the measurement was
+  still running. That is exactly when Claude Code gives up, so a click in
+  the last second could have been recorded as allowed and ignored. It is
+  25 minutes now, and a test keeps it under 1800 seconds.
+- The stand-in tool reads one message at a time, so its own log could not
+  show when Claude Code gave up. The times came from the stream.
+- After the pane code moved into `src/app/chat/asking.rs`, two methods
+  the pane calls and one the self-test calls were private to that file.
+- A new test made a channel it never used, and the type could not be
+  worked out.
+- `files::tree::tests::fifty_thousand_entries_are_one_pass` failed once
+  at 105 ms while the machine was very busy, and passed on the next run.
+  This work does not touch that code.
+
+### Not verified
+
+- A click by hand on the two buttons. The button and the self-test send
+  the same message, but no person pressed one.
+- Stop, pane close and app quit while a real Claude Code request waits.
+  The tests cover them. No real run did.
+- The 25 minute limit running out inside the app. The test uses 50 ms.
+- Two requests at once from a real agent, for example from a subagent.
+- A request over 64 KiB. It should be refused unseen by the size check.
+- Whether the model, after a time-out no, asks again by itself. After
+  Claude Code's own time-out it did, at once.
+
+### Real turns spent
+
+| Provider | Turns that reached a model | Reported by the CLI |
+| --- | --- | --- |
+| Claude Code, `haiku` | 4: the 45 minute wait (stopped by hand after its second request), allow, deny, and the 25 minute wait | Allow $0.0065, deny $0.0066. The 25 minute wait $0.0052. The stopped turn printed no total |
+## 2026-12-15: the usage pane
+
+The owner asked for a usage tab with charts, spend across tokens, what
+each subscription has left and unused, and ways to cut cost. The owner's
+rule: no usage or cost figure is invented when a provider does not expose
+it. So every figure on the pane has one of three sources, and says which.
+
+### Which figure comes from where
+
+| Figure | Claude Code | Codex | Antigravity | Gemini | Qwen Code, Local |
+| --- | --- | --- | --- | --- | --- |
+| Turns, days, hours, projects, last use | Counted by the app | Counted | Counted | Counted | Counted |
+| Tokens in and out | Printed, each turn | Printed, each turn | Printed, each turn | Printed, each turn | Printed, each turn |
+| Cost of a turn | Printed, as an API-equivalent figure | Not printed | Not printed | Not checked today | Shown as the adapter reports it |
+| Allowance left | Printed in a turn's stream, as `utilization` with no unit | Not printed | Printed by `agy usage --json`, as a share left and a reset time | Not printed, by the code's own note | None: the model runs on this Mac |
+| Plan name, price, currency, renewal day | Typed by the owner | Typed | Typed | Typed | Typed |
+| Plan price per turn | Arithmetic: typed price over counted turns | Same | Same | Same | Same |
+
+### What cannot be known
+
+- Money spent on a subscription. The app shows only the price the owner
+  typed.
+- What a subscription has left in tokens or money. Antigravity prints a
+  share, Claude Code a number with no unit, Codex nothing.
+- Turns run outside this app. "No turns in 23 days" means none here.
+- The model behind an agent's default. The ledger holds the model the chat
+  asked for, so those turns read "its default model".
+- A saving. No observation states one.
+
+### Decisions
+
+- Charts are plain containers, not the `canvas` widget. The `canvas`
+  feature is off in `Cargo.toml` and stayed off, so no dependency was
+  added. Bars, stacked columns, split bars and meters need only filled
+  boxes. The release binary went from 25,356,352 to 25,773,856 bytes.
+- Windows are whole local days ending today, so the window switch and the
+  daily chart count the same turns.
+- Series colours are fixed per agent, in a fixed order. A palette checker
+  scored the order for colour-blind separation between neighbours on both
+  papers: worst pair 11.8 in light and 10.1 in dark, against a target of 8.
+  Four light colours are under 3:1 on the paper, so every chart has its
+  numbers as text.
+- Claude Code's `utilization` gets no meter. Drawing one would claim a
+  unit the stream does not state.
+- Readings are kept in `quota-history.jsonl` with the time each was read.
+  "The same held for 4 resets running" counts kept readings, not a guess.
+- An unused Antigravity limit prints no reset time, so its period cannot
+  be counted. It gets its own sentence, once readings span 7 days.
+
+### Checked
+
+| Check | Result |
+| --- | --- |
+| Unit tests | 281 pass, 12 more in the helper tests |
+| Refresh allowance, real run with the fake CLI | The self-test pressed the button. A reading with the fake's 0.75 was added to `quota-history.jsonl`, and the pane drew it |
+| Pictures | Six new: the pane's top, its subscriptions and its end, dark and light. Looked at by eye |
+| Visual check, two runs in a row | The six usage pictures: 0.000% of pixels differ, both runs. 17 of 18 scenes pass. `work-start-dark` fails both runs at 9.8%. This work did not touch that scene, and the cause was not looked into |
+
+### Got wrong
+
+- The first split into commits had one of 430 lines, over the limit of
+  400. It was split again.
+- The made-up ledger first put turns between 03:00 and 12:00. They now
+  fall in the morning.
+- Table headings sat left over right-aligned numbers until the first
+  picture showed it.
+- The first self-test hook for scrolling used the wrong form of the
+  scroll offset and did not compile.
+
+### Not verified
+
+- `agy usage --json` through the Refresh button against the real CLI. The
+  parser was tested on captured output earlier today. The button was run
+  only against the fake.
+- A pane narrower than about 900 points. The tables use shares of the
+  width and were looked at only at 1280.
+- Hovering a day's column for its tooltip. The app's own picture cannot
+  show a pointer.
+- Nothing writes Claude Code's limits or the limit hits during a chat
+  yet. The pictures show both because the made-up state folder holds
+  them.
+## 2026-12-15: the dashboard
+
+A pane for the start of the day: the briefing, what waits on the owner,
+who has what, what may start, today's turns and the projects. It was
+built against `scripts/fake-krang` only. The real tracker was never asked
+for issues, and its files were never opened.
+
+### What each part reads
+
+| Part | Command or file | How the shape is known |
+| --- | --- | --- |
+| Briefing | `krang briefing` | Usage line in `krang --help`: `krang briefing [--instance <name>] [--since <days>]`. It lists no JSON flag. See the mistake below for the shape of the text |
+| Issue lists | `krang issue ls --json --limit 500` | The work pane already reads it. `krang issue --help` lists `--limit` and does not list `--json` |
+| Review command | `krang issue review <id> --accept` | `krang issue --help`, word for word |
+| Approve command | `krang issue approve <id>` | `krang issue --help`, word for word |
+| Today | `ledger.jsonl` | The app writes it |
+| Projects | `projects.json` | The app writes it |
+
+### Got wrong, first try
+
+- `krang briefing --help` is not a help flag. The command ran and printed
+  the real briefing to the terminal of the session that built this.
+  Nothing from it was written to a file, a test, a fixture or a commit.
+  Only its shape was used: headings in capitals at the margin, rows under
+  them indented by two spaces, and Markdown from the owner's notes in
+  between. `krang issue ls --help` answered "Unknown flag --help", so no
+  other subcommand was tried with it.
+- The dashboard pane made the window's pane type twice as big, and the
+  linter refused it. The pane is boxed, as the editor is.
+- The scene first opened from a layout file. A window opened that way does
+  not read the saved projects, so the Projects part was empty. The scene
+  now opens a saved workspace.
+
+### For the owner to check once, on the real tool
+
+- That the briefing reads well. Its capital headings are drawn strong and
+  the rows under them as a list. This was drawn from a made-up text of
+  the same shape, not from the real one.
+- That `krang briefing` exits with a status other than zero, or prints
+  nothing, when it cannot answer. The dashboard treats either as a failure
+  and shows the first line it printed.
+- That the briefing holds nothing that should stay off a shared screen.
+  Lines naming a sensitive issue are cut, by id and by title. The owner's
+  own notes in the briefing are shown as written, whatever they say.
+- That a claimed issue carries `claimed_by` in `krang issue ls --json`
+  with the worker's name, as the made-up listing does.
+- That `--limit 500` is enough. An issue past the limit is treated as
+  closed, so it would block nothing and be counted nowhere.
+
+### Not verified
+
+- A real `krang issue ls --json` answer. The field names are the ones the
+  work pane already reads.
+- Whether the briefing can name a sensitive issue in words that are
+  neither its id nor its title. Such a line is not cut.
+- **Open work** and **Usage** send a message the window does not act on
+  yet, and no chat is listed under In progress yet: the window has to
+  hand the running chats to the pane.
+- Typed against a time zone other than UTC by test only. The date comes
+  from the system's local time.

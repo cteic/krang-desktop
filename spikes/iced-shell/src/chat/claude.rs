@@ -57,6 +57,12 @@ pub fn args(request: &RunRequest) -> Vec<String> {
     if let Some(kd) = kd {
         args.extend(["--mcp-config".into(), kd.mcp_config()]);
     }
+    if kd.is_some_and(|kd| !kd.safe) {
+        // What edit mode would refuse goes to the person in the pane
+        // instead, one tool call at a time. The tool is not among the
+        // allowed ones below, so the model cannot answer for the person.
+        args.extend(["--permission-prompt-tool".into(), permit_tool()]);
+    }
     args.push("--disallowedTools".into());
     args.extend(DENIED_TOOLS.map(String::from));
     let mut allowed: Vec<String> = Vec::new();
@@ -83,6 +89,11 @@ pub fn args(request: &RunRequest) -> Vec<String> {
         args.extend(["--resume".into(), session.clone()]);
     }
     args
+}
+
+/// Claude Code's name for the tool that asks the person: `mcp__kd__kd_permit`.
+pub fn permit_tool() -> String {
+    format!("mcp__{KD_SERVER}__{}", crate::kd::mcp::PERMIT_TOOL)
 }
 
 /// One line that says what a tool was asked to do, such as a file path.
@@ -326,6 +337,54 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "--mcp-config"));
         assert!(args.iter().any(|arg| arg == "mcp__kd__kd_view"));
         assert!(!args.iter().any(|arg| arg.contains("kd_term")));
+    }
+
+    #[test]
+    fn only_an_edit_chat_asks_the_person_and_the_model_cannot_answer_for_them() {
+        let link = |safe| crate::chat::KdLink {
+            cli: String::from("/run/kd"),
+            safe,
+        };
+        let with = |mode, kd| RunRequest {
+            kd,
+            ..request(mode, Some("s1"), true)
+        };
+        let edit = args(&with(Mode::Edit, Some(link(false))));
+        let flag = edit
+            .iter()
+            .position(|arg| arg == "--permission-prompt-tool");
+        assert_eq!(
+            flag.and_then(|at| edit.get(at + 1)).map(String::as_str),
+            Some("mcp__kd__kd_permit")
+        );
+        // The tool is named once, as the flag's value: never among the
+        // tools that run unasked, which is every word after `--allowedTools`.
+        let allowed = edit.iter().position(|arg| arg == "--allowedTools");
+        assert!(flag < allowed, "{edit:?}");
+        assert_eq!(
+            edit.iter().filter(|arg| arg.contains("kd_permit")).count(),
+            1
+        );
+        assert!(!crate::chat::KD_ALL_TOOLS.contains(&crate::kd::mcp::PERMIT_TOOL));
+        // A read-only chat, a chat with no `kd` socket and a link whose
+        // secret only shows things are as they were: nothing to ask with.
+        for request in [
+            with(Mode::ReadOnly, Some(link(false))),
+            with(Mode::ReadOnly, None),
+            with(Mode::Edit, None),
+            with(Mode::Edit, Some(link(true))),
+        ] {
+            let args = args(&request);
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.contains("permi") && arg != "--permission-mode")
+            );
+        }
+        // No flag that answers every question with a yes is ever passed.
+        for arg in edit {
+            assert!(!arg.contains("skip-permissions") && arg != "bypassPermissions");
+        }
     }
 
     fn request(mode: Mode, session: Option<&str>, trusted: bool) -> RunRequest {

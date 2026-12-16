@@ -2,6 +2,7 @@
 //! of every message to the pane it is for.
 
 mod chat;
+mod dashboard;
 mod editor;
 mod feed;
 mod files;
@@ -47,6 +48,7 @@ use crate::vault::index::Index;
 use crate::web::host::{self, ParentWindow, WebEvent, WebHost};
 
 use chat::{ChatMessage, ChatPane};
+use dashboard::{DashboardMessage, DashboardPane};
 use editor::{EditorMessage, EditorPane, PreviewTarget};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
@@ -86,6 +88,10 @@ pub enum Message {
     Reopen(String),
     /// The window came to the front, or left it.
     WindowFocus(bool),
+    /// Show one of the tabs that are always on offer.
+    Pinned(Pinned),
+    Usage(u64, usage::UsageMessage),
+    Dashboard(u64, DashboardMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -128,6 +134,7 @@ enum Body {
     Files(FilesPane),
     Usage(usage::UsagePane),
     Work(WorkPane),
+    Dashboard(Box<DashboardPane>),
 }
 
 struct Pane {
@@ -172,6 +179,8 @@ pub struct App {
     /// Whether the window is in front, which decides if a turn's end is
     /// worth a notification.
     window_focused: bool,
+    /// The chats that are running, failed or waiting, for the dashboard.
+    live: Vec<dashboard::Live>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -305,6 +314,7 @@ impl App {
                 .unwrap_or_default(),
             switcher: None,
             window_focused: true,
+            live: Vec::new(),
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -427,6 +437,7 @@ impl App {
             },
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
+            NewPane::Dashboard => PaneKind::Dashboard,
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -460,7 +471,7 @@ impl App {
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
-            Body::Web(_) | Body::Usage(_) => None,
+            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
         }
     }
 
@@ -518,6 +529,11 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Dashboard => {
+                let (pane, load) = DashboardPane::new(id);
+                task = load;
+                Body::Dashboard(Box::new(pane))
+            }
             PaneKind::Work {
                 directory,
                 everything,
@@ -659,6 +675,7 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -788,6 +805,7 @@ impl App {
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
             Body::Work(_) => String::from("work"),
+            Body::Dashboard(_) => String::from("dashboard"),
         })
     }
 
@@ -915,6 +933,56 @@ impl App {
         };
         let (task, effect) = files.update(id, message);
         Task::batch([task, self.files_effect(id, effect)])
+    }
+
+    /// A dashboard's message. A link or a copy from the briefing carries no
+    /// pane id, and needs none. Opening a work pane or the usage tab from
+    /// the dashboard is not wired yet: those two messages do nothing here.
+    fn dashboard(&mut self, id: u64, message: DashboardMessage) -> Task<Message> {
+        match message {
+            DashboardMessage::Link(url) => {
+                let _ = open::that_detached(url);
+                Task::none()
+            }
+            DashboardMessage::Copy(copied) => Task::batch([
+                iced::clipboard::write(copied),
+                self.say(String::from("Copied")),
+            ]),
+            DashboardMessage::OpenUsage => self.show_pinned(Pinned::Usage),
+            // A project's work opens in a tab of its own, so the
+            // dashboard stays one pane.
+            DashboardMessage::OpenWork { folder, .. } => {
+                let known = folder
+                    .as_deref()
+                    .filter(|folder| self.projects.get(folder).is_some())
+                    .map(str::to_string);
+                let (tab, task) = self.build_tab(TabSpec {
+                    title: String::from("Work"),
+                    named: false,
+                    tree: Tree::Pane(PaneSpec {
+                        title: None,
+                        kind: PaneKind::Work {
+                            everything: folder.is_none(),
+                            directory: folder,
+                        },
+                    }),
+                    focus: Some(0),
+                    maximized: false,
+                    project: known,
+                });
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.save();
+                Task::batch([task, self.show_tab()])
+            }
+            message => match self.panes.get_mut(&id) {
+                Some(Pane {
+                    body: Body::Dashboard(pane),
+                    ..
+                }) => pane.update(id, message),
+                _ => Task::none(),
+            },
+        }
     }
 
     /// A work pane's message. Starting on an issue opens a chat beside the
@@ -1279,7 +1347,7 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) | Body::Work(_) => {}
+                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
             }
         }
     }
@@ -1311,6 +1379,7 @@ impl App {
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
                             Body::Work(_) => "work",
+                            Body::Dashboard(_) => "dashboard",
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
@@ -1328,6 +1397,28 @@ impl App {
             })
             .collect();
         kd::Panes { tabs }
+    }
+
+    /// Hands a permission request to the chat pane that asked, where the
+    /// person answers it. A request from any other pane is refused. The
+    /// window never says yes itself.
+    fn permit(&mut self, call: ToolCall) {
+        let chat = match self.panes.get_mut(&call.request.pane) {
+            Some(Pane {
+                body: Body::Chat(chat),
+                ..
+            }) => chat,
+            _ => {
+                call.answer(kd::Verdict::deny(crate::chat::permit::NO_TURN).response());
+                return;
+            }
+        };
+        if call.lapsed {
+            chat.lapsed(&call);
+        } else if let kd::Command::Permit { tool, input, id } = call.request.command.clone() {
+            chat.ask(crate::chat::permit::Ask { tool, input, id }, call);
+        }
+        self.save();
     }
 
     /// Does what `kd` asked. The request has already shown its pane's
@@ -1350,6 +1441,14 @@ impl App {
                 let response = serde_json::to_value(self.panes_info())
                     .map_or_else(|error| Response::err(error.to_string()), Response::data);
                 return (response, Task::none());
+            }
+            // `Message::Tool` hands a request to its chat pane before it
+            // gets here. Nothing in this function may answer one.
+            kd::Command::Permit { .. } => {
+                return (
+                    Response::err("a permission request is answered in its chat pane"),
+                    Task::none(),
+                );
             }
             kd::Command::View { path, down } => {
                 let kind = if is_dir(&path) {
@@ -1542,12 +1641,90 @@ impl App {
             Some(_) => notify::Kind::Failed,
             None => notify::Kind::Done,
         };
+        // The usage pane counts how often an agent's limit was reached.
+        let limit = failure.map(crate::chat::failure::cause)
+            == Some(Some(crate::chat::failure::Cause::Limit));
+        if let (true, Some(dir)) = (limit, store::state_dir()) {
+            let _ =
+                crate::shell::spend::history::record_hit(&dir, chat.agent, ledger::now_seconds());
+        }
         let settings = notify::settings();
         if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
             let title = history::title_of(&chat.transcript, None);
             let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
             let _ = notify::send(&note);
         }
+    }
+
+    /// Which always-on tab a tab is: one that holds that pane and nothing
+    /// else. It needs no mark in the saved workspace.
+    fn pinned_of(&self, tab: &Tab) -> Option<Pinned> {
+        let mut panes = tab.grid.iter().map(|(_, id)| *id);
+        let (only, None) = (panes.next()?, panes.next()) else {
+            return None;
+        };
+        match self.panes.get(&only).map(|pane| &pane.body) {
+            Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
+            Some(Body::Usage(_)) => Some(Pinned::Usage),
+            _ => None,
+        }
+    }
+
+    /// Goes to an always-on tab, opening it when it is not open.
+    fn show_pinned(&mut self, pinned: Pinned) -> Task<Message> {
+        let open =
+            (0..self.tabs.len()).find(|index| self.pinned_of(&self.tabs[*index]) == Some(pinned));
+        if let Some(index) = open {
+            self.active = index;
+            return self.show_tab();
+        }
+        let (tab, task) = self.build_tab(TabSpec {
+            title: String::from(pinned.label()),
+            named: true,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: pinned.kind(),
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: None,
+        });
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.save();
+        Task::batch([task, self.show_tab()])
+    }
+
+    /// The chats that are doing something, for the dashboard. A chat held
+    /// to local models began on a sensitive issue, so its title is not
+    /// shown.
+    fn live_chats(&self) -> Vec<dashboard::Live> {
+        let mut live = Vec::new();
+        for tab in &self.tabs {
+            for (_, id) in tab.grid.iter() {
+                let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
+                    continue;
+                };
+                let state = match chat.activity() {
+                    Some(style::Step::Running) => dashboard::LiveState::Running,
+                    Some(style::Step::Failed) => dashboard::LiveState::Failed,
+                    Some(style::Step::Waiting) => dashboard::LiveState::Waiting,
+                    _ => continue,
+                };
+                let title = if chat.local_only {
+                    String::from("Title hidden")
+                } else {
+                    history::title_of(&chat.transcript, None)
+                };
+                live.push(dashboard::Live {
+                    project: tab.project.clone(),
+                    title,
+                    agent: chat.agent,
+                    state,
+                });
+            }
+        }
+        live
     }
 
     /// The tab a pane is in.
@@ -2018,6 +2195,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         self.sync_web();
+        self.live = self.live_chats();
         task
     }
 
@@ -2117,10 +2295,16 @@ impl App {
                         }
                         // A finished turn may have claimed or submitted an issue.
                         let ids: Vec<u64> = self.panes.keys().copied().collect();
-                        let again = ids
+                        let again: Vec<Task<Message>> = ids
                             .into_iter()
-                            .map(|id| self.work(id, WorkMessage::Refresh));
-                        return Task::batch(again.collect::<Vec<_>>());
+                            .map(|id| match self.panes.get(&id).map(|pane| &pane.body) {
+                                Some(Body::Dashboard(_)) => {
+                                    self.dashboard(id, DashboardMessage::TurnEnded)
+                                }
+                                _ => self.work(id, WorkMessage::Refresh),
+                            })
+                            .collect();
+                        return Task::batch(again);
                     }
                 }
             }
@@ -2132,7 +2316,18 @@ impl App {
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
+            Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => self.window_focused = focused,
+            Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
+                self.permit(call);
+            }
+            Message::Usage(id, message) => {
+                if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return usage.update(id, message);
+                }
+            }
+            Message::Dashboard(id, message) => return self.dashboard(id, message),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2389,6 +2584,10 @@ impl App {
             }
             ChatMessage::Stop => {
                 chat.stop();
+                self.save();
+            }
+            ChatMessage::Permit { number, allow } => {
+                chat.answer(number, allow);
                 self.save();
             }
             ChatMessage::ToggleMode => {
@@ -2699,9 +2898,12 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
+            Body::Dashboard(dashboard) => {
+                ("Dashboard", dashboard.context(), dashboard.status_note())
+            }
             Body::Usage(usage) => (
                 "Usage",
-                String::from("tokens and cost by agent"),
+                String::from("tokens, plans and allowance"),
                 usage.status_note(),
             ),
         };
@@ -2737,7 +2939,11 @@ impl App {
                 Body::Chat(chat) => chat.activity(),
                 _ => None,
             });
-        states.max_by_key(|state| *state == style::Step::Running)
+        states.max_by_key(|state| match state {
+            style::Step::Waiting => 2,
+            style::Step::Running => 1,
+            _ => 0,
+        })
     }
 
     fn tab_label(&self, tab: &Tab) -> String {
@@ -2954,7 +3160,33 @@ impl App {
         let groups = projects::groups(&self.projects, &of);
         let grouped = groups.iter().any(|group| group.project.is_some());
         let mut tabs = column![].spacing(space::XXS);
-        for group in groups {
+        // The always-on tabs come first and are never in the list below.
+        let shown = self.pinned_of(self.tab());
+        for pinned in Pinned::ALL {
+            let selected = shown == Some(pinned);
+            let label = text(pinned.label())
+                .size(size::BODY)
+                .font(if selected {
+                    style::ui_strong()
+                } else {
+                    style::ui()
+                })
+                .style(style::inherit);
+            tabs = tabs.push(
+                button(label)
+                    .width(Length::Fill)
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::tab(selected))
+                    .on_press(Message::Pinned(pinned)),
+            );
+        }
+        for mut group in groups {
+            group
+                .tabs
+                .retain(|index| self.pinned_of(&self.tabs[*index]).is_none());
+            if group.tabs.is_empty() && group.project.is_none() {
+                continue;
+            }
             match group.project {
                 Some(path) => tabs = tabs.push(self.project_heading(path)),
                 None if grouped => {
@@ -3144,8 +3376,11 @@ impl App {
                 Some(Body::Web(web)) => web.view(id),
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
-                Some(Body::Usage(usage)) => usage.view(),
+                Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available),
+                Some(Body::Dashboard(dashboard)) => {
+                    dashboard.view(id, self.mode, focused, &self.projects, &self.live)
+                }
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
@@ -3329,6 +3564,31 @@ fn open_vault(root: PathBuf) -> Task<Message> {
         },
         move |slot| Message::VaultOpened(root.clone(), slot),
     )
+}
+
+/// A tab that is always on offer at the top of the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pinned {
+    Dashboard,
+    Usage,
+}
+
+impl Pinned {
+    const ALL: [Pinned; 2] = [Pinned::Dashboard, Pinned::Usage];
+
+    fn label(self) -> &'static str {
+        match self {
+            Pinned::Dashboard => "Dashboard",
+            Pinned::Usage => "Usage",
+        }
+    }
+
+    fn kind(self) -> PaneKind {
+        match self {
+            Pinned::Dashboard => PaneKind::Dashboard,
+            Pinned::Usage => PaneKind::Usage,
+        }
+    }
 }
 
 /// The file a chat link names, when it names one and not a web address.

@@ -6,6 +6,7 @@ pub mod ledger;
 pub mod notify;
 pub mod paths;
 pub mod projects;
+pub mod spend;
 pub mod store;
 pub mod tabs;
 pub mod worktree;
