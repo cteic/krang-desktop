@@ -26,6 +26,7 @@ mod rows;
 mod sheet;
 mod state;
 mod update;
+mod view;
 
 pub use fetch::read;
 pub use keys::{Act, act};
