@@ -3,12 +3,12 @@
 //! Hours come only from what the person started, stopped or typed. What the
 //! agents did is listed apart, as a count of turns, and is never added.
 
-mod calendars;
+pub(super) mod calendars;
 mod controls;
 mod dayplan;
 mod entries;
 mod output;
-mod timeline;
+pub(super) mod timeline;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,21 +136,25 @@ pub fn zone() -> Zone {
 }
 
 /// The folders of the known projects, favourites first.
-fn known_projects(dir: Option<&Path>) -> Vec<String> {
+pub(super) fn known_projects(dir: Option<&Path>) -> Vec<String> {
     let mut projects = dir.map(Projects::load).unwrap_or_default().list;
     projects.sort_by_key(|project| (!project.favourite, std::cmp::Reverse(project.opened)));
     projects.into_iter().map(|project| project.path).collect()
 }
 
 /// The time now: a fixed one, or the one set for pictures, or the clock's.
-fn now(fixed: Option<u64>) -> u64 {
+pub(super) fn now(fixed: Option<u64>) -> u64 {
     let set = std::env::var(ENV_NOW).ok();
     let set = set.and_then(|now| now.trim().parse().ok());
     fixed.or(set).unwrap_or_else(ledger::now_seconds)
 }
 
 /// Writes a change to the worklog, or says why it was not made.
-fn keep(log: &mut Log, dir: Option<&Path>, made: Result<Record, String>) -> Result<(), String> {
+pub(super) fn keep(
+    log: &mut Log,
+    dir: Option<&Path>,
+    made: Result<Record, String>,
+) -> Result<(), String> {
     let record = made?;
     let dir = dir.ok_or("There is no folder to keep the worklog in.")?;
     log.keep(dir, record)
@@ -374,6 +378,17 @@ impl WorklogPane {
         let problem = self.problem.take();
         let before = self.today();
         self.refresh();
+        // A calendar pane that is open reads what was changed here.
+        let changes = matches!(
+            message,
+            WorklogMessage::Plan(_)
+                | WorklogMessage::Done(_)
+                | WorklogMessage::Save
+                | WorklogMessage::Delete(_)
+                | WorklogMessage::Import
+                | WorklogMessage::Timer(_)
+                | WorklogMessage::Fetched(_)
+        );
         let mut task = Task::none();
         match message {
             // The last problem stays until the person does something.
@@ -427,6 +442,9 @@ impl WorklogPane {
             }
         }
         self.recount();
+        if changes {
+            task = Task::batch([task, Task::done(Message::WorklogTick)]);
+        }
         Task::batch([task, self.count_if_stale(id)])
     }
 
@@ -618,7 +636,7 @@ impl WorklogPane {
             "Click a free time under Your hours and plan to plan an hour of {project}. A planned block counts for nothing until it is done, and nothing is written to a calendar."
         );
         let notes = &self.calendars;
-        let notes = notes.notes(&self.zone, self.now, &self.on_day.crowded);
+        let notes = notes.notes(&self.zone, self.now, &self.on_day.crowded, "This day");
         let day = column![timeline::view(id, &day, send), meta(how), notes].spacing(space::M);
         let columns = row![
             container(day).width(Length::FillPortion(5)),
@@ -640,16 +658,16 @@ fn lines(count: usize) -> String {
     }
 }
 
-fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+pub(super) fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(words).size(size::LABEL)
 }
 
-fn meta<'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+pub(super) fn meta<'a>(words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(words).size(size::META).style(style::muted).into()
 }
 
 /// A section's name, and where its figures come from.
-fn heading<'a>(title: &'a str, source: &'a str) -> Element<'a, Message> {
+pub(super) fn heading<'a>(title: &'a str, source: &'a str) -> Element<'a, Message> {
     let title = text(title).size(size::HEADING).font(style::ui_strong());
     row![title, meta(source)]
         .spacing(space::L)

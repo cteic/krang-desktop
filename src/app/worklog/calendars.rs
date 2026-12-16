@@ -10,7 +10,7 @@ use iced::widget::column;
 use iced::{Element, Task};
 
 use crate::shell::worklog::agenda::MOST_A_DAY;
-use crate::shell::worklog::feeds::{self, Cached, Gaps, Loaded};
+use crate::shell::worklog::feeds::{self, Cached, Calendar, Gaps, Loaded};
 use crate::shell::worklog::zone::{Zone, clock_text, day_label};
 use crate::style::space;
 
@@ -32,7 +32,7 @@ pub enum Ask {
 }
 
 /// When the files behind the calendars last changed.
-pub type Stamp = Option<SystemTime>;
+pub type Stamp = [Option<SystemTime>; 2];
 
 /// What was read of the calendars off the window's thread.
 #[derive(Debug, Clone, Default)]
@@ -45,12 +45,13 @@ pub struct Fetched {
     pub stamp: Stamp,
 }
 
-/// Changes when any pane writes a calendar's copy or takes one away.
+/// Changes when any pane writes a calendar's copy, or adds or removes a
+/// calendar.
 fn stamp(dir: &Path) -> Stamp {
-    std::fs::metadata(dir.join("calendars"))
-        .ok()?
-        .modified()
-        .ok()
+    ["calendars", "calendar-links.json"].map(|name| {
+        let found = std::fs::metadata(dir.join(name)).ok()?;
+        found.modified().ok()
+    })
 }
 
 /// Fetches the calendars when asked, then reads what is kept of them.
@@ -92,8 +93,8 @@ pub struct OnDay {
 
 #[derive(Debug, Default)]
 pub struct Calendars {
-    /// Whether a calendar is named anywhere.
-    pub any: bool,
+    /// Each calendar that is named, in the order of its copy in `feeds`.
+    pub known: Vec<Calendar>,
     /// Why `settings.toml` was not used for calendars, when it was not.
     refused: Option<String>,
     /// The last good copy of each calendar.
@@ -104,7 +105,7 @@ pub struct Calendars {
     /// When a fetch was last started, so a failing one is not retried at
     /// every tick.
     attempted: Option<u64>,
-    failures: Vec<String>,
+    pub failures: Vec<String>,
     stamp: Stamp,
 }
 
@@ -151,7 +152,7 @@ impl Calendars {
         if old && !fresh(self.attempted, now) {
             return Some(Ask::Old);
         }
-        (dir.and_then(stamp) != self.stamp).then_some(Ask::Read)
+        (dir.map(stamp).unwrap_or_default() != self.stamp).then_some(Ask::Read)
     }
 
     /// Takes in what was read.
@@ -159,13 +160,18 @@ impl Calendars {
         self.fetching = false;
         if let Some(loaded) = read.loaded {
             self.refused = loaded.refused;
-            self.any = !loaded.calendars.is_empty();
+            self.known = loaded.calendars;
             self.feeds = loaded.feeds;
             self.gaps = loaded.gaps;
             self.stamp = read.stamp;
         }
-        if let Some(failures) = read.failures {
-            self.failures = failures;
+        match read.failures {
+            Some(failures) => self.failures = failures,
+            // One that was removed since has nothing left to say.
+            None => self.failures.retain(|line| {
+                let named = |known: &Calendar| line.starts_with(&format!("{}: ", known.name));
+                self.known.iter().any(named)
+            }),
         }
     }
 
@@ -215,11 +221,23 @@ impl Calendars {
 
     /// What is known about each calendar: when it was fetched, what
     /// failed, and what the viewer does not read. It never shows a link.
-    pub fn notes<'a>(&self, zone: &Zone, now: u64, crowded: &[String]) -> Element<'a, Message> {
+    /// `place` names what is too full to draw when a calendar is crowded.
+    /// It is empty on the page that adds a calendar.
+    pub fn notes<'a>(
+        &self,
+        zone: &Zone,
+        now: u64,
+        crowded: &[String],
+        place: &str,
+    ) -> Element<'a, Message> {
         let mut notes = column![].spacing(space::XXS);
         if let Some(refused) = &self.refused {
-            notes = notes.push(meta(format!("Calendars are off: {refused}.")));
-        } else if !self.any && !self.fetching {
+            let which = match self.known.is_empty() {
+                true => "Calendars",
+                false => "Some calendars",
+            };
+            notes = notes.push(meta(format!("{which} are off: {refused}.")));
+        } else if self.known.is_empty() && !self.fetching && !place.is_empty() {
             let how = "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md.";
             notes = notes.push(meta(how));
         }
@@ -258,7 +276,7 @@ impl Calendars {
         if !crowded.is_empty() {
             let names = crowded.join(", ");
             notes = notes.push(meta(format!(
-                "This day is full. At most {MOST_A_DAY} events of one calendar are drawn: {names}."
+                "{place} is full. At most {MOST_A_DAY} events of one calendar are drawn: {names}."
             )));
         }
         if starts > 0 {
