@@ -87,11 +87,11 @@ pub struct Record {
     pub at: u64,
     #[serde(default)]
     pub tally: Tally,
-    /// The file on show and the line the person was on in it.
+    /// The file on show and the number of the line the person was on.
     #[serde(default)]
     pub file: Option<String>,
     #[serde(default)]
-    pub line: usize,
+    pub line: u32,
     #[serde(default)]
     pub seen: BTreeMap<String, Seen>,
     #[serde(default)]
