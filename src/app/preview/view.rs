@@ -6,6 +6,7 @@ use iced::widget::{
 };
 use iced::{ContentFit, Element, Length, Padding};
 
+use crate::preview::project::{Kind, Metro, Project};
 use crate::preview::touch::{self, Act, Key};
 use crate::preview::{Device, Platform, Power};
 use crate::style::{self, measure, size, space};
@@ -30,6 +31,26 @@ fn press<'a>(words: &'a str, message: Option<Message>) -> Element<'a, Message> {
 
 fn section<'a>(name: &'a str) -> Column<'a, Message> {
     column![text(name).size(size::BODY).font(style::ui_strong())].spacing(space::M)
+}
+
+/// What to say about Metro, and whether it is this project's.
+fn metro_line(project: &Project, metro: Metro) -> (String, bool) {
+    let address = project.address();
+    match metro {
+        Metro::Ready => (format!("Metro answers at {address}"), true),
+        Metro::Silent => (
+            format!("Metro does not answer at {address}. Start it in a terminal."),
+            false,
+        ),
+        Metro::Other => (
+            format!("Something else answers at {address}, not Metro."),
+            false,
+        ),
+        Metro::Elsewhere => (
+            format!("The Metro at {address} serves another folder."),
+            false,
+        ),
+    }
 }
 
 impl PreviewPane {
@@ -217,6 +238,7 @@ impl PreviewPane {
                 Platform::Android => self.keys(id),
             });
         }
+        side = side.push(self.app(id));
         side.into()
     }
 
@@ -241,5 +263,64 @@ impl PreviewPane {
                     .on_submit(Message::Preview(id, PreviewMessage::Type)),
             )
             .push(row(keys).spacing(space::S).wrap())
+    }
+
+    /// The project, its Metro and its version for a browser.
+    fn app(&self, id: u64) -> Element<'_, Message> {
+        let Some((project, metro)) = &self.project else {
+            return section("App")
+                .push(quiet(
+                    "No Expo or React Native project in this tab's folder.",
+                ))
+                .into();
+        };
+        let (line, ready) = metro_line(project, *metro);
+        let name = match project.kind {
+            Kind::Expo => "Expo project",
+            Kind::ReactNative => "React Native project",
+        };
+        let mut app = section("App").push(text(name).size(size::LABEL)).push(
+            row![
+                style::dot(match ready {
+                    true => style::Step::Done,
+                    false => style::Step::Quiet,
+                }),
+                quiet(line).width(Length::Fill),
+            ]
+            .spacing(space::M),
+        );
+        let watched = self.device().map(|device| device.platform);
+        if watched == Some(Platform::Android) && self.picture.is_some() {
+            let key = |key| Some(Message::Preview(id, PreviewMessage::Act(Act::Key(key))));
+            app = app.push(
+                row![
+                    press("Reload", key(Key::Reload)),
+                    press("Developer menu", key(Key::Menu)),
+                ]
+                .spacing(space::S)
+                .wrap(),
+            );
+        } else {
+            app = app.push(quiet(
+                "To reload, press r in Metro's terminal. d opens the developer menu.",
+            ));
+        }
+        if project.web {
+            let open = project.web_address().filter(|_| ready);
+            let note = match (project.kind, ready) {
+                (Kind::Expo, true) => "The same app through React Native Web.",
+                (Kind::Expo, false) => "The web version needs Metro.",
+                (Kind::ReactNative, _) => {
+                    "It has React Native Web on a server of its own. Open a web pane at its address."
+                }
+            };
+            app = app
+                .push(press(
+                    "Open the web version",
+                    open.map(|_| Message::Preview(id, PreviewMessage::Web)),
+                ))
+                .push(quiet(note));
+        }
+        app.into()
     }
 }

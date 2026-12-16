@@ -1,5 +1,5 @@
 //! What the window does for a preview pane: run its live picture while it
-//! can be seen.
+//! can be seen, and open a web pane beside it.
 
 use std::path::PathBuf;
 
@@ -7,6 +7,7 @@ use iced::{Subscription, Task};
 
 use crate::preview::picture;
 use crate::preview::watch;
+use crate::shell::layout::{PaneKind, PaneSpec};
 
 use super::super::{App, Body, Message};
 use super::{PreviewMessage, PreviewPane};
@@ -61,6 +62,18 @@ impl App {
         let Some(pane) = self.preview_pane(id) else {
             return Task::none();
         };
-        pane.update(id, message)
+        match message {
+            PreviewMessage::Web => {
+                let Some(url) = pane.web_address() else {
+                    return Task::none();
+                };
+                let spec = PaneSpec {
+                    title: None,
+                    kind: PaneKind::Web { url },
+                };
+                self.split_beside(id, spec, false, true)
+            }
+            message => pane.update(id, message),
+        }
     }
 }

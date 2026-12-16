@@ -1,5 +1,6 @@
 use super::*;
 use crate::preview::Platform;
+use crate::preview::project::Kind;
 use crate::preview::touch::{Gesture, Key};
 
 fn device(platform: Platform, id: &str, power: Power) -> Device {
@@ -174,8 +175,15 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
         1,
         PreviewMessage::Seen(String::from("B"), Seen::Picture(picture())),
     );
+    let project = project::read(r#"{"dependencies":{"expo":"1","react-native-web":"1"}}"#);
+    let project = project.unwrap_or_else(|| panic!("not read"));
+    assert_eq!(project.kind, Kind::Expo);
+    let read = Some((project, Metro::Ready));
+    let _ = android.update(1, PreviewMessage::Project(read));
     let mut ui = iced_test::simulator(android.view(1));
-    assert!(ui.click("Back").is_ok());
+    for name in ["Back", "Developer menu", "Open the web version"] {
+        assert!(ui.click(name).is_ok(), "{name}");
+    }
     let sent: Vec<Message> = ui.into_messages().collect();
     let asked = |wanted: fn(&PreviewMessage) -> bool| {
         sent.iter()
@@ -185,6 +193,11 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
         sent,
         PreviewMessage::Act(Act::Key(Key::Back))
     )));
+    assert!(asked(|sent| matches!(
+        sent,
+        PreviewMessage::Act(Act::Key(Key::Menu))
+    )));
+    assert!(asked(|sent| matches!(sent, PreviewMessage::Web)));
 }
 
 #[test]

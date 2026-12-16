@@ -20,10 +20,12 @@ use tokio::sync::Notify;
 
 use crate::preview::devices::{self, Found};
 use crate::preview::picture::Picture;
+use crate::preview::project::{self, Metro, Project};
 use crate::preview::tools::Tools;
 use crate::preview::touch::{self, Act};
 use crate::preview::watch::{Seen, Watch};
 use crate::preview::{Device, Power};
+use crate::shell::layout::expand_home;
 
 use super::Message;
 
@@ -36,9 +38,10 @@ const WAITING: usize = 4;
 
 #[derive(Debug, Clone)]
 pub enum PreviewMessage {
-    /// Read the devices again.
+    /// Read the devices and the project again.
     Look,
     Looked(Tools, Found),
+    Project(Option<(Project, Metro)>),
     /// Show this device.
     Watch(String),
     /// Show the devices that are off, or the picture again.
@@ -58,6 +61,8 @@ pub enum PreviewMessage {
     Again,
     /// Bring the simulator's own window to the front.
     Window,
+    /// Open the project's version for a browser beside this pane.
+    Web,
 }
 
 pub struct PreviewPane {
@@ -78,6 +83,7 @@ pub struct PreviewPane {
     more: bool,
     /// The device being started, and how many more times to look for it.
     starting: Option<(Device, u32)>,
+    project: Option<(Project, Metro)>,
     typing: String,
     waiting: VecDeque<Act>,
     sending: bool,
@@ -99,6 +105,19 @@ fn look(id: u64, known: Option<Tools>) -> Task<Message> {
     )
 }
 
+fn read_project(id: u64, folder: Option<PathBuf>) -> Task<Message> {
+    let read = move || {
+        let folder = folder?;
+        let project = project::of(&folder)?;
+        let metro = project::metro(project.port, &folder);
+        Some((project, metro))
+    };
+    Task::perform(
+        async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
+        move |read| Message::Preview(id, PreviewMessage::Project(read)),
+    )
+}
+
 impl PreviewPane {
     pub fn new(id: u64, directory: Option<String>) -> (Self, Task<Message>) {
         let pane = Self {
@@ -114,12 +133,18 @@ impl PreviewPane {
             poke: Arc::default(),
             more: false,
             starting: None,
+            project: None,
             typing: String::new(),
             waiting: VecDeque::new(),
             sending: false,
             problem: None,
         };
-        (pane, look(id, None))
+        let task = Task::batch([look(id, None), read_project(id, pane.folder())]);
+        (pane, task)
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        self.directory.as_deref().map(expand_home)
     }
 
     fn device(&self) -> Option<&Device> {
@@ -128,6 +153,10 @@ impl PreviewPane {
             .devices
             .iter()
             .find(|device| device.id == watched)
+    }
+
+    pub fn web_address(&self) -> Option<String> {
+        self.project.as_ref()?.0.web_address()
     }
 
     pub fn window_app(&self) -> Option<PathBuf> {
@@ -220,12 +249,14 @@ impl PreviewPane {
         match message {
             PreviewMessage::Look => {
                 self.looking = true;
-                return look(id, self.tools.clone());
+                let project = read_project(id, self.folder());
+                return Task::batch([look(id, self.tools.clone()), project]);
             }
             PreviewMessage::Looked(tools, found) => {
                 self.tools = Some(tools);
                 return self.looked(id, found);
             }
+            PreviewMessage::Project(read) => self.project = read,
             PreviewMessage::Watch(device) => {
                 self.more = false;
                 self.show(Some(device));
@@ -291,6 +322,8 @@ impl PreviewPane {
                     self.problem = Some(String::from("Xcode's simulator window was not found"));
                 }
             },
+            // The window's own work: see `window`.
+            PreviewMessage::Web => {}
         }
         Task::none()
     }
