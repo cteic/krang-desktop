@@ -26,6 +26,8 @@ use super::sessions::Board;
 
 mod aside;
 mod tasks;
+#[cfg(test)]
+mod tests;
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.
