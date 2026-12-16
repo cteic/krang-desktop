@@ -6,6 +6,7 @@
 //! list of what each one can and cannot do.
 
 pub mod devices;
+pub mod picture;
 pub mod tools;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
