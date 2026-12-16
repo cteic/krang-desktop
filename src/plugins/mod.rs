@@ -8,6 +8,7 @@
 
 pub mod act;
 pub mod parse;
+pub mod read;
 pub mod rows;
 pub mod skill;
 pub mod text;
