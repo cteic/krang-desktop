@@ -17,6 +17,7 @@ pub mod estimate;
 pub mod fit;
 pub mod plan;
 pub mod queue;
+pub mod triage;
 pub mod window;
 pub mod write;
 
