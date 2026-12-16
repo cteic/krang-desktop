@@ -15,6 +15,7 @@ pub enum NewPane {
     Work,
     Dashboard,
     Reviews,
+    Preview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +158,10 @@ pub const COMMANDS: [(Command, &str); 48] = [
     (
         Command::Add(NewPane::Reviews, false),
         "Add a reviews pane on the right: local branches and pull requests",
+    ),
+    (
+        Command::Add(NewPane::Preview, false),
+        "Add a preview pane on the right: a simulator or emulator",
     ),
     (Command::ClosePane, "Close the pane"),
     (Command::CloseTab, "Close the tab"),

@@ -929,6 +929,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
+            Body::Preview(_) => String::from("preview"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(

@@ -14,6 +14,7 @@ mod keeping_tests;
 mod palette;
 #[cfg(test)]
 mod places_tests;
+mod preview;
 mod probe;
 mod projects;
 mod rail;
@@ -73,6 +74,7 @@ use editor::{EditorMessage, EditorPane};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
+use preview::{PreviewMessage, PreviewPane};
 use projects::{ProjectMessage, Switcher};
 use reviews::{ReviewsMessage, ReviewsPane};
 use shortcuts::Action;
@@ -111,6 +113,7 @@ pub enum Message {
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
     Reviews(u64, ReviewsMessage),
+    Preview(u64, PreviewMessage),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -181,6 +184,7 @@ enum Body {
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
+    Preview(Box<PreviewPane>),
 }
 
 struct Pane {
@@ -579,6 +583,9 @@ impl App {
             NewPane::Usage => PaneKind::Usage,
             NewPane::Dashboard => PaneKind::Dashboard,
             NewPane::Reviews => PaneKind::Reviews,
+            NewPane::Preview => PaneKind::Preview {
+                directory: project.or_else(|| Some(directory?.to_string_lossy().into_owned())),
+            },
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -626,6 +633,7 @@ impl App {
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
             Body::Reviews(_) | Body::Calendar(_) => None,
+            Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
 
@@ -722,6 +730,11 @@ impl App {
                 let (pane, load) = ReviewsPane::new(id, self.review_folders());
                 task = load;
                 Body::Reviews(Box::new(pane))
+            }
+            PaneKind::Preview { directory } => {
+                let (body, look) = self.new_preview(id, directory);
+                task = look;
+                body
             }
             PaneKind::Work {
                 directory,
@@ -871,6 +884,9 @@ impl App {
             Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
+            Body::Preview(preview) => PaneKind::Preview {
+                directory: preview.directory.clone(),
+            },
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -1128,6 +1144,7 @@ impl App {
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
+            Body::Preview(_) => String::from("preview"),
         })
     }
 
@@ -1676,7 +1693,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) | Body::Calendar(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) => {}
             }
         }
     }
@@ -1712,6 +1729,7 @@ impl App {
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
+                            Body::Preview(_) => "preview",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2920,6 +2938,7 @@ impl App {
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
             Message::Reviews(id, message) => return self.reviews(id, message),
+            Message::Preview(id, message) => return self.preview(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => {
@@ -3693,6 +3712,7 @@ impl App {
                 calendar.status_note(),
             ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
+            Body::Preview(preview) => ("Preview", preview.context(), preview.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -4012,6 +4032,7 @@ impl App {
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
                 Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
+                Some(Body::Preview(preview)) => preview.view(id),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
