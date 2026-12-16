@@ -886,6 +886,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 Some((_, None)) => again,
             }
         }
+        Ok(show) if show.starts_with("plugins") => super::plugins::scene::show(app, show, number),
         // `read-41]n` opens the review of pull request 41 and presses keys.
         Ok(show) if show.starts_with("read-") => {
             super::reviews::selftest::show(app, &show["read-".len()..], number)

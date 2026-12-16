@@ -1,0 +1,3 @@
+#!/bin/sh
+# The made-up claude plugin commands: see `cli` beside this file.
+exec "$(dirname "$0")/cli" claude "$@"

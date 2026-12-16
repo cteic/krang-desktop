@@ -5,6 +5,7 @@
 
 mod actions;
 mod open;
+pub(super) mod scene;
 mod view;
 
 use std::sync::Arc;
@@ -178,6 +179,14 @@ impl PluginsPane {
             1 => String::from("1 plugin"),
             count => format!("{count} plugins"),
         }
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.reading.is_empty() && !self.reads.is_empty()
+    }
+
+    pub fn asking(&self) -> Option<u64> {
+        self.gate.asking().map(|(number, _)| number)
     }
 }
 
