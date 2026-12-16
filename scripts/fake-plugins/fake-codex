@@ -1,0 +1,3 @@
+#!/bin/sh
+# The made-up codex plugin commands: see `cli` beside this file.
+exec "$(dirname "$0")/cli" codex "$@"

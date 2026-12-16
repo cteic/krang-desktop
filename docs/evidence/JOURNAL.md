@@ -2040,3 +2040,56 @@ which runs on Linux only.
   docs; no agent's settings were changed on this Mac.
 - Warp's page on agent notifications answered 404. Its Claude Code plugin
   (MIT) was read and nothing was copied.
+
+## 2026-12-16, later: finding an old chat by what was said
+
+Pete wanted to find old chats by what was said in them. The history kept
+every chat, and a search function existed, but nothing called it.
+
+- **Cmd+Y, the rail and the palette open Search chats.** Words match in any
+  order, quotes keep a phrase, and case and accents do not matter. Filters:
+  this project or every project, the agent, and who said it.
+- **Enter opens the chat at the message**, with the words marked and a find
+  bar over it. Up and Down move between matches. An open chat is shown, not
+  opened twice. Cmd+F gives the same bar in any open chat.
+- **The window never waits.** The search runs on its own threads, a new key
+  stops the search before it, and a late answer is dropped. A plain read of
+  102 MB of made-up chats took 664 ms, over the 150 ms aim, so a word index
+  in `chats/search.idx` now picks the chats to read. Two rare words: 31 ms
+  for every result. Words in every chat: first result 37 ms, all 664 ms.
+  Peak memory 83 MB. The Mac was under heavy load from other work.
+- **Privacy.** Nothing leaves the Mac and no model is asked. A chat held to
+  local models shows as `Title hidden` until Show held chats is pressed.
+  `kd` has no command that reaches the history. The index has the chats'
+  file permissions, and deleting a chat takes it out at once.
+
+Not checked: that the "cold" run read from the disk, the index size for real
+chats, and the look of the GIF on GitHub. While a message is marked its
+Markdown is not drawn. The rail's Earlier list shows held chats' titles,
+which the search does not: that list predates this work and is unchanged.
+
+## 2026-12-16, evening: a page for the plugins in each agent
+
+Pete asked whether to remove every plugin he does not understand or use,
+since they cost tokens. Nothing showed what was installed where, or what it
+cost.
+
+- **What.** A Plugins page, from a quiet row under Home and the palette. A
+  row per plugin, joined across agents, with each agent's version, what it
+  adds, which tools its skills ask for, and what deserves a look: hooks, MCP
+  servers and grants with no limit. Your own plugins come first, picked by
+  `[plugins] own` in `settings.toml`. `docs/plugins.md` has the rules.
+- **Figures.** Only Claude Code gives a token figure (`claude plugin
+  details`). Every sum says it is Claude Code's. Codex, Antigravity and Qwen
+  Code say "not given". OpenCode has no list command.
+- **Actions** ask first with the exact command, then run it with a time
+  limit, show the CLI's own words when it fails, and read that agent again.
+- **Evidence.** Each CLI's list, details and help output was read on this
+  Mac. The actions ran for real only against throwaway config folders with a
+  made-up plugin: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HOME` for `agy` and
+  `qwen`. That found that `agy` and `qwen` read `--` as a name, so ids are
+  checked to start with a letter or digit instead, and that `claude plugin
+  details` exits 0 for a plugin it cannot find.
+
+Not checked: whether a plugin is used, which no CLI here says; Gemini's
+extensions; a real update that fetches a new version.

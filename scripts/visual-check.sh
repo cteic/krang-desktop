@@ -141,6 +141,14 @@ scene dashboard-narrow - 3 KRANG_SELFTEST_PROMPTS=' ' $dashboard $narrow
 scene dashboard-stale - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-stale $dashboard
 scene dashboard-done - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-done $dashboard
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
+# Made-up plugins in four agent CLIs: the list, one opened, the question
+# before switching it off, and a CLI that fails beside an action that fails.
+fake=$PWD/scripts/fake-plugins
+plugins="KRANG_CLAUDE_BIN=$fake/fake-claude KRANG_CODEX_BIN=$fake/fake-codex KRANG_ANTIGRAVITY_BIN=$fake/fake-agy KRANG_QWEN_BIN=$fake/fake-qwen KRANG_USAGE_NOW=$dashboard_now TZ=UTC"
+scene plugins - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins $plugins
+scene plugins-open - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-open $plugins
+scene plugins-ask - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-ask $plugins
+scene plugins-failed - 9 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-failed FAKE_PLUGINS_FAIL=codex,act $plugins
 # The same week in the Calendar tab, a day of it in a narrow window, the
 # list of calendars, and the way to add one when there is none.
 calendar="KRANG_NOW=$worklog_now TZ=UTC"
@@ -160,13 +168,18 @@ scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output K
 scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
-scene alerts - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts
-scene alerts-list - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-list
+scene alerts - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts KRANG_NOW=$dashboard_now TZ=UTC
+scene alerts-list - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-list KRANG_NOW=$dashboard_now TZ=UTC
 # A tall window, so the Alerts section is in sight without scrolling.
-scene alerts-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-settings KRANG_WINDOW_SIZE=1280x1640
+scene alerts-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-settings KRANG_NOW=$dashboard_now TZ=UTC KRANG_WINDOW_SIZE=1280x1640
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
+# Search chats over made-up chats: results, none found, and one opened at
+# its match with the words marked.
+scene search chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search
+scene search-none chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-none
+scene search-open chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-open
 # A made-up app on a made-up simulator and emulator, then none running.
 # Metro answers in the first scene only.
 case "${KRANG_VISUAL_ONLY:-preview-ios}" in preview-ios)
