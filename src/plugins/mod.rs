@@ -8,6 +8,7 @@
 
 pub mod act;
 pub mod rows;
+pub mod skill;
 pub mod text;
 
 #[cfg(test)]
