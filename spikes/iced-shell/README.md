@@ -1,12 +1,14 @@
 # Krang Shell: a native spike on iced
 
-A native version of the Krang Desktop shell, written in Rust on
-[iced](https://github.com/iced-rs/iced) 0.14, to find out whether moving off
-Tauri and React is worth it. It has the shell (tabs, tiling panes, session
+Krang Desktop, written in Rust on
+[iced](https://github.com/iced-rs/iced) 0.14. It began as a spike to find out
+whether moving off Tauri and React was worth it. The results in
+[RESULTS.md](RESULTS.md) said yes, and the Tauri app has since left the repo,
+so this is the app. It has the shell (tabs, tiling panes, session
 restore, layout files), five panes (terminal, chat, web, files and a
 Markdown editor over a vault) and `kd`, the tool a program in a terminal
-pane drives the app with. It is a spike: macOS is the target, and the
-results are in [RESULTS.md](RESULTS.md).
+pane drives the app with. macOS is the target. The folder and the binary keep
+their spike names for now.
 
 ## How it looks
 
@@ -30,8 +32,15 @@ per widget role, so a different look is a change to that folder alone. The
 terminal's 16 colours come from the same tokens. Tests check that every text
 colour has at least 4.5:1 contrast on each background it is drawn on.
 
-Text is set in Helvetica Neue and Menlo, which macOS ships. The family names
-are two lists in `src/style/mod.rs`.
+Text is set in Inter and JetBrains Mono, which the app carries in
+`assets/fonts` (both under the SIL Open Font License, Version 1.1). The
+family names are two lists in `src/style/mod.rs`, and the type scale, the
+spacing and the rules for colour are in `docs/design-system.md`.
+
+`KRANG_SCALE=2` draws every point as two pixels, so a picture taken on a
+plain screen shows what a Retina screen shows. `KRANG_SCALE=1.15` is a
+larger interface. The window size is counted in scaled points, so a picture
+at scale 2 has twice the pixels of `KRANG_WINDOW_SIZE` each way.
 
 To take these screenshots again, run the `showcase` self-test (see
 `src/app/selftest.rs`) with `KRANG_WINDOW_SIZE=1280x800`, and capture the
@@ -68,10 +77,10 @@ cd spikes/iced-shell
 cargo run --release
 ```
 
-Open a layout file, as the current app does:
+Open a layout file:
 
 ```sh
-cargo run --release -- --layout ../../apps/desktop/examples/demo.toml
+cargo run --release -- --layout docs/examples/demo.toml
 ```
 
 Build an app bundle, which the Dock and the app switcher need:
@@ -304,7 +313,7 @@ URL, chat transcript and open folders) is saved to `~/Library/Application
 Support/ie.cteic.krang-shell/workspace.json` as it changes and when the
 window closes, and comes back at the next start. `--fresh` starts empty.
 `KRANG_STATE_DIR` moves the folder, which the tests use. A window opened
-with `--layout` does not save, as in the current app.
+with `--layout` does not save.
 
 Layouts saved from the app go in the `layouts` folder beside that file.
 
@@ -524,6 +533,49 @@ made-up issues.
   send a message that the window does not act on yet.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+## Handing a chat to another agent
+
+Krang owns the context. Models and coding harnesses are interchangeable
+workers. A chat can move in two ways, and they are not the same thing.
+
+| | Model switch | Handoff |
+| --- | --- | --- |
+| What changes | The model. The agent stays | The agent |
+| Example | Claude Code on `sonnet`, then on `opus` | Claude Code, then Codex or Local |
+| The session | The same one. The provider still holds it | A new one on the other agent |
+| What the new side knows | The whole conversation | Only the brief the app types in |
+| When to use it | A harder or cheaper step in the same work | A usage limit, or a second opinion |
+
+A handoff opens a new chat with a brief typed in and not sent, so you read
+and edit it before the other agent sees anything. The brief holds:
+
+- one line that says it is a handoff, from which agent, and that the new
+  agent has none of the earlier session;
+- the folder, with your home folder written as `~`;
+- your first request and your latest one;
+- each turn in order: your message, each tool step as one line, and the
+  end of each reply, where its result is;
+- the files the tool steps named, each once;
+- the error, if the last turn failed;
+- a closing line that asks the new agent to check the folder as it is now,
+  for example with `git status` and `git diff`, because files may have
+  changed.
+
+It never holds what a turn cost. It stays within a limit, 12,000
+characters by default. When a chat is too long, the oldest turns between
+the first and the last are left out, and the brief says how many.
+
+A chat opened on a sensitive issue is handed only to an agent whose model
+runs on this Mac. No hosted agent is offered for it, whatever is installed.
+
+Each handoff adds one line to `handoffs.jsonl` in the state folder: the
+two agents, the time, the turns carried and left out, and the length of
+the brief. It holds no text from the chat.
+
+The rules and the brief are in `src/chat/handoff.rs`.
+`scripts/measure-handoff.sh` measures how many of five planted facts a
+model on the local Ollama gets back from a brief. The journal has the
+results.
 
 ## Checking the look
 
@@ -844,7 +896,7 @@ works, what each CLI offers, and what is not known.
 
 ## Layout files
 
-The same TOML the current app reads. One file is one tab.
+The same TOML the first, Tauri version read. One file is one tab.
 
 ```toml
 title = "my project"

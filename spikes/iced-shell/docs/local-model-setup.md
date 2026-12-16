@@ -33,4 +33,14 @@ The Local pane does not fall back to a hosted model. It does not have coding too
 
 ### Choose an installed model in the Local pane
 
-Set `KRANG_LOCAL_MODELS` to a comma-separated list of tags already installed on the same Ollama instance, then launch Krang. The model button shows the current tag. Click it between replies to cycle through those tags and the default set by `KRANG_LOCAL_MODEL`. It changes the model for the next turn without resetting the conversation. Krang does not discover or install models automatically. Use the same loopback setup above; choosing a tag is not an egress policy.
+Click **Refresh models** in a Local pane. Krang asks the Ollama at `OLLAMA_HOST` for its installed tags (`/api/tags`) and lists them. The model button shows the current tag. Click it between replies to cycle through those tags and the default set by `KRANG_LOCAL_MODEL`. It changes the model for the next turn without resetting the conversation.
+
+Until you refresh, the list comes from `KRANG_LOCAL_MODELS`, a comma-separated list of tags. Krang checks only when you click; it never installs or imports a model.
+
+| What the pane says | What it means |
+| --- | --- |
+| Cannot reach Ollama | Nothing answered at that address. The list stays as it was. |
+| Ollama has no models installed | Ollama answered with an empty list. Pull or import a model, then refresh. |
+| A tag is no longer installed | The chat keeps that tag until you choose another. Krang never switches a chat to a different model without telling you. |
+
+Use the same loopback setup above; choosing a tag is not an egress policy.

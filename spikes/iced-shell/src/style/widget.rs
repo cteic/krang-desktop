@@ -12,7 +12,7 @@ use iced::widget::{
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Theme, Vector};
 
 use super::tokens::{Mode, Tokens, mix, readable, tokens};
-use super::{measure, mono, radius, size, space, ui};
+use super::{leading, measure, mono, radius, size, space, ui, ui_strong};
 
 fn outline(color: Color, radius: f32) -> Border {
     Border {
@@ -20,6 +20,12 @@ fn outline(color: Color, radius: f32) -> Border {
         width: measure::OUTLINE,
         radius: radius.into(),
     }
+}
+
+/// The edge of a control that is not the main one, and of a panel that
+/// floats: a step stronger than a hairline, far quieter than ink.
+fn edge(tokens: &Tokens) -> Color {
+    mix(tokens.line, tokens.muted, 0.35)
 }
 
 fn soft_shadow(tokens: &Tokens) -> Shadow {
@@ -125,15 +131,17 @@ pub fn pane(focused: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// A pane's status line: filled with the accent when the pane is focused.
+/// A pane's status line: tinted with the quiet accent when the pane is
+/// focused. The pane itself already differs, paper against recess, so the
+/// line only has to confirm it.
 pub fn status_line(focused: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let top = Radius::default().top(radius::L);
         if focused {
             container::Style {
-                text_color: Some(tokens.accent_ink),
-                background: Some(Background::Color(tokens.accent)),
+                text_color: Some(tokens.ink),
+                background: Some(Background::Color(tokens.accent_soft)),
                 border: Border {
                     radius: top,
                     ..Border::default()
@@ -159,7 +167,7 @@ pub fn status_end(focused: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let (background, ink) = if focused {
-            (tokens.accent, tokens.accent_ink)
+            (tokens.accent_soft, tokens.ink)
         } else {
             (tokens.recess, tokens.muted)
         };
@@ -212,7 +220,7 @@ pub fn overlay_panel(theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(tokens.ink),
         background: Some(Background::Color(tokens.paper)),
-        border: outline(tokens.ink, radius::XL),
+        border: outline(edge(tokens), radius::XL),
         shadow: soft_shadow(tokens),
         ..container::Style::default()
     }
@@ -323,7 +331,7 @@ pub fn status_control(focused: bool) -> impl Fn(&Theme, button::Status) -> butto
     move |theme, status| {
         let tokens = tokens(theme);
         let (ink, base) = if focused {
-            (tokens.accent_ink, tokens.accent)
+            (tokens.ink, tokens.accent_soft)
         } else {
             (tokens.muted, tokens.recess)
         };
@@ -368,12 +376,13 @@ pub fn list_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
-/// A row in an overlay panel. The chosen one is filled with the accent.
+/// A row in an overlay panel. The chosen one is filled with the line
+/// colour, as a selected row is in a list.
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let tokens = tokens(theme);
         match (selected, status) {
-            (true, _) => flat(tokens.accent_ink, Some(tokens.accent), radius::M),
+            (true, _) => flat(tokens.ink, Some(tokens.line), radius::M),
             (false, button::Status::Hovered | button::Status::Pressed) => {
                 flat(tokens.ink, Some(tokens.recess), radius::M)
             }
@@ -398,12 +407,12 @@ pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
         } else {
             tokens.paper
         },
-        border: outline(background, radius::L),
+        border: outline(background, radius::M),
         ..button::Style::default()
     }
 }
 
-/// An action beside the main one: outlined in ink, filled on press.
+/// An action beside the main one: a quiet outline, filled on press.
 pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     let tokens = tokens(theme);
     match status {
@@ -416,7 +425,7 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Hovered => button::Style {
             background: Some(Background::Color(tokens.line)),
             text_color: tokens.ink,
-            border: outline(tokens.ink, radius::M),
+            border: outline(tokens.muted, radius::M),
             ..button::Style::default()
         },
         button::Status::Disabled => button::Style {
@@ -428,7 +437,7 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Active => button::Style {
             background: None,
             text_color: tokens.ink,
-            border: outline(tokens.ink, radius::M),
+            border: outline(edge(tokens), radius::M),
             ..button::Style::default()
         },
     }
@@ -444,7 +453,7 @@ pub fn danger(theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: background.map(Background::Color),
         text_color: tokens.bad,
-        border: outline(tokens.bad, radius::L),
+        border: outline(tokens.bad, radius::M),
         ..button::Style::default()
     }
 }
@@ -636,6 +645,45 @@ pub fn prose(mode: Mode, focused: bool, text_size: f32) -> markdown::Settings {
         spacing: space::XL.into(),
         style,
     }
+}
+
+/// A paragraph of rendered Markdown, with room between its lines. iced
+/// sets a paragraph at 1.3, which is a label's line height.
+pub fn paragraph<'a, Message: 'a>(
+    settings: markdown::Settings,
+    words: &markdown::Text,
+    on_link: fn(markdown::Uri) -> Message,
+) -> Element<'a, Message> {
+    iced::widget::rich_text(words.spans(settings.style))
+        .size(settings.text_size)
+        .line_height(leading::PROSE)
+        .on_link_click(on_link)
+        .into()
+}
+
+/// A heading of rendered Markdown, in the strong weight. iced draws a
+/// heading in the plain weight and tells it from prose by size alone.
+pub fn heading<'a, Message: 'a>(
+    settings: markdown::Settings,
+    level: &markdown::HeadingLevel,
+    words: &markdown::Text,
+    index: usize,
+    on_link: fn(markdown::Uri) -> Message,
+) -> Element<'a, Message> {
+    let size = match level {
+        markdown::HeadingLevel::H1 => settings.h1_size,
+        markdown::HeadingLevel::H2 => settings.h2_size,
+        _ => settings.h3_size,
+    };
+    container(
+        iced::widget::rich_text(words.spans(settings.style))
+            .size(size)
+            .font(ui_strong())
+            .line_height(leading::DISPLAY)
+            .on_link_click(on_link),
+    )
+    .padding(Padding::default().top(if index > 0 { space::M } else { space::NONE }))
+    .into()
 }
 
 /// The syntax colours the editor draws Markdown source with.
@@ -895,11 +943,7 @@ pub enum Icon {
 pub fn icon<'a, Message: 'a>(icon: Icon, focused: bool) -> Element<'a, Message> {
     let ink = move |theme: &Theme| {
         let tokens = tokens(theme);
-        if focused {
-            tokens.accent_ink
-        } else {
-            tokens.muted
-        }
+        if focused { tokens.ink } else { tokens.muted }
     };
     let frame = move |theme: &Theme| {
         container::Style::default().border(Border {
@@ -1033,10 +1077,9 @@ pub fn close_mark<'a>() -> iced::widget::Text<'a> {
         .line_height(super::leading::GLYPH)
 }
 
-/// A key or a shortcut, set in monospace.
+/// A key or a shortcut, written as the system writes it.
 pub fn keys<'a, Message: 'a>(label: &'a str) -> Element<'a, Message> {
-    text(label)
-        .font(mono())
+    text(super::shortcut(label))
         .size(size::META)
         .style(inherit)
         .into()
@@ -1090,8 +1133,10 @@ pub fn choice_row<'a, Message: Clone + 'a>(
 
 /// The quiet note at the right of a row in an overlay panel.
 pub fn choice_note<'a, Message: 'a>(note: String, selected: bool) -> Element<'a, Message> {
-    text(note)
-        .font(mono())
+    let written = super::shortcut(&note);
+    let font = if written == note { mono() } else { ui() };
+    text(written)
+        .font(font)
         .size(size::META)
         .wrapping(text::Wrapping::None)
         .style(if selected { inherit } else { muted })

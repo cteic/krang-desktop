@@ -972,3 +972,213 @@ for issues, and its files were never opened.
   hand the running chats to the pane.
 - Typed against a time zone other than UTC by test only. The date comes
   from the system's local time.
+## 2026-12-15: why the text looked wrong
+
+The owner said the font looked "wrong and weird looking all around". Five
+causes, each read from the code or the font database, not judged by eye.
+Pictures and the full table are in `2026-12-15-design/README.md`. The rules
+are in `docs/design-system.md`.
+
+- The text font was Helvetica Neue. The system font was never asked for.
+- Helvetica Neue has no semibold. cosmic-text 0.15 leaves a family unless a
+  face has exactly the weight asked for, so every strong label fell through
+  to Bold.
+- Ten text sizes, one of them 16.5 pixels.
+- Paragraphs at 1.3, the line height of a label.
+- Outlines 1.5 pixels wide on a screen with one pixel a point.
+
+The screen is 5120x1440 and not Retina. The 1280x800 pictures are what the
+owner sees.
+
+### What changed in the code
+
+- The app carries Inter and JetBrains Mono, three faces each, 2.0 MB. The
+  SemiBold face also answers to 700 and the Italic to 600 and 700, so no
+  request leaves the family. A test checks it.
+- Six sizes: 11, 12, 13, 15, 17, 22. Prose at 15 on a 24 pixel line.
+  Markdown headings in the strong weight.
+- Outlines 1 pixel, every button an 8 pixel corner.
+- The focused status line is tinted, not filled. Outlines and the chosen
+  palette row are quiet. Each is its own commit and can be dropped.
+- Shortcuts are written with the Mac's signs.
+- `KRANG_SCALE=2` draws two pixels a point.
+
+### Got wrong, first try
+
+- The system font. The database has it as "System Font", one variable
+  face. Text came out with display spacing and bold came out in Menlo Bold.
+- Inter with two weights. Markdown bold asks for 700 and got Menlo Bold.
+- A commit message gave contrast ratios from memory: 13.6:1 and 14.6:1.
+  The computed ones are 12.3:1 and 14.2:1. Amended before anything was
+  shared.
+- A 2x picture at 1280x800. The screen is 1440 pixels tall and the window
+  was cut to 5120x1279.
+- The first split scene for the pictures used a layout with no split in
+  it and drew one pane.
+
+### Not verified
+
+- A real Retina screen.
+- Italic text in a chat: registered and tested, in no picture.
+- The other apps' row heights, radii and selection colours. Font file
+  names and written documentation only.
+- The `work-start` picture now shows the chat that opens, where the old
+  one showed the line before it. Two runs matched, on a loaded machine.
+  It may depend on timing.
+## 2026-12-15: handing a chat to another agent
+
+Why: a person on one agent hits a usage limit, or wants a second opinion,
+and should not have to retype the work. The rule: Krang owns the context,
+and models and harnesses are interchangeable workers.
+
+Built in `src/chat/handoff.rs`, with no window code. The control in the
+chat pane is not wired in by this entry.
+
+| Part | What it does | Kind of evidence |
+| --- | --- | --- |
+| `kind` | Same agent is a model switch, any other agent is a handoff | unit test over all 36 pairs |
+| `targets` | Who a chat may go to. A local-only chat goes only to a local agent | unit test over 6 agents and all 64 sets of installed agents |
+| `compose`, `brief` | The first message of the new chat, within a character limit | 12 unit tests |
+| `Record`, `append`, `read` | One line of counts per handoff in `handoffs.jsonl` | unit test: round trip, a broken line, no chat text in the file |
+
+Decided, as design judgement and not measured:
+
+- A reply is carried by its last 600 characters, because a reply ends with
+  its result. A fact at the start of a long reply is lost.
+- When the brief is over its limit, the oldest turns between the first and
+  the last go first. The first request and the latest are always kept.
+- The brief for an agent with no tools asks the person for `git status`,
+  since that agent cannot run it.
+
+### Context carried, measured with local models only
+
+Command: `scripts/measure-handoff.sh`. A made-up chat of six turns holds
+five planted facts: a file, a function, a decision, a constraint and a
+number. The brief goes to a model on the local Ollama, through the app's
+own Local helper, with five questions. A fact counts when its key word is
+on the numbered answer line. No hosted model was called.
+
+Three briefs: whole (4,517 characters, six turns), tight (limit 1,900,
+gives 1,628 characters, four middle turns left out) and none (the
+questions alone, to see what guessing scores).
+
+| Model | Brief | Facts in the brief | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- | --- | --- |
+| `devstral-small-2:24b-instruct-2512-q8_0` | whole | 5 of 5 | 5 | 5 | 5 |
+| `devstral-small-2:24b-instruct-2512-q8_0` | tight | 2 of 5 | 2 | 2 | 2 |
+| `devstral-small-2:24b-instruct-2512-q8_0` | none | 0 of 5 | 0 | 0 | 0 |
+| `qwen3.5:9b-q8_0`, second pass | whole | 5 of 5 | 5 | 5 | 5 |
+| `qwen3.5:9b-q8_0`, second pass | tight | 2 of 5 | 2 | 2 | 2 |
+| `qwen3.5:9b-q8_0`, second pass | none | 0 of 5 | 0 | 0 | 0 |
+| `qwen3.5:9b-q8_0`, first pass | whole | 5 of 5 | failed | failed | failed |
+| `qwen3.5:9b-q8_0`, first pass | tight | 2 of 5 | failed | failed | 2 |
+| `qwen3.5:9b-q8_0`, first pass | none | 0 of 5 | 0 | 0 | 0 |
+
+What the numbers say:
+
+- Both models returned every fact that was in the brief, in every run that
+  finished: 13 of 13 runs with a brief. Neither made up an answer for a
+  fact that was left out. Both wrote "unknown".
+- So what is lost in a handoff is what the brief leaves out. The tight
+  brief lost the function, the decision and the number, which were in the
+  four turns it dropped. The file survived only through the list of files
+  touched, and the constraint because it was in the first request.
+- The first pass on `qwen3.5:9b-q8_0` failed 5 of 9 runs with no reply in
+  900 seconds. The Mac was overloaded at the time (load average over 900,
+  many builds running, another model loaded in Ollama). The second pass,
+  run straight after with the load lower, finished 9 of 9 in 33 to 238 seconds each. The cause of
+  the failures was not isolated: load is the likely one, not proven.
+
+Got wrong or weak:
+
+- On the tight brief both models answered "which file was edited" with
+  two files, `src/ingest/mod.rs` and `src/ingest/ledger_rows.rs`. Only the
+  second was edited. The scorer passed it because the right name was
+  there. The brief lists files touched and does not say which were only
+  read. A fix would be two lists. Not done.
+- The scorer looks for one key word per line. It does not check that the
+  rest of the answer is right.
+
+Unverified: one made-up chat, five facts, two local models, three runs
+each. Nothing here measures a hosted agent, a real session, a chat with
+hundreds of turns, or whether the new agent then does the work well.
+Timings were taken on a loaded machine and are not a benchmark.
+
+## 2026-12-15: putting the day's streams together
+
+The owner asked for four more things during the day, in this order: use
+parallel work streams to finish while he was away; keep going until the app
+can stand in for the desktop chat apps he uses now; look at using Ghostty's
+library for the terminal, and open Markdown from a terminal; add always-on
+Dashboard and Usage tabs; and find out why the text looked wrong.
+
+How the work was split: thirteen streams, each in its own worktree with
+local commits only, each scoped to its own files. One integration worktree
+cherry-picked every stream onto a single stack of draft pull requests, each
+at most 400 changed lines. Nothing was merged.
+
+| Stream | What it gave the window |
+| --- | --- |
+| Session worktrees | "Start with ..." makes the issue's own worktree first |
+| Agent signals | Real refusal, limit and failure shapes from real turns |
+| Chat history | Closed chats are kept and reopen from the rail |
+| UI tests | iced's simulator, more visual scenes, a session timing |
+| Chat extras | Notifications at a turn's end, files named with @ |
+| Terminal research | Stay on the current engine. Cmd+click a path opens it |
+| Local harnesses | OpenCode added, Qwen Code fixed against real output |
+| Permission prompt | Allow once and Deny in the pane, for Claude Code |
+| Usage | Charts, subscriptions, printed allowance, observations |
+| Dashboard | Briefing, what needs the owner, in progress, ready |
+| Design | Bundled fonts, a six-step type scale, 1 px outlines |
+| Handoff | A brief, a new chat on another agent, a measurement |
+
+Measured, on the finished build (`results.md` in
+`2026-12-15-workbench`), with the caveat below:
+
+| Measure | Baseline | Now |
+| --- | --- | --- |
+| Tests in the library | 221 at the start of the day | 425 passed, 0 failed, 3 ignored |
+| Visual scenes, dark and light | 0 | 26 pictures, two runs matched |
+| Warm start to first frame, median of 5 | 137.5 ms | 309.7 ms on a loaded machine |
+| Idle memory, a new window | 94 MB | 94 MB |
+| Go to another project, median / p99 | 6.02 / 12.40 ms | 3.42 / 12.30 ms |
+| New chat, Send to first agent event | not measured | 97.8 ms with the fake agent |
+| Binary | 25.4 MB | 27.3 MB, of which 2.1 MB is fonts |
+
+The start time is not a fair comparison. The load average was about 390
+when it was taken, from other programs on the Mac, against a quiet machine
+for the baseline. The build now also loads six font files at start, which
+may be part of it. It must be taken again on a quiet machine before any
+claim is made either way.
+
+Subjective, not measured: the text reads better with Inter and a real
+semibold; the focused pane is calmer with a tint than a solid bar; the
+"Hand off to" line is easy to miss, which may be right or wrong.
+
+Got wrong:
+
+- Thirteen streams building at once overloaded the Mac: the load average
+  passed 900 and a window could not open. A shared lock for anything that
+  opens a window, and three build jobs per stream, fixed it. This should
+  have been the rule from the first minute.
+- One stream was told to read a command's help with `--help`. The command
+  took no such flag and ran for real, printing the owner's private
+  briefing into that stream's session. Nothing from it was written
+  anywhere. The rule since: no stream runs the tracker's program at all.
+- A fix to the stack's order pushed a branch level with the one above it,
+  and the host marked that pull request as merged. Nothing reached the
+  integration branch. It was reopened under a new number.
+- Two pull requests are over 400 lines, by 9 and by 12, because stacking
+  one stream on another forced an extra change into the same commit.
+- A title fix hid the pane controls for one pull request, and the visual
+  check let it through at a 0.5% limit. The limit is now 0.05%.
+
+Unverified, and it matters:
+
+- No person has clicked Allow once, seen a notification banner, or held
+  Cmd and clicked a path. Each was driven by a self-test or a unit test.
+- Typed text in a message box is not in the app's own picture, so no
+  picture shows a brief or an issue typed into the composer.
+- The dashboard has only been drawn with a made-up briefing.
+- Attachments by drag and by paste, and completion after `@`, are not
+  built. A stale provider session after reopening a chat is not handled.

@@ -12,43 +12,50 @@ pub mod widget;
 pub use tokens::{Mode, Terminal, Tokens, contrast, mix, readable, tokens};
 pub use widget::*;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use iced::advanced::graphics::text::cosmic_text::fontdb;
 use iced::font::{Family, Weight};
 use iced::{Font, Pixels};
 
-/// Text sizes in pixels.
+/// Text sizes in pixels. Six steps and no others: 11, 12, 13, 15, 17, 22.
+/// Whole numbers only, so a glyph is never scaled to a half pixel on a
+/// screen with one pixel a point. See `docs/design-system.md`.
 pub mod size {
-    /// Body text and controls.
-    pub const BODY: f32 = 15.0;
-    /// Secondary rows: the panes listed under a tab, results, properties.
-    pub const LABEL: f32 = 14.0;
+    /// Controls and the names in the rail.
+    pub const BODY: f32 = 13.0;
+    /// Rows: the panes listed under a tab, results, properties.
+    pub const LABEL: f32 = 13.0;
     /// Metadata: status lines, counts, shortcut hints.
-    pub const META: f32 = 13.0;
-    /// What an agent wrote, set a little larger to be read.
-    pub const PROSE: f32 = 16.5;
+    pub const META: f32 = 12.0;
+    /// What an agent wrote and what the person asked: text to be read.
+    pub const PROSE: f32 = 15.0;
     /// What the person asked.
-    pub const ASK: f32 = 19.0;
+    pub const ASK: f32 = PROSE;
     /// The query typed into an overlay panel.
-    pub const QUERY: f32 = 18.0;
-    /// Headings in rendered Markdown, largest first.
-    pub const TITLE: f32 = 24.0;
-    pub const SUBTITLE: f32 = 20.0;
-    pub const HEADING: f32 = 17.0;
+    pub const QUERY: f32 = 17.0;
+    /// Headings in rendered Markdown, largest first. The third is the size
+    /// of the prose and differs from it by weight.
+    pub const TITLE: f32 = 22.0;
+    pub const SUBTITLE: f32 = 17.0;
+    pub const HEADING: f32 = 15.0;
     /// Terminal cells and code.
     pub const MONO: f32 = 13.0;
     /// A glyph that stands in for an icon.
-    pub const GLYPH: f32 = 14.0;
+    pub const GLYPH: f32 = 15.0;
     /// The tag for a file's kind, small beside the name it marks.
     pub const TAG: f32 = 11.0;
 }
 
-/// Line heights, as a multiple of the text size.
+/// Line heights, as a multiple of the text size. Text that names none gets
+/// 1.3 from iced, which suits a single line of a label.
 pub mod leading {
     /// A glyph centred in a square control.
     pub const GLYPH: f32 = 1.0;
-    /// A line that is set large, such as what the person asked.
+    /// A line that is set large, such as a heading.
     pub const DISPLAY: f32 = 1.35;
+    /// Paragraphs: 24 pixels a line at the prose size.
+    pub const PROSE: f32 = 1.6;
     /// Terminal rows, set open so long output is easy to follow by eye.
     pub const TERMINAL: f32 = 1.5;
 }
@@ -66,18 +73,18 @@ pub mod space {
     pub const HUGE: f32 = 22.0;
 }
 
-/// Corner radii in pixels.
+/// Corner radii in pixels. A thing inside another has the smaller radius.
 pub mod radius {
     /// Inline code.
     pub const XS: f32 = 4.0;
     /// A row in a list.
     pub const S: f32 = 6.0;
-    /// A tab, a well, a chosen row in an overlay panel.
+    /// A tab, a well, a button, an input, a chosen row in an overlay panel.
     pub const M: f32 = 8.0;
-    /// A pane, a button, an input.
+    /// A pane, a block of code.
     pub const L: f32 = 10.0;
-    /// An overlay panel.
-    pub const XL: f32 = 14.0;
+    /// An overlay panel, the card a message is written in, what was asked.
+    pub const XL: f32 = 12.0;
     /// A pill.
     pub const FULL: f32 = 999.0;
 }
@@ -86,8 +93,10 @@ pub mod radius {
 pub mod measure {
     /// A hairline between two parts of one surface.
     pub const LINE: f32 = 1.0;
-    /// The outline of a control or an overlay panel.
-    pub const OUTLINE: f32 = 1.5;
+    /// The outline of a control or an overlay panel. A whole pixel: a line
+    /// of 1.5 is drawn as one sharp pixel and one grey one at one pixel a
+    /// point.
+    pub const OUTLINE: f32 = 1.0;
     /// The rail of tabs on the left.
     pub const RAIL: f32 = 224.0;
     /// Below this window width the rail becomes a bar across the top.
@@ -104,7 +113,7 @@ pub mod measure {
     /// The marker in front of a step an agent took.
     pub const DOT: f32 = 10.0;
     /// A row in the file tree, which is drawn a window at a time.
-    pub const ROW: f32 = 30.0;
+    pub const ROW: f32 = 28.0;
     pub const SCROLLBAR: f32 = 8.0;
     pub const SCROLLER: f32 = 4.0;
     /// The line drawn on a divider while the pointer is on it.
@@ -144,12 +153,48 @@ pub mod measure {
     pub const PROJECT_PATH_CHARS: usize = 44;
 }
 
-/// Font families, tried in order. The first one installed is used.
+/// The typefaces the app carries, so text looks the same on every Mac:
+/// Inter for text and JetBrains Mono for data. Both are under the SIL Open
+/// Font License, Version 1.1: see `assets/fonts`.
 ///
-/// These are fonts macOS ships. To bundle a typeface instead, load its files
-/// at start-up and put its family name first in each list.
-pub const UI_FAMILIES: &[&str] = &["Helvetica Neue", "Helvetica"];
-pub const MONO_FAMILIES: &[&str] = &["Menlo", "Monaco"];
+/// Each face is listed with the heavier weights it also answers to. The
+/// text stack leaves a family unless one of its faces has exactly the
+/// weight asked for, and then draws the first exact match it finds
+/// elsewhere, which on macOS is Menlo Bold. So bold (700) is given to the
+/// semibold face, and the one italic stands in for the heavier italics.
+const BUNDLED: &[(&[u8], &[u16])] = &[
+    (include_bytes!("../../assets/fonts/Inter-Regular.ttf"), &[]),
+    (
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+        &[700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/Inter-Italic.ttf"),
+        &[600, 700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        &[],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+        &[700],
+    ),
+    (
+        include_bytes!("../../assets/fonts/JetBrainsMono-Italic.ttf"),
+        &[600, 700],
+    ),
+];
+
+/// Font families, tried in order. The first one found is used: the bundled
+/// face, then fonts macOS ships in case the bundled one fails to load.
+///
+/// The system font (SF Pro) is not in these lists. The font database lists
+/// it as one variable face named "System Font", and the text stack sets
+/// only its weight, never its optical size, so its small sizes come out
+/// with the spacing of a display cut.
+pub const UI_FAMILIES: &[&str] = &["Inter", "Helvetica Neue", "Helvetica"];
+pub const MONO_FAMILIES: &[&str] = &["JetBrains Mono", "Menlo", "Monaco"];
 
 #[derive(Debug, Clone, Copy)]
 struct Families {
@@ -157,22 +202,30 @@ struct Families {
     mono: Family,
 }
 
-/// Picks the first installed family from each list and makes the pair the
-/// system's answer to "sans-serif" and "monospace" too, so text a widget
-/// styles on its own, such as bold in highlighted source, matches the rest.
-/// Where none is installed, as on Linux, the generic families stand.
+/// Loads the bundled faces, picks the first family found from each list and
+/// makes the pair the system's answer to "sans-serif" and "monospace" too,
+/// so text a widget styles on its own, such as bold in highlighted source,
+/// matches the rest.
 fn installed() -> Families {
     let generic = Families {
         ui: Family::SansSerif,
         mono: Family::Monospace,
     };
-    if !cfg!(target_os = "macos") {
-        return generic;
-    }
     let Ok(mut system) = iced::advanced::graphics::text::font_system().write() else {
         return generic;
     };
     let database = system.raw().db_mut();
+    for (bytes, also) in BUNDLED {
+        let source = fontdb::Source::Binary(Arc::new(bytes.to_vec()));
+        for id in database.load_font_source(source) {
+            for weight in *also {
+                if let Some(mut face) = database.face(id).cloned() {
+                    face.weight = fontdb::Weight(*weight);
+                    database.push_face_info(face);
+                }
+            }
+        }
+    }
     let first = |wanted: &[&'static str]| {
         wanted.iter().copied().find(|name| {
             database
@@ -232,6 +285,51 @@ pub fn mono_strong() -> Font {
 /// The size the app draws text at when a widget names none.
 pub fn default_text_size() -> Pixels {
     Pixels(size::BODY)
+}
+
+/// A shortcut as macOS writes it: `Cmd+Shift+O` becomes `⇧⌘O`. Text that
+/// is not modifiers and then one key is left as it is, and so is every
+/// shortcut on other systems.
+pub fn shortcut(label: &str) -> String {
+    if cfg!(target_os = "macos") {
+        mac_shortcut(label)
+    } else {
+        label.to_string()
+    }
+}
+
+fn mac_shortcut(label: &str) -> String {
+    let Some((modifiers, key)) = label.rsplit_once('+') else {
+        return label.to_string();
+    };
+    // Apple's order: Control, Option, Shift, Command.
+    const SIGNS: [(&str, char); 4] = [("Ctrl", '⌃'), ("Alt", '⌥'), ("Shift", '⇧'), ("Cmd", '⌘')];
+    let named: Vec<&str> = modifiers.split('+').collect();
+    let known = |name: &&str| SIGNS.iter().any(|(modifier, _)| modifier == name);
+    if key.is_empty() || !named.iter().all(known) {
+        return label.to_string();
+    }
+    let mut written: String = SIGNS
+        .iter()
+        .filter(|(modifier, _)| named.contains(modifier))
+        .map(|(_, sign)| *sign)
+        .collect();
+    written.push_str(match key {
+        "Enter" => "↩",
+        "Tab" => "⇥",
+        key => key,
+    });
+    written
+}
+
+/// The scale the window is drawn at, from `KRANG_SCALE`: `2` draws every
+/// point as two pixels, so a picture taken on a plain screen shows what a
+/// Retina screen shows, and `1.15` is a larger interface.
+pub fn scale(setting: Option<&str>) -> f32 {
+    setting
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|scale| (0.5..=4.0).contains(scale))
+        .unwrap_or(1.0)
 }
 
 /// Shortens a title to a number of characters, marking the cut.
@@ -326,6 +424,53 @@ mod tests {
         assert_eq!(clip_start("~/src/demo", 20), "~/src/demo");
         assert_eq!(clip_start("~/src/demo/notes/today.md", 9), "…today.md");
         assert_eq!(clip_end("naïve café", 6).chars().count(), 6);
+    }
+
+    #[test]
+    fn every_weight_the_app_asks_for_is_a_bundled_face() {
+        let families = families();
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("the font system");
+        let database = system.raw().db();
+        for (family, name) in [(families.ui, "Inter"), (families.mono, "JetBrains Mono")] {
+            assert_eq!(family, Family::Name(name));
+            for style in [fontdb::Style::Normal, fontdb::Style::Italic] {
+                for weight in [400, 600, 700] {
+                    assert!(
+                        database.faces().any(|face| {
+                            face.families.iter().any(|(family, _)| family == name)
+                                && face.style == style
+                                && face.weight.0 == weight
+                        }),
+                        "{name} {style:?} {weight}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shortcut_is_written_with_the_signs_of_the_mac_keyboard() {
+        assert_eq!(mac_shortcut("Cmd+K"), "⌘K");
+        assert_eq!(mac_shortcut("Cmd+Shift+O"), "⇧⌘O");
+        assert_eq!(mac_shortcut("Shift+Cmd+Enter"), "⇧⌘↩");
+        assert_eq!(mac_shortcut("Ctrl+Alt+Cmd+."), "⌃⌥⌘.");
+        // Not a shortcut: left alone.
+        assert_eq!(mac_shortcut("notes/C++"), "notes/C++");
+        assert_eq!(mac_shortcut("a+b"), "a+b");
+        assert_eq!(mac_shortcut("Enter"), "Enter");
+        assert_eq!(mac_shortcut("Cmd+"), "Cmd+");
+    }
+
+    #[test]
+    fn a_scale_is_a_number_within_reason() {
+        assert_eq!(scale(Some("2")), 2.0);
+        assert_eq!(scale(Some(" 1.15 ")), 1.15);
+        assert_eq!(scale(Some("0")), 1.0);
+        assert_eq!(scale(Some("40")), 1.0);
+        assert_eq!(scale(Some("big")), 1.0);
+        assert_eq!(scale(None), 1.0);
     }
 
     #[test]

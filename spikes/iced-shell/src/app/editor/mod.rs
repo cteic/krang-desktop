@@ -1180,6 +1180,24 @@ impl<'a> markdown::Viewer<'a, String> for VaultViewer<'a> {
         url
     }
 
+    fn paragraph(
+        &self,
+        settings: markdown::Settings,
+        text: &markdown::Text,
+    ) -> Element<'a, String> {
+        style::paragraph(settings, text, |url| url)
+    }
+
+    fn heading(
+        &self,
+        settings: markdown::Settings,
+        level: &'a markdown::HeadingLevel,
+        text: &'a markdown::Text,
+        index: usize,
+    ) -> Element<'a, String> {
+        style::heading(settings, level, text, index, |url| url)
+    }
+
     fn code_block(
         &self,
         _settings: markdown::Settings,

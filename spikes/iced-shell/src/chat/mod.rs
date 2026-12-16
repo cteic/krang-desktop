@@ -7,6 +7,7 @@ pub mod codex;
 pub mod event;
 pub mod failure;
 pub mod gemini;
+pub mod handoff;
 pub mod harness;
 pub mod local;
 pub mod opencode;

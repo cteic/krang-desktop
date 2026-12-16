@@ -1,4 +1,0 @@
-{
-  "extends": "@krang-desktop/tsconfig-config/base",
-  "include": ["*.ts"]
-}

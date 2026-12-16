@@ -31,6 +31,7 @@ use iced::widget::{
 use iced::{Element, Length, Padding, Size, Subscription, Task, Theme, keyboard, window};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use crate::chat::handoff;
 use crate::chat::runner::RunEvent;
 use crate::files::kind::{Kind, Opens};
 use crate::kd::protocol::{self as kd, Response};
@@ -230,6 +231,7 @@ pub fn run(options: Options) -> iced::Result {
             }
         })
         .default_font(style::ui())
+        .scale_factor(|_| style::scale(std::env::var("KRANG_SCALE").ok().as_deref()))
         .settings(iced::Settings {
             default_text_size: style::default_text_size(),
             ..iced::Settings::default()
@@ -524,8 +526,9 @@ impl App {
                 model,
             } => {
                 let mut chat = ChatPane::new(agent, directory, mode, trusted, transcript);
-                chat.model = model;
+                chat.restore_model(model);
                 chat.available = self.available.clone();
+                chat.read_standing(store::state_dir().as_deref(), usage::now());
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
@@ -2553,6 +2556,67 @@ impl App {
         Task::none()
     }
 
+    /// Opens a new chat on another agent beside this one, with a brief of
+    /// this chat typed in and not sent: the person reads what will leave
+    /// for the other provider, then presses Send. The old chat stays.
+    fn hand_off(&mut self, id: u64, to: crate::chat::Agent) -> Task<Message> {
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get(&id)
+        else {
+            return Task::none();
+        };
+        let (from, local_only) = (chat.agent, chat.local_only);
+        let here = crate::chat::harness::runs_on_this_machine;
+        if chat.is_running() || !handoff::allowed(from, to, &self.available, local_only, here) {
+            return self.say(format!("This chat cannot go to {}", to.label()));
+        }
+        let directory = chat.directory.clone();
+        let Some(brief) = handoff::compose(
+            &chat.transcript,
+            from,
+            to,
+            directory.as_deref(),
+            handoff::DEFAULT_LIMIT,
+        ) else {
+            return Task::none();
+        };
+        let old_title = self.pane_title(id);
+        let opened = self.next_id;
+        let spec = PaneSpec {
+            title: Some(handoff::title(from, to, old_title.as_deref())),
+            kind: PaneKind::Chat {
+                agent: to,
+                directory,
+                mode: crate::chat::Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+            },
+        };
+        let task = self.split_beside(id, spec, false, true);
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            if local_only {
+                chat.keep_local();
+            }
+            chat.draft = iced::widget::text_editor::Content::with_text(&brief.text);
+        }
+        if let Some(dir) = store::state_dir() {
+            let record = handoff::Record::of(from, to, ledger::now_seconds(), &brief);
+            let _ = handoff::append(&dir, &record);
+        }
+        let told = self.say(format!(
+            "A new {} chat starts from a brief of this one. Read it, then send.",
+            to.label()
+        ));
+        Task::batch([task, told])
+    }
+
     fn chat(&mut self, id: u64, message: ChatMessage) -> Task<Message> {
         let run = self.next_id;
         let Some(Pane {
@@ -2564,6 +2628,21 @@ impl App {
         };
         match message {
             ChatMessage::Draft(action) => chat.draft.perform(action),
+            ChatMessage::HandOff(to) => return self.hand_off(id, to),
+            ChatMessage::Pick(to) if !chat.can_switch_agent() => {
+                chat.pick(to);
+                return self.hand_off(id, to);
+            }
+            ChatMessage::Pick(to) => chat.pick(to),
+            ChatMessage::Agents => {
+                if chat.toggle_choosing() {
+                    chat.read_standing(store::state_dir().as_deref(), usage::now());
+                    return ask_allowance(id, self.available.clone());
+                }
+            }
+            ChatMessage::Allowance => {
+                chat.read_standing(store::state_dir().as_deref(), usage::now());
+            }
             ChatMessage::Retry => {
                 if chat.retry() {
                     return Task::done(Message::Chat(id, ChatMessage::Send));
@@ -2609,6 +2688,21 @@ impl App {
                 chat.next_model();
                 self.save();
             }
+            ChatMessage::RefreshModels => {
+                if chat.begin_refresh() {
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(crate::chat::local::installed_models)
+                                .await
+                                .unwrap_or_else(|error| {
+                                    Err(format!("The model check stopped: {error}"))
+                                })
+                        },
+                        move |found| Message::Chat(id, ChatMessage::ModelsFound(found)),
+                    );
+                }
+            }
+            ChatMessage::ModelsFound(found) => chat.models_found(found),
             ChatMessage::Link(url) => match file_link(&url) {
                 Some(found) => return self.open_found(id, &found),
                 None => {
@@ -3609,6 +3703,39 @@ fn reveal(path: &std::path::Path) {
     } else if let Some(parent) = path.parent() {
         let _ = open::that_detached(parent);
     }
+}
+
+/// How old a kept reading may be before the CLI is asked again.
+const ALLOWANCE_FRESH: u64 = 5 * 60;
+
+/// Asks the CLIs that have a command for it what allowance is left, off
+/// the window's thread, then has the chat read what is kept. Asking
+/// spends no turn. A reading under five minutes old is not asked for again.
+fn ask_allowance(id: u64, available: Vec<crate::chat::Agent>) -> Task<Message> {
+    use crate::shell::spend::history;
+    let now = usage::now();
+    let asked = move || {
+        let Some(dir) = store::state_dir() else {
+            return;
+        };
+        let kept = history::read(&dir);
+        for agent in available {
+            let fresh = history::latest(&kept, agent)
+                .is_some_and(|reading| now.saturating_sub(reading.at) < ALLOWANCE_FRESH);
+            if fresh {
+                continue;
+            }
+            if let Ok(Some(quota)) = crate::chat::quota::ask(agent, usage::ASK_TIMEOUT) {
+                let _ = history::record(&dir, agent, &quota, now);
+            }
+        }
+    };
+    Task::perform(
+        async move {
+            let _ = tokio::task::spawn_blocking(asked).await;
+        },
+        move |()| Message::Chat(id, ChatMessage::Allowance),
+    )
 }
 
 #[cfg(test)]

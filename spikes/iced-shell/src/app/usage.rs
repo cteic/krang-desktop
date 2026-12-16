@@ -110,6 +110,11 @@ fn local_offset(now: u64) -> i64 {
     }
 }
 
+/// The moment allowance readings are stamped and judged at.
+pub(super) fn now() -> u64 {
+    clock().now
+}
+
 fn clock() -> Clock {
     let fixed = std::env::var(ENV_NOW).ok().and_then(|now| now.parse().ok());
     let now = fixed.unwrap_or_else(ledger::now_seconds);
@@ -396,7 +401,7 @@ impl UsagePane {
 const SOURCES: &str = "Counted by this app: turns, days, hours, projects. Printed by a CLI: tokens, cost, allowance. Typed by you: plans and prices. A figure a CLI does not print is not estimated.";
 
 /// How long one CLI may take to say what allowance is left.
-const ASK_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const ASK_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Asks each installed agent's CLI for its allowance, off the window's
 /// thread, and keeps what it printed with `now` as the time it was read.
