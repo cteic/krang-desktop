@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::*;
 use crate::preview::Platform;
 
@@ -48,7 +46,7 @@ fn watching(pane: &PreviewPane) -> Option<String> {
 }
 
 #[test]
-fn the_first_running_device_is_watched() {
+fn the_first_running_device_is_watched_and_none_is_started() {
     let off = device(Platform::Ios, "A", Power::Off);
     let on = device(Platform::Ios, "B", Power::On);
     let mut pane = pane(vec![off.clone(), on]);
@@ -68,6 +66,43 @@ fn the_first_running_device_is_watched() {
     let _ = pane.update(1, PreviewMessage::Looked(tools(), shut));
     assert_eq!(watching(&pane), None);
     assert!(pane.picture.is_none(), "its last picture is let go");
+    assert!(pane.starting.is_none());
+}
+
+#[test]
+fn a_started_device_is_shown_once_it_is_up() {
+    let off = device(Platform::Ios, "A", Power::Off);
+    let mut pane = pane(vec![off.clone(), device(Platform::Ios, "B", Power::On)]);
+    let _ = pane.update(1, PreviewMessage::Start(off.clone()));
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    assert_eq!(pane.status_note(), "Starting");
+    let on = Found {
+        devices: vec![
+            device(Platform::Ios, "B", Power::On),
+            device(Platform::Ios, "A", Power::On),
+        ],
+        problems: Vec::new(),
+    };
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), on));
+    assert_eq!(watching(&pane).as_deref(), Some("A"));
+    assert!(pane.starting.is_none());
+}
+
+#[test]
+fn another_can_be_started_while_one_runs_and_the_picture_waits() {
+    let mut pane = pane(vec![
+        device(Platform::Ios, "A", Power::On),
+        device(Platform::Android, "B", Power::Off),
+    ]);
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    let _ = pane.update(1, PreviewMessage::More);
+    assert_eq!(watching(&pane), None);
+    let mut ui = iced_test::simulator(pane.view(1));
+    assert!(ui.find("B name").is_ok() && ui.find("A name").is_err());
+    assert!(ui.click("Back to the picture").is_ok());
+    drop(ui);
+    let _ = pane.update(1, PreviewMessage::More);
+    assert_eq!(watching(&pane).as_deref(), Some("A"));
 }
 
 #[test]
@@ -101,4 +136,15 @@ fn a_lost_picture_stops_until_the_person_asks_again() {
     );
     let _ = pane.update(1, PreviewMessage::Again);
     assert_eq!(watching(&pane).as_deref(), Some("A"));
+}
+
+#[test]
+fn a_device_that_is_off_is_started_only_by_a_press() {
+    let pane = pane(vec![device(Platform::Ios, "A", Power::Off)]);
+    let mut ui = iced_test::simulator(pane.view(1));
+    assert!(ui.find("None is running").is_ok());
+    assert!(ui.click("Start").is_ok());
+    let sent: Vec<Message> = ui.into_messages().collect();
+    let start = |sent: &Message| matches!(sent, Message::Preview(1, PreviewMessage::Start(_)));
+    assert!(sent.iter().any(start));
 }

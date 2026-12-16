@@ -1,13 +1,19 @@
-//! What the preview pane shows: the devices, and the picture of one.
+//! What the preview pane shows: the picture, and beside it what can be
+//! done with this device and this project.
 
-use iced::widget::{button, column, container, image, row, scrollable, stack, text};
+use iced::widget::{
+    Column, button, column, container, image, responsive, row, scrollable, stack, text,
+};
 use iced::{ContentFit, Element, Length, Padding};
 
-use crate::preview::{Device, Power};
-use crate::style::{self, size, space};
+use crate::preview::{Device, Platform, Power};
+use crate::style::{self, measure, size, space};
 
 use super::touch_area::TouchArea;
 use super::{Message, PreviewMessage, PreviewPane};
+
+/// Under this many points wide, what is beside the picture goes below it.
+const NARROW: f32 = measure::DOCUMENTS * 2.5;
 
 fn quiet<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(words).size(size::META).style(style::muted)
@@ -21,9 +27,34 @@ fn press<'a>(words: &'a str, message: Option<Message>) -> Element<'a, Message> {
         .into()
 }
 
+fn section<'a>(name: &'a str) -> Column<'a, Message> {
+    column![text(name).size(size::BODY).font(style::ui_strong())].spacing(space::M)
+}
+
 impl PreviewPane {
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        column![self.head(id), self.shown(id)]
+        let body = responsive(move |space| {
+            let beside =
+                scrollable(container(self.side(id)).padding(Padding::default().right(space::XL)))
+                    .style(style::scrollbar);
+            let shown = self.shown(id);
+            if space.width < NARROW {
+                column![
+                    container(shown).height(Length::FillPortion(3)),
+                    beside.height(Length::FillPortion(2)).width(Length::Fill)
+                ]
+                .spacing(space::L)
+                .into()
+            } else {
+                row![
+                    container(shown).width(Length::Fill),
+                    beside.width(measure::DOCUMENTS).height(Length::Fill)
+                ]
+                .spacing(space::XL)
+                .into()
+            }
+        });
+        column![self.head(id), body]
             .spacing(space::L)
             .padding(Padding::from([space::L, space::XL]))
             .into()
@@ -56,17 +87,23 @@ impl PreviewPane {
             true => ("Looking", None),
             false => ("Look again", Some(PreviewMessage::Look)),
         };
-        row![
-            container(row(running).spacing(space::XS).wrap()).width(Length::Fill),
-            plain(look, again)
-        ]
-        .into()
+        let mut head = row![container(row(running).spacing(space::XS).wrap()).width(Length::Fill)];
+        let off = |device: &Device| device.power == Power::Off;
+        if self.device().is_some() && self.found.devices.iter().any(off) {
+            let words = if self.more {
+                "Back to the picture"
+            } else {
+                "Start another"
+            };
+            head = head.push(plain(words, Some(PreviewMessage::More)));
+        }
+        head.push(plain(look, again)).into()
     }
 
     /// The picture, or why there is none.
     fn shown(&self, id: u64) -> Element<'_, Message> {
-        let Some(device) = self.device() else {
-            return self.all_off();
+        let Some(device) = self.device().filter(|_| !self.more) else {
+            return self.to_start(id);
         };
         if let Some(why) = &self.lost {
             return column![
@@ -100,16 +137,27 @@ impl PreviewPane {
         .into()
     }
 
-    /// The devices that are off.
-    fn all_off(&self) -> Element<'_, Message> {
+    /// The devices that could be started. Nothing starts without a press.
+    fn to_start(&self, id: u64) -> Element<'_, Message> {
         if self.tools.is_none() {
             return quiet("Looking for simulators and emulators").into();
         }
         let mut list = column![].spacing(space::M);
+        if let Some((device, _)) = &self.starting {
+            let first = match device.platform {
+                Platform::Ios => "It takes a minute or so the first time.",
+                Platform::Android => "The emulator opens a window of its own too.",
+            };
+            return list
+                .push(text(format!("Starting {}", device.name)).size(size::BODY))
+                .push(quiet(first))
+                .into();
+        }
         list = list.push(
-            text(match self.found.devices.is_empty() {
-                true => "No simulator or emulator was found",
-                false => "None is running",
+            text(match (self.found.devices.is_empty(), self.more) {
+                (true, _) => "No simulator or emulator was found",
+                (false, true) => "These are off",
+                (false, false) => "None is running",
             })
             .size(size::HEADING)
             .font(style::ui_strong()),
@@ -124,15 +172,44 @@ impl PreviewPane {
         }
         let off = |device: &&Device| device.power != Power::On;
         for device in self.found.devices.iter().filter(off) {
+            let start = (device.power == Power::Off)
+                .then(|| Message::Preview(id, PreviewMessage::Start(device.clone())));
             list = list.push(
-                row![text(&device.name).size(size::BODY), quiet(&device.system),]
-                    .spacing(space::L)
-                    .align_y(iced::Alignment::Center),
+                row![
+                    press("Start", start),
+                    text(&device.name).size(size::BODY),
+                    quiet(&device.system),
+                ]
+                .spacing(space::L)
+                .align_y(iced::Alignment::Center),
             );
         }
         scrollable(list.width(Length::Fill))
             .style(style::scrollbar)
             .height(Length::Fill)
             .into()
+    }
+
+    fn side(&self, id: u64) -> Element<'_, Message> {
+        let mut side = column![].spacing(space::HUGE).width(Length::Fill);
+        if let Some(problem) = &self.problem {
+            side = side.push(text(problem).size(size::META).style(style::bad));
+        }
+        if self.picture.is_some()
+            && let Some(device) = self.device()
+        {
+            side = side.push(match device.platform {
+                Platform::Ios => section("Touch")
+                    .push(quiet(
+                        "The picture here is to look at. No tool that comes with Xcode can tap or type in a simulator, so use its own window.",
+                    ))
+                    .push(press(
+                        "Show its window",
+                        Some(Message::Preview(id, PreviewMessage::Window)),
+                    )),
+                Platform::Android => section("Touch").push(quiet("The picture here is to look at.")),
+            });
+        }
+        side.into()
     }
 }
