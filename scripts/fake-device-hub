@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""A stand-in for Expo Device Hub, for the tests and the pictures. It prints
+the link with its token as the real one does, answers /healthz, and shows a
+made-up page only with the token. `fake-device-hub --folder <dir> <args>`:
+scripts/fake-node passes the hub's folder.
+
+It writes its arguments to `hub-told` in that folder and its process id to
+`hub-pid`. scripts/fake-node writes the names of the variables the app gave
+it to `hub-env`. `fake-mode` in the folder says how to behave:
+
+  wide      also listen on every network, which the app must refuse
+  die       stop two seconds after it is ready
+  stubborn  ignore SIGTERM, so only SIGKILL ends it
+  slow      take ten seconds to end after SIGTERM
+  late      wait a minute before it says it is ready
+"""
+import os
+import secrets
+import signal
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+args = sys.argv[1:]
+folder = Path(args[args.index("--folder") + 1])
+told = [arg for index, arg in enumerate(args) if arg != "--folder" and args[index - 1] != "--folder"]
+
+
+def value(name, default=None):
+    return told[told.index(name) + 1] if name in told else default
+
+
+mode = (folder / "fake-mode").read_text().strip() if (folder / "fake-mode").exists() else ""
+(folder / "hub-told").write_text(" ".join(told) + "\n")
+(folder / "hub-pid").write_text(f"{os.getpid()}\n")
+
+token = secrets.token_urlsafe(32)
+port = int(value("--port", "3400"))
+host = value("--host", "127.0.0.1")
+device = value("--single-device", "none")
+
+PAGE = """<!doctype html><title>Device Hub</title>
+<style>body{margin:0;background:#1d1f21;color:#ddd;font:15px -apple-system,sans-serif;
+display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh}
+.phone{width:240px;height:480px;border-radius:36px;background:linear-gradient(160deg,#3b4a6b,#141820);
+display:flex;align-items:center;justify-content:center;color:#fff}</style>
+<div class="phone"><p id="said">Made-up simulator</p></div>
+<p><a id="away" href="https://example.org/">A link to another site</a></p>
+<script>document.querySelector('.phone').onclick=()=>{said.textContent='Tapped';};</script>
+"""
+
+
+class Hub(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.answer(200, "application/json", b'{"status":"ok"}')
+        if self.path.split("?")[0] == "/" and f"token={token}" in self.path:
+            return self.answer(200, "text/html; charset=utf-8", PAGE.encode())
+        self.answer(401, "text/plain", b"a token is needed")
+
+    def answer(self, status, kind, body):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+server = ThreadingHTTPServer((host, port), Hub)
+if mode == "wide":
+    # A second listener open to every network, as WebRTC opened.
+    wide = ThreadingHTTPServer(("0.0.0.0", 0), Hub)
+
+
+def end(*_):
+    if mode == "slow":
+        time.sleep(10)
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == "stubborn" else end)
+if mode == "die":
+    threading.Timer(2.0, lambda: os._exit(1)).start()
+if mode == "late":
+    time.sleep(60)
+print("Expo Device Hub ready\n", flush=True)
+print(f"  Local:   http://localhost:{port}/?token={token}", flush=True)
+print("  Network: pass --host 0.0.0.0 to expose on your local network", flush=True)
+print(f'[startup] {{"phase":"device-options","device":"{device}","status":"complete"}}', flush=True)
+server.serve_forever()

@@ -182,3 +182,58 @@ fn a_react_native_project_offers_its_preview_and_opens_it_once() {
     bench.send(Message::Bar(BarMessage::Home));
     assert!(!bench.app.is_native());
 }
+
+#[test]
+fn preview_on_both_opens_one_pane_for_each_platform_or_says_which_is_missing() {
+    use super::Body;
+    use crate::preview::{Platform, tools::Tools};
+    let mut bench = Bench::new("both");
+    let package = r#"{"dependencies":{"react-native":"0.80.0"}}"#;
+    std::fs::write(bench.dir.join("demo-api/package.json"), package).unwrap();
+    bench.open("demo-api");
+    let platforms = |app: &App| {
+        let mut found: Vec<Option<Platform>> = app
+            .panes
+            .values()
+            .filter_map(|pane| match &pane.body {
+                Body::Preview(preview) => Some(preview.platform),
+                _ => None,
+            })
+            .collect();
+        found.sort_by_key(|platform| platform.map(Platform::word));
+        found
+    };
+    let tools = |xcrun: bool, adb: bool| Tools {
+        xcrun: xcrun.then(|| PathBuf::from("/demo/xcrun")),
+        developer: None,
+        adb: adb.then(|| PathBuf::from("/demo/adb")),
+        emulator: None,
+    };
+    bench.send(Message::PreviewBothFound(tools(true, true)));
+    assert_eq!(
+        platforms(&bench.app),
+        [Some(Platform::Android), Some(Platform::Ios)]
+    );
+    assert!(bench.app.notice.is_none());
+    // A saved layout keeps each pane to its platform.
+    let words: Vec<Option<String>> = bench
+        .app
+        .panes
+        .keys()
+        .filter_map(|id| match bench.app.pane_spec(*id)?.kind {
+            crate::shell::layout::PaneKind::Preview { platform, .. } => Some(platform),
+            _ => None,
+        })
+        .collect();
+    assert!(words.contains(&Some(String::from("android"))), "{words:?}");
+    assert!(words.contains(&Some(String::from("ios"))), "{words:?}");
+
+    // The notice's timer needs a runtime.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let mut bench = Bench::new("one");
+    bench.send(Message::PreviewBothFound(tools(true, false)));
+    assert_eq!(platforms(&bench.app), [Some(Platform::Ios)]);
+    let (_, said) = bench.app.notice.clone().unwrap();
+    assert!(said.starts_with("Android is left out"), "{said}");
+}

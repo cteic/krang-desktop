@@ -873,6 +873,57 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 None => after(Duration::from_millis(200), Step::Show(number)),
             }
         }
+        // Presses Control this simulator in the first preview pane, once it
+        // has a picture. `preview-control-install` then presses Install.
+        // `preview-control-drive` then runs the script in the file
+        // `KRANG_SELFTEST_HUB_SCRIPT` in the hub's page every 100 ms, once
+        // it is open: that is how taps through the pane itself are tried.
+        // A page behind other windows gets few timers of its own.
+        Ok("preview-control-drive") => {
+            use super::preview::{Control, ControlMessage, PreviewMessage};
+            let open = |pane: &Pane| matches!(&pane.body, Body::Preview(preview) if preview.hub().is_some());
+            if let Some(id) = find_pane(app, open).filter(|id| app.web.has(*id)) {
+                let script = std::env::var_os("KRANG_SELFTEST_HUB_SCRIPT")
+                    .and_then(|file| std::fs::read_to_string(file).ok())
+                    .unwrap_or_default();
+                app.web.run_script(id, &script);
+                return after(Duration::from_millis(100), Step::Show(number));
+            }
+            let off = |pane: &Pane| matches!(&pane.body, Body::Preview(preview) if preview.picture().is_some() && preview.control() == &Control::Off);
+            let again = after(Duration::from_millis(300), Step::Show(number));
+            match find_pane(app, off) {
+                Some(id) => Task::batch([
+                    Task::done(Message::Preview(
+                        id,
+                        PreviewMessage::Control(ControlMessage::Ask),
+                    )),
+                    again,
+                ]),
+                None => again,
+            }
+        }
+        Ok(show @ ("preview-control" | "preview-control-install")) => {
+            use super::preview::{Control, ControlMessage, PreviewMessage};
+            let control =
+                |id, message| Task::done(Message::Preview(id, PreviewMessage::Control(message)));
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Preview(preview)
+                    if preview.picture().is_some() || preview.control() != &Control::Off =>
+                {
+                    Some((*id, preview.control().clone()))
+                }
+                _ => None,
+            });
+            let again = after(Duration::from_millis(200), Step::Show(number));
+            match found {
+                Some((id, Control::Off)) => Task::batch([control(id, ControlMessage::Ask), again]),
+                Some((id, Control::Asking(_))) if show == "preview-control-install" => {
+                    control(id, ControlMessage::Install)
+                }
+                Some((_, Control::Checking)) | None => again,
+                Some(_) => Task::none(),
+            }
+        }
         // Shows the Reviews tab. `reviews-pull` then opens the first pull
         // request with a failed check, `reviews-branch` the first local
         // branch, and `reviews-review` also reviews that branch.
@@ -1498,6 +1549,7 @@ fn finish(app: &mut App) -> Task<Message> {
         }
         _ => {}
     }
+    app.stop_hubs();
     app.save();
     if let Some(tool) = &app.tool {
         tool.close();

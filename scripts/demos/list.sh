@@ -15,6 +15,7 @@ demo permission dark permission $morning KRANG_SELFTEST_PERMIT=allow
 demo agents dark agents $morning
 demo usage dark usage $usage KRANG_NOW=1797336000
 demo preview dark preview KRANG_FAKE_DEVICES=android FAKE_SCREEN_AT="$work/screen"
+demo touch dark touch KRANG_NPM_BIN="$PWD/scripts/fake-npm" KRANG_NODE_BIN="$PWD/scripts/fake-node"
 demo documents light documents $morning
 demo find dark find $morning
 demo billing dark themes $morning KRANG_KEYCHAIN_SERVICE=ie.cteic.krang-desktop.demo ANTHROPIC_API_KEY=sk-test-0000

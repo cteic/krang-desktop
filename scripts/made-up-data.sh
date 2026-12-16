@@ -417,7 +417,8 @@ cat > "$swim/package.json" <<'JSON'
 {"scripts":{"start":"expo start --port 48081"},
 "dependencies":{"expo":"58.0.0","react-native":"0.89.0","react-native-web":"0.21.0"}}
 JSON
-for scene in preview-ios preview-android preview-none preview-ask; do
+for scene in preview-ios preview-android preview-none preview-ask \
+  preview-control-ask preview-control-starting preview-control-no-node; do
   case $scene in preview-ios) ratio=0.36 ;; *) ratio=0.3 ;; esac
   for theme in dark light; do
     mkdir -p "$work/state-$scene-$theme"

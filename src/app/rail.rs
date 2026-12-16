@@ -328,6 +328,15 @@ impl App {
                 Message::ShowPreview,
             )
         }))
+        .extend(self.is_native().then(|| {
+            self.rail_row(
+                Icon::Phone,
+                "Preview on both",
+                None,
+                false,
+                Message::PreviewBoth,
+            )
+        }))
         .spacing(space::XXS);
         column![]
             .extend(place.map(|path| self.project_heading(path)))

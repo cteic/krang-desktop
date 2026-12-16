@@ -125,6 +125,9 @@ pub enum Message {
     Preview(u64, PreviewMessage),
     /// Go to the project's preview pane, or open one beside the pane in use.
     ShowPreview,
+    /// Open an iOS and an Android preview side by side.
+    PreviewBoth,
+    PreviewBothFound(crate::preview::tools::Tools),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The panel that searches the chat history.
@@ -261,6 +264,8 @@ pub struct App {
     saver: Option<Saver>,
     /// The agents that run, as the state folder has them.
     running: Vec<leftover::Agent>,
+    /// The device hubs that preview panes run, for the same reason.
+    hubs: Vec<leftover::Agent>,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
     selftest: Option<selftest::SelfTest>,
@@ -412,6 +417,16 @@ impl App {
         };
         // Before a chat can be resumed beside an agent still on its session.
         let left = state_dir.as_deref().map_or(0, leftover::end);
+        // Returns at once: each hub gets its minute to end on its own.
+        let hubs = state_dir
+            .as_deref()
+            .map_or(0, crate::preview::hub::stop::end_left);
+        let aside = match hubs {
+            0 => aside,
+            _ => format!(
+                "Device hubs a run that did not quit left are being stopped: {hubs}. {aside}"
+            ),
+        };
         let aside = match left {
             0 => aside,
             _ => format!(
@@ -477,6 +492,7 @@ impl App {
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
             running: Vec::new(),
+            hubs: Vec::new(),
             saver: state_dir.clone().and_then(Saver::new),
             state_dir,
             default_vault,
@@ -612,6 +628,7 @@ impl App {
             NewPane::Reviews => PaneKind::Reviews,
             NewPane::Preview => PaneKind::Preview {
                 directory: project.or_else(|| Some(directory?.to_string_lossy().into_owned())),
+                platform: None,
             },
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
@@ -763,8 +780,14 @@ impl App {
                 task = load;
                 Body::Reviews(Box::new(pane))
             }
-            PaneKind::Preview { directory } => {
-                let (body, look) = self.new_preview(id, directory);
+            PaneKind::Preview {
+                directory,
+                platform,
+            } => {
+                let platform = platform
+                    .as_deref()
+                    .and_then(crate::preview::Platform::from_word);
+                let (body, look) = self.new_preview(id, directory, platform);
                 task = look;
                 body
             }
@@ -919,6 +942,7 @@ impl App {
             Body::Plugins(_) => PaneKind::Plugins,
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
+                platform: preview.platform.map(|platform| platform.word().to_string()),
             },
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
@@ -1210,7 +1234,14 @@ impl App {
         } else {
             self.panes
                 .iter()
-                .filter(|(id, pane)| matches!(pane.body, Body::Web(_)) && self.is_visible(**id))
+                .filter(|(id, pane)| {
+                    let page = match &pane.body {
+                        Body::Web(_) => true,
+                        Body::Preview(preview) => preview.hub().is_some(),
+                        _ => false,
+                    };
+                    page && self.is_visible(**id)
+                })
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -1243,7 +1274,7 @@ impl App {
             return Task::none();
         };
         for (other, pane) in &self.panes {
-            if *other != id && matches!(pane.body, Body::Web(_)) {
+            if *other != id && (matches!(pane.body, Body::Web(_)) || self.web.has(*other)) {
                 self.web.blur(*other);
             }
         }
@@ -1736,8 +1767,10 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) | Body::Plugins(_) => {}
+                Body::Preview(preview) => self.close_preview(id, preview),
+                Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => {}
             }
+            self.note_hubs();
         }
     }
 
@@ -3027,6 +3060,8 @@ impl App {
                 self.hold_command(call);
             }
             Message::ShowPreview => return self.show_preview(),
+            Message::PreviewBoth => return self.preview_both(),
+            Message::PreviewBothFound(tools) => return self.preview_both_found(&tools),
             Message::RunAnswer(answer) => return self.answer_command(answer),
             Message::Plugins(id, message) => {
                 if let Some(Body::Plugins(plugins)) =
@@ -3216,6 +3251,7 @@ impl App {
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
                     Some(Command::RescuedEdits) => self.open_rescued(),
+                    Some(Command::PreviewBoth) => self.preview_both(),
                     None => self.focus_task(),
                 };
             }

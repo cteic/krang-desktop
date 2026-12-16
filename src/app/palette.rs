@@ -42,9 +42,11 @@ pub enum Command {
     SearchChats,
     /// Go to one of the tabs that are always in the rail.
     Show(Pinned),
+    /// An iOS and an Android preview side by side.
+    PreviewBoth,
 }
 
-pub const COMMANDS: [(Command, &str); 53] = [
+pub const COMMANDS: [(Command, &str); 54] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
@@ -177,6 +179,10 @@ pub const COMMANDS: [(Command, &str); 53] = [
     (
         Command::Add(NewPane::Preview, false),
         "Add a preview pane on the right: a simulator or emulator",
+    ),
+    (
+        Command::PreviewBoth,
+        "Preview on both: an iOS simulator and an Android emulator side by side",
     ),
     (Command::ClosePane, "Close the pane"),
     (Command::CloseTab, "Close the tab"),

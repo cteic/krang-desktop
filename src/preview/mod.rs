@@ -6,6 +6,7 @@
 //! list of what each one can and cannot do.
 
 pub mod devices;
+pub mod hub;
 pub mod picture;
 pub mod project;
 pub mod tools;
@@ -16,6 +17,22 @@ pub mod watch;
 pub enum Platform {
     Ios,
     Android,
+}
+
+impl Platform {
+    /// How a saved layout names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ios => "ios",
+            Self::Android => "android",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        [Self::Ios, Self::Android]
+            .into_iter()
+            .find(|platform| platform.word() == word)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

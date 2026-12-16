@@ -93,6 +93,10 @@ A running emulator. Taps go to the device, and its screen can be attached to a q
 
 ![A running Android emulator beside a chat: a tap opens a line, a button is pressed, and the screen is attached to a new chat](images/demos/preview.gif)
 
+Touch on a simulator: the question before the install, the start, and back to the picture. The hub's page is a system web view, which the app's own pictures leave out, so the live part is not filmed. The space where it goes is empty here.
+
+![A made-up simulator beside a chat: Control this simulator asks before installing, then starts, then goes back to the picture](images/demos/touch.gif)
+
 ## Themes
 
 Krang, Midnight, Graphite and Clay, dark and light.

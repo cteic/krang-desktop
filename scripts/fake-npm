@@ -1,0 +1,22 @@
+#!/bin/sh
+# A stand-in for npm, for trying the iOS touch install without a network.
+# Point the app at it with KRANG_NPM_BIN=scripts/fake-npm. It answers only
+# the one install the app asks for, and writes down what it was asked in
+# `npm-told` in the folder it runs in. The app passes npm no variable of
+# its own, so `fake-mode` in that folder says how to behave: `offline`
+# fails as npm does with no network.
+echo "$* registry=${npm_config_registry:-}" > npm-told
+if [ "$(cat fake-mode 2>/dev/null)" = offline ]; then
+  echo "npm error code ENOTFOUND" >&2
+  echo "npm error network request to https://registry.npmjs.org/expo-device-hub failed" >&2
+  exit 1
+fi
+case "$*" in
+  "install --ignore-scripts --save-exact expo-device-hub@"*) ;;
+  *) echo "fake-npm: not answered: $*" >&2; exit 2 ;;
+esac
+dir=node_modules/expo-device-hub
+mkdir -p "$dir/dist/server"
+printf '{"name":"expo-device-hub","version":"%s"}\n' "${4#expo-device-hub@}" > "$dir/package.json"
+echo "// A stand-in. scripts/fake-node runs scripts/fake-device-hub for it." > "$dir/dist/server/cli.mjs"
+echo "added 1 package"

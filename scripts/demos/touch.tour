@@ -1,0 +1,17 @@
+# Touch on a simulator: the question before the install, the start, and
+# back to the picture. The hub's page is a system web view, which the app's
+# own pictures leave out, so the space where it goes is empty here.
+cut
+await "Live"
+wait 1200
+roll
+wait 600
+click "Control this simulator"
+await "Install Expo Device Hub?"
+wait 3000
+click "Install"
+await "Back to the picture"
+wait 2500
+click "Back to the picture"
+await "Live"
+wait 1800

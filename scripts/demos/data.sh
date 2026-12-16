@@ -133,6 +133,11 @@ state preview preview-android-dark "$swim" <<JSON
 {"title":"swim-log","named":true,"project":"$swim","focus":1,"tree":$(beside 0.3 "$(chat claude "$swim")" "{\"pane\":{\"type\":\"preview\",\"directory\":\"$swim\"}}")}
 JSON
 
+# Touch on the made-up simulator, through stand-ins for npm and the hub.
+state touch preview-ios-dark "$swim" <<JSON
+{"title":"swim-log","named":true,"project":"$swim","focus":1,"tree":$(beside 0.3 "$(chat claude "$swim")" "{\"pane\":{\"type\":\"preview\",\"directory\":\"$swim\"}}")}
+JSON
+
 # A project with a plan, decisions and notes to open and to search.
 pier="$HOME/src/pier-lights"
 cp -R "$work/home/work/documents-light/pier-lights" "$pier"

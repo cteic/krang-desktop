@@ -93,6 +93,9 @@ pub enum PaneKind {
     Preview {
         #[serde(default)]
         directory: Option<String>,
+        /// Only devices of this platform, `ios` or `android`. None for any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform: Option<String>,
     },
     /// A project's Krang Work issues.
     Work {
@@ -214,6 +217,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
         "plugins" => PaneKind::Plugins,
         "preview" => PaneKind::Preview {
             directory: text(table, "directory"),
+            platform: text(table, "platform"),
         },
         "dashboard" => PaneKind::Dashboard,
         "work" => PaneKind::Work {
@@ -430,9 +434,13 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         PaneKind::Reviews => set("type", Some("reviews")),
         PaneKind::Plugins => set("type", Some("plugins")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
-        PaneKind::Preview { directory } => {
+        PaneKind::Preview {
+            directory,
+            platform,
+        } => {
             set("type", Some("preview"));
             set("directory", directory.as_deref());
+            set("platform", platform.as_deref());
         }
         PaneKind::Work { directory, .. } => {
             set("type", Some("work"));
