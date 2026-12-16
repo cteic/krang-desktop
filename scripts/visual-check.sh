@@ -472,6 +472,26 @@ scene() {
 
 scene chat-empty chat 2 KRANG_SELFTEST_PROMPTS=' '
 scene chat-turns chat 9
+# A command that the real `kd` asks to run in a new terminal. It is never
+# allowed, so it never runs.
+# The script wipes the prompt first: it names this machine.
+cat > "$HOME/src/demo-api/ask.sh" <<'SH'
+#!/bin/sh
+sleep 1
+printf '\033[2J\033[3J\033[H$ kd term -- "pnpm test && pnpm build"\n'
+kd term -- "pnpm test && pnpm build"
+SH
+chmod +x "$HOME/src/demo-api/ask.sh"
+cat > "$work/command.toml" <<TOML
+title = "demo-api"
+[[panes]]
+id = "term"
+type = "terminal"
+directory = "$HOME/src/demo-api"
+commands = ["./ask.sh"]
+TOML
+scene command command 5 KRANG_SELFTEST_PROMPTS=' '
+rm -f "$HOME/src/demo-api/ask.sh"
 scene palette chat 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=palette
 # Before the work scenes: starting on an issue adds branches to demo-api.
 reviews="KRANG_NOW=$dashboard_now TZ=UTC"

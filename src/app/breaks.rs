@@ -399,7 +399,8 @@ impl App {
         let (covered, problem) = (self.breaks.blocking(), self.breaks.problem.clone());
         let notices = self.breaks.update(message);
         let waiting = |body: &Body| matches!(body, Body::Chat(chat) if chat.needs_person());
-        let waiting = self.panes.values().any(|pane| waiting(&pane.body));
+        let waiting =
+            !self.commands.is_empty() || self.panes.values().any(|pane| waiting(&pane.body));
         self.breaks.waits(waiting);
         let enforced = self.breaks.settings.overlay;
         let mut tasks = Vec::new();

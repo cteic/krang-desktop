@@ -105,16 +105,24 @@ impl ToolCall {
 impl ToolCall {
     /// A permit request from `pane`, and where its answer arrives.
     pub fn for_test(pane: u64) -> (Self, Receiver<Response>) {
+        Self::for_test_of(
+            pane,
+            Command::Permit {
+                tool: String::from("Bash"),
+                input: serde_json::json!({}),
+                id: String::new(),
+            },
+        )
+    }
+
+    /// Any request from `pane`, and where its answer arrives.
+    pub fn for_test_of(pane: u64, command: Command) -> (Self, Receiver<Response>) {
         let (reply, answer) = sync_channel(1);
         let request = Request {
             v: crate::kd::protocol::VERSION,
             pane,
             token: String::new(),
-            command: Command::Permit {
-                tool: String::from("Bash"),
-                input: serde_json::json!({}),
-                id: String::new(),
-            },
+            command,
         };
         let call = Self {
             request,
@@ -179,7 +187,7 @@ struct Patience {
 }
 
 /// Hands a request to the window and waits for the answer. A permit
-/// request waits for a person. When nobody answers in time the answer is
+/// request, or a command to run in a terminal, waits for a person. When nobody answers in time the answer is
 /// no, and the window is told so the pane stops showing the request.
 fn ask_window(
     calls: &UnboundedSender<ToolCall>,
@@ -188,6 +196,7 @@ fn ask_window(
     cover: &Cover,
 ) -> Response {
     let permit = matches!(request.command, Command::Permit { .. });
+    let waits = request.command.waits_for_person();
     let (reply, answer) = sync_channel(1);
     let call = ToolCall {
         request,
@@ -197,19 +206,23 @@ fn ask_window(
     if calls.send(call.clone()).is_err() {
         return Response::err("the app is closing");
     }
-    let answered = if permit {
+    let answered = if waits {
         call.wait_for_person(&answer, patience, cover)
     } else {
         call.wait(&answer, ANSWER_WITHIN)
     };
     match answered {
         Some(response) => response,
-        None if permit => {
+        None if waits => {
             let _ = calls.send(ToolCall {
                 lapsed: true,
                 ..call
             });
-            Verdict::deny(crate::chat::permit::TOO_LATE).response()
+            if permit {
+                Verdict::deny(crate::chat::permit::TOO_LATE).response()
+            } else {
+                Response::err(crate::chat::permit::TOO_LATE)
+            }
         }
         None => Response::err("the app did not answer in time"),
     }

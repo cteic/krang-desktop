@@ -18,6 +18,7 @@ mod probe;
 mod projects;
 mod rail;
 mod reviews;
+mod running;
 mod scroll;
 pub mod selftest;
 mod sessions;
@@ -130,6 +131,8 @@ pub enum Message {
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
     Tool(ToolCall),
+    /// Allow once or Deny, for a command `kd` wants to run.
+    RunAnswer(running::RunAnswer),
     VaultOpened(PathBuf, std::sync::Arc<std::sync::Mutex<Option<Index>>>),
     /// A status line control: the action runs on that pane, focused first.
     PaneAction(u64, Action),
@@ -207,6 +210,8 @@ pub struct App {
     run_feed: Feed<RunEvent>,
     web_feed: Feed<WebEvent>,
     tool_feed: Feed<ToolCall>,
+    /// Commands `kd` wants to run, until the person answers.
+    commands: running::Commands,
     /// The `kd` socket, when it could be opened.
     tool: Option<Tool>,
     web: WebHost,
@@ -423,6 +428,7 @@ impl App {
             run_feed: Feed::new("runs", run_receiver),
             web_feed: Feed::new("web", web_receiver),
             tool_feed: Feed::new("kd", tool_receiver),
+            commands: running::Commands::default(),
             tool,
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
@@ -1013,7 +1019,8 @@ impl App {
             return;
         }
         let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
-        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count();
+        let waiting =
+            self.live.rows.iter().filter(|row| waits(row.state)).count() + self.commands.len();
         crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
     }
 
@@ -1648,6 +1655,7 @@ impl App {
     /// caller keeps it with `keep_chat` first, while the pane is still in
     /// its tab, because the tab says which project the chat is in.
     fn drop_pane(&mut self, id: u64) {
+        self.drop_commands_of(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             match &mut pane.body {
                 Body::Chat(chat) => {
@@ -1846,9 +1854,19 @@ impl App {
                 }
                 (PaneKind::Web { url: target }, down)
             }
+            // `Message::Tool` holds a command for the person before it gets
+            // here. Nothing in this function may run one.
+            kd::Command::Term {
+                command: Some(_), ..
+            } => {
+                return (
+                    Response::err("a command runs only when the person allows it"),
+                    Task::none(),
+                );
+            }
             kd::Command::Term {
                 directory,
-                command,
+                command: None,
                 down,
             } => {
                 if let Some(directory) = directory.as_deref().filter(|path| !is_dir(path)) {
@@ -1860,7 +1878,7 @@ impl App {
                 (
                     PaneKind::Terminal {
                         directory,
-                        commands: command.into_iter().collect(),
+                        commands: Vec::new(),
                     },
                     down,
                 )
@@ -2779,6 +2797,7 @@ impl App {
         self.sync_web();
         self.mark_seen();
         self.mark_permits();
+        self.mark_commands();
         if let Some(tool) = &self.tool {
             tool.cover(self.breaks.blocking());
         }
@@ -2912,6 +2931,10 @@ impl App {
             Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
                 self.permit(call);
             }
+            Message::Tool(call) if call.request.command.waits_for_person() => {
+                self.hold_command(call);
+            }
+            Message::RunAnswer(answer) => return self.answer_command(answer),
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
@@ -4099,15 +4122,14 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let narrow = self.width < measure::NARROW;
-        let grid = container(self.panes_view())
-            .height(Length::Fill)
-            .padding(if narrow {
-                Padding::from([space::NONE, space::L]).bottom(space::L)
-            } else {
-                Padding::from([space::NONE, space::L])
-                    .left(space::NONE)
-                    .bottom(space::L)
-            });
+        let panes = column![self.command_card(), self.panes_view()];
+        let grid = container(panes).height(Length::Fill).padding(if narrow {
+            Padding::from([space::NONE, space::L]).bottom(space::L)
+        } else {
+            Padding::from([space::NONE, space::L])
+                .left(space::NONE)
+                .bottom(space::L)
+        });
         let body: Element<'_, Message> = if narrow {
             column![
                 self.top_bar(),

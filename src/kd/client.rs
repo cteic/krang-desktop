@@ -5,9 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use super::protocol::{
-    Command, MAX_LINE_BYTES, PERMIT_LONGEST, Request, Response, decode_response, encode,
-};
+use super::protocol::{MAX_LINE_BYTES, PERMIT_LONGEST, Request, Response, decode_response, encode};
 
 /// Longer than any wait the app does on the tool's behalf.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,12 +40,13 @@ fn send_within(socket: &Path, line: &[u8], within: Duration) -> Result<Response,
     decode_response(&answer)
 }
 
-/// A permit request waits for a person, so its answer may take as long as
-/// the app allows one, and a little more for the app to say so itself.
+/// A request that waits for a person may take as long as the app allows
+/// one, and a little more for the app to say so itself.
 pub fn call(socket: &Path, request: &Request) -> Result<Response, String> {
-    let within = match request.command {
-        Command::Permit { .. } => PERMIT_LONGEST + TIMEOUT,
-        _ => TIMEOUT,
+    let within = if request.command.waits_for_person() {
+        PERMIT_LONGEST + TIMEOUT
+    } else {
+        TIMEOUT
     };
     send_within(socket, &encode(request)?, within)
 }

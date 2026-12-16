@@ -202,7 +202,7 @@ const TOOLS: [Tool; 9] = [
     },
     Tool {
         name: "kd_term",
-        description: "Krang Desktop pane tool: opens a terminal pane, and types a first command into it.",
+        description: "Krang Desktop pane tool: opens a terminal pane, and types a first command into it. The person must allow the command first, so the answer may take a while. If they say no, do not ask again.",
     },
     Tool {
         name: "kd_chat",

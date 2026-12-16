@@ -161,6 +161,12 @@ impl<R: Reply> Queue<R> {
         self.waiting.front().map(|first| (first.number, &first.ask))
     }
 
+    /// Where the answer to the request on show goes.
+    pub fn reply(&self, number: u64) -> Option<&R> {
+        let first = self.waiting.front().filter(|first| first.number == number);
+        first.map(|first| &first.reply)
+    }
+
     pub fn len(&self) -> usize {
         self.waiting.len()
     }
@@ -223,6 +229,17 @@ impl<R: Reply> Queue<R> {
                 }
             })
             .collect()
+    }
+
+    /// A no to some of the requests, wherever they are in the queue.
+    pub fn deny_where(&mut self, is: impl Fn(&R) -> bool, why: &str) {
+        self.waiting.retain(|waiting| {
+            let refused = is(&waiting.reply);
+            if refused {
+                waiting.reply.send(&Verdict::deny(why));
+            }
+            !refused
+        });
     }
 
     /// Takes out a request whose time ran out. The side that kept the time
