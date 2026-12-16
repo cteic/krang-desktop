@@ -1909,3 +1909,23 @@ mouse, and a press on the menu bar mark.
 
 Not checked: the preview with a real React Native app, and a press on the
 picture in a live window.
+
+## 2026-12-16, later: reading a pull request in the app
+
+Pete called reviewing pull requests "a real pain point". The queue now opens
+a reading screen: files with a viewed mark, a coloured diff, the changed
+words, and the lines worth a second look. Lock files and generated files are
+folded. It remembers the place, and shows only what is new after a push.
+
+- **Posting takes two presses.** The first shows the account, the pull request,
+  the commit and every word. The second posts. No key posts and nothing
+  merges. It was tested against a stand-in for `gh`: no real review was sent.
+- **Measured**, release build, loaded machine, 5,000 changed lines: 17.0 ms
+  median from a scroll step to its frame, 22.8 ms at most, 283 frames.
+  `scripts/measure-review.sh` repeats it.
+- The first scroll measurement crashed the app. The cause is fixed and has a
+  test.
+- A real read of this repository's own list took 17.8 s: 119 open pull
+  requests in one stack.
+
+The merged build has 902 passing tests and 100 kept pictures.
