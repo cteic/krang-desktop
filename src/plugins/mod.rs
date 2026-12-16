@@ -6,6 +6,7 @@
 //! Names and descriptions come from plugin authors, so they are untrusted
 //! text: see [`plain`] and [`argument`].
 
+pub mod act;
 pub mod rows;
 pub mod text;
 
