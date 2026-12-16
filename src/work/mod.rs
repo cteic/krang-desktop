@@ -1,7 +1,8 @@
 //! Krang Work, the issue tracker, as this app reads it. The app asks the
 //! `krang` command for the issues as JSON and never opens the store's
-//! files. It reads only: approving an issue and accepting its result stay
-//! with the owner, in `krang issue approve` and `krang issue review`.
+//! files. Approving an issue and accepting its result stay with the owner,
+//! in `krang issue approve` and `krang issue review`. The one thing the app
+//! writes is the status of an issue the owner ticks off, see [`write`].
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +18,7 @@ pub mod fit;
 pub mod plan;
 pub mod queue;
 pub mod window;
+pub mod write;
 
 /// The variable that names another program to run as `krang`.
 pub const ENV_BIN: &str = "KRANG_WORK_BIN";
@@ -90,6 +92,10 @@ pub struct Issue {
     /// The budget the owner set, in days.
     pub appetite_days: Option<f64>,
     pub runs: Vec<Run>,
+    /// When the issue was made and last changed, as the tracker wrote it.
+    /// None when the listing does not say.
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +182,10 @@ struct Raw {
     appetite_days: Option<f64>,
     #[serde(default)]
     runs: Vec<RawRun>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
 }
 
 impl From<Raw> for Issue {
@@ -206,6 +216,8 @@ impl From<Raw> for Issue {
             estimate_tokens: raw.estimate_tokens.filter(|tokens| *tokens > 0),
             appetite_days: raw.appetite_days,
             runs: raw.runs.into_iter().map(Run::from).collect(),
+            created_at: raw.created_at,
+            updated_at: raw.updated_at,
         }
     }
 }
