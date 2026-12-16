@@ -26,8 +26,11 @@ pub struct Agent {
 /// again after its process has gone, and the time tells the two apart.
 const SAME_START: u64 = 3;
 
-fn file(dir: &Path) -> PathBuf {
-    dir.join("running-agents.json")
+/// The list of agents. Another kind of helper keeps a list of its own.
+pub const AGENTS: &str = "running-agents";
+
+fn file(dir: &Path, list: &str) -> PathBuf {
+    dir.join(format!("{list}.json"))
 }
 
 /// Brings a list up to date with the groups that run now. True when that
@@ -49,17 +52,22 @@ pub fn update(agents: &mut Vec<Agent>, groups: &[i32]) -> bool {
 
 /// Writes the list. An empty one removes the file.
 pub fn note(dir: &Path, agents: &[Agent]) -> std::io::Result<()> {
+    note_in(dir, AGENTS, agents)
+}
+
+/// Writes the list with this name. An empty one removes the file.
+pub fn note_in(dir: &Path, list: &str, agents: &[Agent]) -> std::io::Result<()> {
     if agents.is_empty() {
-        return match std::fs::remove_file(file(dir)) {
+        return match std::fs::remove_file(file(dir, list)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         };
     }
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_vec(agents).map_err(std::io::Error::other)?;
-    let temporary = dir.join("running-agents.json.tmp");
+    let temporary = dir.join(format!("{list}.json.tmp"));
     std::fs::write(&temporary, json)?;
-    std::fs::rename(temporary, file(dir))
+    std::fs::rename(temporary, file(dir, list))
 }
 
 /// Seconds in what `ps -o etime=` prints: `[[days-]hours:]minutes:seconds`.
@@ -87,23 +95,31 @@ fn still_runs(agent: &Agent) -> bool {
     age.is_some_and(|age| now_seconds().saturating_sub(age).abs_diff(agent.began) <= SAME_START)
 }
 
-/// Ends the agents an earlier run of the app left, and says how many. Call
-/// it only while no other app has the folder.
-pub fn end(dir: &Path) -> usize {
-    let agents: Vec<Agent> = std::fs::read(file(dir))
+/// The groups on the list with this name that an earlier run of the app
+/// left running. The list is forgotten: the caller ends them. Call it only
+/// while no other app has the folder.
+pub fn left_in(dir: &Path, list: &str) -> Vec<i32> {
+    let agents: Vec<Agent> = std::fs::read(file(dir, list))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let left: Vec<i32> = agents
+    let left = agents
         .iter()
         .filter(|agent| agent.group > 1 && still_runs(agent))
         .map(|agent| agent.group)
         .collect();
+    let _ = note_in(dir, list, &[]);
+    left
+}
+
+/// Ends the agents an earlier run of the app left, and says how many. Call
+/// it only while no other app has the folder.
+pub fn end(dir: &Path) -> usize {
+    let left = left_in(dir, AGENTS);
     for group in &left {
         runner::stop_group(*group);
     }
     runner::end_groups(&left, Instant::now() + Duration::from_secs(1));
-    let _ = note(dir, &[]);
     left.len()
 }
 
@@ -137,7 +153,7 @@ mod tests {
         let waiting = std::thread::spawn(move || child.wait());
         assert_eq!(end(&dir), 1);
         assert!(!waiting.join().unwrap().unwrap().success());
-        assert!(!file(&dir).exists());
+        assert!(!file(&dir, AGENTS).exists());
         assert!(update(&mut agents, &[]));
         assert_eq!(end(&dir), 0);
         let _ = std::fs::remove_dir_all(&dir);

@@ -6,6 +6,7 @@
 //! list of what each one can and cannot do.
 
 pub mod devices;
+pub mod hub;
 pub mod picture;
 pub mod project;
 pub mod tools;
