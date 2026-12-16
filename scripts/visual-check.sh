@@ -96,8 +96,9 @@ TOML
 # its picture is the same on every day. The clock is 09:00 UTC on Monday
 # 2 March 2026, and the scene runs in UTC.
 dashboard_now=1772442000
+for scene in dashboard dashboard-narrow dashboard-stale dashboard-done; do
 for theme in dark light; do
-  state="$work/state-dashboard-$theme"
+  state="$work/state-$scene-$theme"
   mkdir -p "$state"
   cat > "$state/ledger.jsonl" <<JSON
 {"at":$((dashboard_now - 3600)),"agent":"claude","usage":{"cost_usd":0.21,"input_tokens":18400,"output_tokens":2100}}
@@ -112,6 +113,7 @@ JSON
 {"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
 {"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
 JSON
+done
 done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
@@ -130,6 +132,34 @@ JSON
   done
 done
 
+# The rail, with as many tabs as a working day leaves: each side of its
+# switch, and the settings.
+for scene in project home settings glance; do
+  case $scene in home) active=8 ;; *) active=1 ;; esac
+  for theme in dark light; do
+    state="$work/state-$scene-$theme"
+    mkdir -p "$state"
+    api="$HOME/src/demo-api" tides="$HOME/src/tide-times"
+    cat > "$state/workspace.json" <<JSON
+{"version":1,"active":$active,"tabs":[
+{"title":"Dashboard","named":true,"tree":{"pane":{"type":"dashboard"}}},
+{"title":"What is going on with the import this week","named":true,"project":"$api","tree":{"split":{"axis":"vertical","ratio":0.45,"a":{"pane":{"type":"chat","agent":"qwen","directory":"$api"}},"b":{"pane":{"type":"files","directory":"$api"}}}}},
+{"title":"Explain the export","named":true,"project":"$api","tree":{"pane":{"type":"chat","agent":"claude","directory":"$api"}}},
+{"title":"Draw the tide curve","named":true,"project":"$tides","tree":{"pane":{"type":"chat","agent":"codex","directory":"$tides"}}},
+{"title":"Notes","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files one","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files two","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files three","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Plan a weekend on the coast with two children","named":true,"tree":{"pane":{"type":"chat","agent":"claude"}}},
+{"title":"Compare three kettles","named":true,"tree":{"pane":{"type":"chat","agent":"qwen"}}}
+]}
+JSON
+    cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$api","favourite":true,"opened":3},{"path":"$tides","favourite":false,"opened":2},{"path":"$HOME/src/ledger-app","favourite":false,"opened":1}]}
+JSON
+  done
+done
+
 cat > "$work/usage.toml" <<TOML
 title = "Usage"
 [[panes]]
@@ -137,8 +167,11 @@ id = "usage"
 type = "usage"
 TOML
 # A made-up ledger, read at a fixed time so its days never move.
-usage="KRANG_USAGE_NOW=1797336000 TZ=UTC"
-for state in usage usage-plans usage-end; do
+# Its home folder has made-up records of the other coding apps, and no other
+# scene sees them.
+usage="KRANG_USAGE_NOW=1797336000 TZ=UTC HOME=$work/home-usage"
+scripts/fake-records "$work/home-usage"
+for state in usage usage-plans usage-share usage-end; do
   for theme in dark light; do
     scripts/fake-ledger "$work/state-$state-$theme"
   done
@@ -264,6 +297,60 @@ JSON
 done
 done
 
+# The calendar at the worklog's time, with its entries and its plan. One
+# calendar is named in the settings and one was added in the app. The setup
+# scene has neither.
+cat > "$work/made-up-home.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:pool@example.com
+SUMMARY:Pool
+DTSTART:20260303T173000Z
+DTEND:20260303T183000Z
+RRULE:FREQ=WEEKLY;BYDAY=TU,TH
+END:VEVENT
+BEGIN:VEVENT
+UID:dentist@example.com
+SUMMARY:Dentist
+DTSTART:20260306T111500Z
+DTEND:20260306T120000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:visit@example.com
+SUMMARY:Visitors
+DTSTART;VALUE=DATE:20260305
+DTEND;VALUE=DATE:20260309
+END:VEVENT
+BEGIN:VEVENT
+UID:bins@example.com
+SUMMARY:Bins out
+DTSTART;VALUE=DATE:20260305
+END:VEVENT
+BEGIN:VEVENT
+UID:card@example.com
+SUMMARY:Post the card
+DTSTART;VALUE=DATE:20260305
+END:VEVENT
+END:VCALENDAR
+ICS
+for scene in calendar calendar-narrow calendar-list calendar-setup; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  cp -R "$work/state-worklog-$theme" "$state"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Calendar","named":true,"tree":{"pane":{"type":"calendar"}}}]}
+JSON
+  if [ "$scene" = calendar-setup ]; then
+    rm "$state/settings.toml"
+  else
+    cat > "$state/calendar-links.json" <<JSON
+{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"}]}
+JSON
+  fi
+done
+done
+
 # The plan at the dashboard's time, so tonight's window is 23:00 to 07:00
 # UTC. The queue holds an item that fits, one of another project on an
 # agent that prints no allowance, one that became blocked, and one started
@@ -358,6 +445,7 @@ scene() {
     with=""
     [ "$layout" = "-" ] || with="--layout $work/$layout.toml"
     env KRANG_THEME=$theme KRANG_STATE_DIR="$work/state-$name-$theme" \
+      FAKE_KRANG_DIR="$work/state-$name-$theme" \
       KRANG_SELFTEST=showcase KRANG_SELFTEST_SECONDS="$seconds" KRANG_SELFTEST_SHOT="$shot" "$@" \
       perl -e 'alarm 60; exec @ARGV' "$bin" $with >/dev/null 2>&1 || true
     if [ ! -s "$shot" ]; then
@@ -411,9 +499,24 @@ projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HO
 scene projects - 1 $projects
 scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
 scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
+scene usage-share usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-share $usage
 scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
-scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
+# The dashboard over a long and partly old list of made-up issues.
+dashboard="KRANG_NOW=$dashboard_now TZ=UTC FAKE_KRANG_LIST=long"
+scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' $dashboard
+scene dashboard-narrow - 3 KRANG_SELFTEST_PROMPTS=' ' $dashboard $narrow
+# Old issues selected to finish together, then one marked done with its undo.
+# Each scene writes to its own copy of the made-up issues.
+scene dashboard-stale - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-stale $dashboard
+scene dashboard-done - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=dashboard-done $dashboard
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
+# The same week in the Calendar tab, a day of it in a narrow window, the
+# list of calendars, and the way to add one when there is none.
+calendar="KRANG_NOW=$worklog_now TZ=UTC"
+scene calendar - 4 KRANG_SELFTEST_PROMPTS=' ' $calendar
+scene calendar-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=640x700 $calendar
+scene calendar-list - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=calendar $calendar
+scene calendar-setup - 3 KRANG_SELFTEST_PROMPTS=' ' $calendar
 # A made-up chat in every state, listed on the dashboard and marked in the rail.
 scene sessions - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=sessions KRANG_NOW=$dashboard_now TZ=UTC
 scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NOW=$dashboard_now TZ=UTC
@@ -423,6 +526,10 @@ scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NO
 scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
 # A project's documents by group, with its plan rendered beside a chat. Then
 # the same plan edited in the pane and changed on disk.
+scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
+scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 exit $failed

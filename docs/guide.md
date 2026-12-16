@@ -13,7 +13,8 @@ in `ie.cteic.krang-desktop`. Every command here runs from the repo root.
 
 ## How it looks
 
-Tabs sit in a rail on the left, and the shown tab lists its panes. Each pane
+The bar across the top has **Home** and a tab for each open project. The rail
+on the left lists what belongs to the one you are in. Each pane
 is a rounded surface. The focused pane is brighter. Beside other panes its
 status line is also filled with the accent colour. A pane that is alone has a
 plain line.
@@ -27,6 +28,36 @@ plain line.
 The app follows the system's light or dark appearance and changes with it
 while running. Dark is used when the system does not say.
 `KRANG_THEME=light` or `KRANG_THEME=dark` fixes the choice.
+
+### The top bar
+
+| Part | What it does |
+| ---- | ------------ |
+| **Home** | Your dashboard, usage, worklog and reviews, and the chats that belong to no project |
+| A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
+| **+** | Opens a project |
+| The usage figure | The share used of the plan nearest its limit, or today's tokens when no agent gives a share. A press shows every agent. |
+| The magnifier | Commands and panes, as Cmd+K |
+| The cog | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma |
+
+Drag an empty part of the bar to move the window. Double-click it to zoom.
+
+Drag the rail's right edge to make the rail wider or narrower. Double-click
+the edge to put it back. What you choose in the settings panel, and the
+rail's width, are kept in `preferences.json` in the state folder.
+
+### The Dock icon and the menu bar mark
+
+`scripts/bundle-macos.sh` makes the Dock icon from `assets/icon/icon.png`, a
+1024 pixel square. To use your own picture, replace that file and run the
+script again. Leave about 100 clear pixels at each edge, as Apple's icons do.
+To keep the app in the Dock, right-click its icon there and choose Options,
+then Keep in Dock.
+
+The mark in the menu bar is `assets/icon/menu-bar.png`, 36 pixels, black on
+clear: macOS colours it. A press brings the window to the front. The number
+beside it is how many chats wait for you. The settings panel turns it off.
+`scripts/draw-icon.swift` draws both pictures.
 
 Every colour, text size, space, radius and font family is in `src/style`.
 `tokens.rs` holds the colours for both modes and `widget.rs` holds one style
@@ -358,21 +389,22 @@ app was started in.
 
 ## Projects
 
-A project is a folder you work in. The rail lists each project with its
-tabs under it, then the tabs that belong to no project.
+A project is a folder you work in. Each open project has a tab in the top
+bar.
 
 | To | Do this |
 | -- | ------- |
-| Open a project | Press Cmd+Shift+O, or the **Open project** button. Type part of its name, or a folder such as `~/src/api`, then Enter. |
-| Go to a project | Click its name in the rail. A project with no tab gets one, with a chat in the project's folder. |
-| Keep a project listed | Click its star. Favourites come first, by name. |
+| Open a project | Press Cmd+Shift+O, or **+** in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click its tab, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
+| Keep a project's tab | Click the star beside its name in the rail. Favourites come first, by name. |
+| Close a project | Click the × on its tab. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
 
 - The list offers the projects you have opened, then every git repository
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- The rail shows every project that has a tab, every favourite, and the
-  five opened most recently.
+- The top bar shows every project with something open in it, and every
+  favourite.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.
@@ -435,8 +467,9 @@ Cmd is the Super key on Linux.
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
 | Cmd+] and Cmd+[          | Next and previous pane                         |
-| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab                       |
-| Cmd+1 to Cmd+9           | Go to a tab                                    |
+| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the project        |
+| Cmd+1, Cmd+2 to Cmd+9    | Go to Home, go to a project                    |
+| Cmd+,                    | Themes and settings                            |
 | Cmd+W, Cmd+Shift+W       | Close the pane, close the tab                  |
 | Escape                   | Close the palette, switcher, find or completion |
 | Shift+Enter in a terminal | A new line without sending, for agent prompts |
@@ -591,46 +624,90 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 
 One screen for the start of the day, across every project. Add one from
 the palette (**Add a dashboard pane**) or with `type = "dashboard"` in a
-layout. It reads the tracker through the `krang` command and never writes
-to it. `KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and
-made-up issues.
+layout. It reads the tracker through the `krang` command.
+`KRANG_WORK_BIN=scripts/fake-krang` gives it a made-up briefing and made-up
+issues.
+
+![The dashboard with what needs you first](../tests/visual/dashboard-dark.png)
 
 | Part | What it shows | Where it comes from |
 | --- | --- | --- |
-| Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
-| Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
+| Top | A greeting, and chat turns and tokens since midnight | `ledger.jsonl` |
+| Issues | One filter of the open issues at a time, for every project or one | `krang issue ls --json` |
 | Sessions | Every open chat with its state, most urgent first | The window, see "Sessions and notes" |
-| In progress | Who has which issue | The tracker's claims |
-| Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
-| Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
+| Briefing | The daily briefing, drawn as Markdown | `krang briefing` |
 | Projects | Favourites, then recent projects, with open issues each | The saved projects |
 
-- The app never approves or accepts. A review or approval row ends in the
-  command you run, such as `krang issue review DEMO-7 --accept`. Click it
-  to copy it.
+A pane 880 points wide or more has the issues on the left and the rest in a
+second column. A narrower one has two choices at the top: **Issues**, and
+**Chats and briefing**.
+
+| Filter | What it keeps |
+| --- | --- |
+| Needs you | Issues to review, then to approve, then blocked ones |
+| In progress | Issues an agent has claimed |
+| Ready | Approved issues that are free to start |
+| Stale | Issues with no change for 30 days, the oldest first |
+| All | Every open issue |
+
+- Stale goes by the tracker's own `updated`, or `created` when there
+  is no other. An issue with neither is never called stale. When no issue
+  has a date, there is no Stale filter.
+- A group shows its first eight issues and a button for the rest.
+- The app never approves an issue or accepts a result. A row to review or
+  approve has a button that copies the command, such as
+  `krang issue review DEMO-7 --accept`, for you to run.
+
+### Ticking issues off
+
+- The box in front of an issue marks it done. **Not doing** marks it
+  cancelled. Click rows to select several, or press **Select all** for the
+  rows on show, and finish them together.
+- The app runs `krang issue set <id> --status done`, or `cancelled`. The row
+  stays until the tracker answers. If it refuses, the row is as it was and
+  the tracker's words are at the foot of the list.
+- **Undo** sets the status from before. It goes back through the last 20
+  changes made in that pane.
+- An issue that is in progress or in review asks for a second press. Leaving
+  either status ends the agent's claim, and Undo does not bring it back.
+- Only your press in the window writes. No `kd` command or tool does, and
+  a test keeps the rest of the source away from it. The app does not stop an
+  agent from running `krang` itself, in its own shell or with `kd term`.
+
+![Old issues selected to finish together](../tests/visual/dashboard-stale-dark.png)
+
+### Sensitive titles
+
 - A sensitive issue shows its id and project and the words "Title hidden".
-  **Show sensitive titles** shows them. It is off each time the app starts.
-  An issue with no sensitivity set counts as sensitive.
+  **Show sensitive titles** shows them. It is off until you press it, and
+  the app then remembers your choice. An issue with no sensitivity set
+  counts as sensitive.
+- The line that offers Undo gives only the id of a hidden issue. If the
+  tracker's error holds a hidden title, the error is not shown.
 - The briefing lists issues too, so any line of it that names a sensitive
   issue by id or by title is cut down to the id while titles are hidden.
   The rest of the briefing is your own notes and is shown as written. If
   the issue list did not load, the briefing is held back until you show
-  sensitive titles.
-- Each part loads on its own. If `krang briefing` fails, the top says so
-  and the lists still load. If the issue list fails, Today and Projects
-  still show.
-- It reads again on **Refresh** and when it is opened. It has no timer of
-  its own.
-- A click on a project goes to that project. **Open work** and **Usage**
-  send a message that the window does not act on yet.
+  sensitive titles. A sensitive issue closed outside this pane is no longer
+  in the list, so a briefing that still names it shows its title.
+
+### Loading
+
+- Each part loads on its own. If `krang briefing` or the issue list fails,
+  that part says so and the others still load.
+- It reads again on **Refresh**, when it is opened and when a chat's turn
+  ends. It has no timer of its own.
+- A click on a project goes to that project. **Open work** opens the work
+  pane of the issue's project in a new tab.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+
 ## Sessions and notes
 
 Every chat is in one of five states, and each has its own marker in the
 rail: needs you (a ring), blocked (a square), ready (a bar), running (a
 dot) and idle (none). Ready means a turn ended and you have not looked at
-that chat since. The dashboard's first section lists every open chat by
+that chat since. The dashboard lists every open chat by
 urgency, and its row in the rail shows the most urgent state and a count.
 Cmd+J goes to the most urgent chat.
 
@@ -731,7 +808,8 @@ screen recording permission.
   chat and the open issue again in a window 820 points wide, and three
   projects in the rail.
   palette, the work pane, an open issue, a chat started from an issue, and
-  the usage pane at its top, at its subscriptions and at its end.
+  the usage pane at its top, at its subscriptions, at its breakdowns and at
+  its end, with made-up records of other apps.
   palette, the work pane, an open issue, a chat started from an issue, and
   the dashboard.
 - The worklog scene fetches a made-up calendar from a local file, as it
@@ -796,6 +874,7 @@ What is on the pane, top to bottom:
 | Subscriptions and allowance | A card per hosted agent: the typed plan, the period's turns, the last turn, the plan price per turn, the printed cost, and each limit the CLI printed |
 | By agent, model, project | A bar and a table row each: tokens, turns, in, out, printed cost |
 | Local and hosted | Two split bars, turns and tokens, with the counts in words |
+| Outside Krang Desktop | What the other coding apps on this Mac used, with its own sums |
 
 Three figures need care:
 
@@ -807,12 +886,60 @@ Three figures need care:
   is not money paid on a subscription.
 - **Allowance** is shown as printed. Antigravity prints the share left and
   a reset time. Claude Code prints a `utilization` number with no unit, so
-  the pane shows the number and draws no meter for it. Codex, Gemini and
-  the local agents print none.
+  the pane shows the number and draws no meter for it. `codex exec` prints
+  none, but Codex writes one in its own session records: the share of a
+  window that is used, and when it resets. The card shows the newest one
+  with its time. Gemini and the local agents print none.
 
 "Refresh allowance" runs `agy usage --json` away from the window's thread
 and keeps the reading in `quota-history.jsonl` with the time it was read.
 It spends no model turn. Nothing else on the pane starts a program.
+
+### Outside Krang Desktop
+
+Every figure above this section is for turns in this app. This section is
+for the other coding apps on this Mac. Each writes a record of its own
+sessions, and the section sums the token counts in them by app and day, for
+the same window. It is never added to the app's own figures.
+
+| App | Where its counts are | What it covers |
+| --- | --- | --- |
+| Claude Code and Claude Desktop | `~/.claude/projects` | Terminal sessions, the desktop app's code sessions, and runs by another program, each on its own row. Not the desktop app's plain chats |
+| Codex | `~/.codex/sessions` | The terminal, the desktop app, and runs by another program |
+| Qwen Code | `~/.qwen/projects` | Every session |
+| Antigravity | `transcript.jsonl` of each conversation, in `~/.gemini/antigravity` and `antigravity-cli` | The app and its command line |
+| OpenCode | Not covered | Its counts are in a database that also has a place for sign-in details, so this app does not open it |
+
+- **What is taken.** Numbers, times and ids, and an id is kept only as a
+  hash. What was said, where, and in which project is never kept. The
+  records stay on this Mac, and nothing is written to them.
+- **Cached tokens are apart.** "Fresh in" is what was sent new. "Cache
+  read" and "Cache written" are priced differently, so they have their own
+  columns. The bars show fresh tokens only.
+- **No cost is shown.** No record has a cost for a turn or a day. Claude
+  Code keeps one running cost for some sessions, with no date on it.
+- **A turn** is one message an app answered, on the day of its last reply.
+  The tokens of helper agents count, and their runs are not turns.
+- **Nothing is counted twice.** The turns this app ran are in the same
+  records. They are left out by their session, and the page says how many.
+  The app knows its sessions from the chat history, and notes each one in
+  `own-sessions.jsonl`. A chat deleted for good by an older build may still
+  be counted here. A session you began here and carried on in a terminal is
+  left out whole.
+- **Damage.** None of these shapes is a documented format. A line that is
+  damaged or has changed shape is skipped, and the page says how many.
+
+The records are read when the pane opens, when you change the window after
+five minutes, and when you press "Read again". Reading is away from the
+window's thread. Files last written over 30 days ago are not opened.
+`outside-cache.json` in the state folder keeps the numbers of each file
+under a hash of its path, so the next read opens only what changed. You can
+delete it: the next read is then as slow as the first.
+
+"Count other apps: Off" stops all of it. It is `outside_usage` in
+`preferences.json`.
+
+### Observations
 
 The observations, and when each appears:
 
@@ -831,18 +958,27 @@ To see the pane with made-up data:
 
 ```sh
 scripts/fake-ledger /tmp/krang-demo
-KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
+scripts/fake-records /tmp/krang-home
+HOME=/tmp/krang-home KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
   KRANG_ANTIGRAVITY_BIN=scripts/fake-agent target/release/krang-desktop
 ```
 
 Not wired yet: nothing writes Claude Code's limits or the limit hits while
 a chat runs. `spend::history::record` and `record_hit` are there for it.
 
+## The calendar
+
+The Calendar tab is right before Worklog in the rail. It shows a week or a
+day of your calendars, your hours and your plan, and it is where you add a
+calendar. `type = "calendar"` in a layout adds one as a pane, and
+`KRANG_SELFTEST_SHOW=calendar` goes to the tab.
+[docs/calendar.md](calendar.md) has the detail.
+
 ## The worklog
 
-The third always-on tab, under Dashboard and Usage in the rail. It tracks
-your hours by project, shows the day's calendar and lets you plan around
-it. `type = "worklog"` in a layout adds one as a pane.
+The fourth always-on tab, under Dashboard, Usage and Calendar in the rail.
+It tracks your hours by project, shows the day's calendar and lets you
+plan around it. `type = "worklog"` in a layout adds one as a pane.
 [docs/worklog.md](worklog.md) has the detail.
 
 | Part | What it does | Where it is kept |
@@ -854,7 +990,7 @@ it. `type = "worklog"` in a layout adds one as a pane.
 | Output | Your hours beside agent run time, turns, tokens, cost and local commits, for the day and its week. Export as Markdown | Read from `worklog.jsonl`, `ledger.jsonl` and `git log`. `exports/` |
 | Entries | Add, correct or delete an entry on any day | `worklog.jsonl`, one line per change |
 | Hours | Today, this week from Monday, and each project | Summed from the entries |
-| Calendar | The day's events from a private `.ics` link, read only | `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
+| Calendar | The day's events from a private `.ics` link, read only | `calendar-links.json` or `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
 | Plan | A click on a free time plans an hour. Done makes it an entry | `worklog.jsonl` |
 
 - Hours come only from what you start, stop or type. Agent chat turns are

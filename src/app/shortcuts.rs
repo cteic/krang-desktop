@@ -10,6 +10,8 @@ pub enum Action {
     NewTab,
     /// A new tab with a chat on the first installed agent.
     NewChat,
+    /// Open the settings, with the key every Mac app uses.
+    Settings,
     /// Open the list of projects.
     Projects,
     /// Show the sessions list, on the dashboard.
@@ -56,6 +58,7 @@ pub fn action(key: &Key, modifiers: Modifiers) -> Option<Action> {
         Key::Character(c) => match (c.to_lowercase().as_str(), shift) {
             ("t", false) => Action::NewTab,
             ("n", false) => Action::NewChat,
+            (",", false) => Action::Settings,
             ("d", false) => Action::SplitRight,
             ("d", true) => Action::SplitDown,
             ("]" | "}", false) => Action::NextPane,

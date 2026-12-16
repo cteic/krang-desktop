@@ -2,6 +2,7 @@
 //! of every message to the pane it is for.
 
 mod breaks;
+mod calendar;
 mod chat;
 mod dashboard;
 mod documents;
@@ -11,15 +12,20 @@ mod files;
 #[cfg(test)]
 mod keeping_tests;
 mod palette;
+#[cfg(test)]
+mod places_tests;
 mod probe;
 mod projects;
+mod rail;
 mod reviews;
 mod scroll;
 pub mod selftest;
 mod sessions;
+mod settings;
 mod shortcuts;
 mod terminal;
 mod tool;
+mod topbar;
 mod usage;
 mod web;
 mod work;
@@ -48,6 +54,7 @@ use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
+use crate::shell::prefs::{Look, Prefs};
 use crate::shell::projects::{self as registry, Projects};
 use crate::shell::saver::Saver;
 use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
@@ -111,6 +118,7 @@ pub enum Message {
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
     Worklog(u64, worklog::WorklogMessage),
+    Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
     WorklogTick,
     /// The work timer's clock, and the cover over the window in a break.
@@ -146,6 +154,10 @@ pub enum Message {
     PaletteQuery(String),
     PaletteRun(Option<Command>),
     Project(ProjectMessage),
+    /// The rail's edge.
+    Rail(rail::RailMessage),
+    Bar(topbar::BarMessage),
+    Settings(settings::SettingsMessage),
     /// Show the documents of the tab's project.
     Documents,
     /// Up or down in whichever list is open: the palette or the quick switcher.
@@ -162,6 +174,7 @@ enum Body {
     Files(FilesPane),
     Usage(usage::UsagePane),
     Worklog(Box<worklog::WorklogPane>),
+    Calendar(Box<calendar::CalendarPane>),
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
@@ -224,6 +237,12 @@ pub struct App {
     mode: Mode,
     theme_setting: Option<Mode>,
     theme: Theme,
+    /// What the person chose in the app, as it is kept.
+    prefs: Prefs,
+    rail_state: rail::Rail,
+    bar: topbar::Bar,
+    /// The pane last shown at each place of the top bar.
+    last_shown: HashMap<topbar::Place, u64>,
     /// The window's width, which decides where the tabs go.
     width: f32,
     /// The tab whose name is being typed, and the name so far.
@@ -256,6 +275,23 @@ fn window_size() -> (f32, f32) {
         .unwrap_or(style::DEFAULT_WINDOW)
 }
 
+/// A window with no title bar of its own: the app's top bar runs to the
+/// top edge, with the window's buttons over its start.
+fn window_settings() -> window::Settings {
+    let (width, height) = window_size();
+    window::Settings {
+        size: iced::Size::new(width, height),
+        min_size: Some(style::LEAST_WINDOW),
+        #[cfg(target_os = "macos")]
+        platform_specific: window::settings::PlatformSpecific {
+            title_hidden: true,
+            titlebar_transparent: true,
+            fullsize_content_view: true,
+        },
+        ..window::Settings::default()
+    }
+}
+
 pub fn run(options: Options) -> iced::Result {
     iced_winit::set_exit_message(Message::Quit);
     iced::application(move || App::boot(options.clone()), App::update, App::view)
@@ -270,13 +306,16 @@ pub fn run(options: Options) -> iced::Result {
             }
         })
         .default_font(style::ui())
-        .scale_factor(|_| style::scale(std::env::var("KRANG_SCALE").ok().as_deref()))
+        .scale_factor(|app: &App| match std::env::var("KRANG_SCALE") {
+            Ok(set) => style::scale(Some(&set)),
+            Err(_) => app.prefs.scale,
+        })
         .settings(iced::Settings {
             default_text_size: style::default_text_size(),
             ..iced::Settings::default()
         })
         .exit_on_close_request(false)
-        .window_size(window_size())
+        .window(window_settings())
         .run()
 }
 
@@ -295,6 +334,16 @@ fn axis(axis: Axis) -> pane_grid::Axis {
         Axis::Vertical => pane_grid::Axis::Vertical,
         Axis::Horizontal => pane_grid::Axis::Horizontal,
     }
+}
+
+/// Light or dark when something fixes it: `KRANG_THEME`, or else the
+/// person's choice. None follows the system.
+fn settled_mode(prefs: &Prefs) -> Option<Mode> {
+    Mode::from_env().or(match prefs.look {
+        Look::System => None,
+        Look::Dark => Some(Mode::Dark),
+        Look::Light => Some(Mode::Light),
+    })
 }
 
 impl App {
@@ -355,7 +404,13 @@ impl App {
             home.as_deref(),
             obsidian_list.as_deref(),
         );
-        let theme_setting = Mode::from_env();
+        let prefs = state_dir
+            .as_deref()
+            .filter(|_| persist)
+            .map(Prefs::load)
+            .unwrap_or_default();
+        style::set_paint(prefs.paint);
+        let theme_setting = settled_mode(&prefs);
         let mut app = Self {
             window: None,
             tabs: Vec::new(),
@@ -393,6 +448,10 @@ impl App {
             mode: Mode::choose(theme_setting, iced::theme::Mode::None),
             theme_setting,
             theme: Mode::choose(theme_setting, iced::theme::Mode::None).theme(),
+            prefs,
+            rail_state: rail::Rail::default(),
+            bar: topbar::Bar::default(),
+            last_shown: HashMap::new(),
             width: window_size().0,
             renaming: None,
             tab_drag: None,
@@ -410,6 +469,7 @@ impl App {
         if theme_setting.is_none() {
             tasks.push(iced::system::theme().map(Message::SystemTheme));
         }
+        tasks.push(app.read_glance());
         let mut specs: Vec<TabSpec> = Vec::new();
         let mut active = 0;
         for path in &options.layouts {
@@ -529,7 +589,7 @@ impl App {
             },
             NewPane::Chat(agent) => PaneKind::Chat {
                 agent,
-                directory: directory.map(|dir| dir.to_string_lossy().into_owned()),
+                directory: self.chat_folder(directory),
                 mode: crate::chat::Mode::ReadOnly,
                 trusted: false,
                 transcript: Default::default(),
@@ -541,6 +601,16 @@ impl App {
         PaneSpec { title: None, kind }
     }
 
+    /// Where a new chat works: the folder it was opened from, or a folder
+    /// of its own when that is the home folder, which holds everything.
+    fn chat_folder(&self, directory: Option<PathBuf>) -> Option<String> {
+        let home = dirs::home_dir();
+        directory
+            .filter(|dir| Some(dir) != home.as_ref())
+            .or_else(|| crate::chat::guard::loose_folder(self.state_dir.as_deref()?).ok())
+            .map(|dir| dir.to_string_lossy().into_owned())
+    }
+
     fn pane_directory(&self, id: u64) -> Option<PathBuf> {
         match &self.panes.get(&id)?.body {
             Body::Terminal(pane) => pane.working_directory(),
@@ -549,7 +619,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) => None,
+            Body::Reviews(_) | Body::Calendar(_) => None,
         }
     }
 
@@ -622,14 +692,23 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
                 Body::Chat(chat)
             }
-            PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Usage => {
+                let (pane, load) = usage::UsagePane::new(id);
+                task = load;
+                Body::Usage(pane)
+            }
             PaneKind::Worklog => {
                 let (pane, load) = worklog::WorklogPane::new(id);
                 task = load;
                 Body::Worklog(Box::new(pane))
             }
+            PaneKind::Calendar => {
+                let (pane, load) = calendar::CalendarPane::new(id);
+                task = load;
+                Body::Calendar(Box::new(pane))
+            }
             PaneKind::Dashboard => {
-                let (pane, load) = DashboardPane::new(id);
+                let (pane, load) = DashboardPane::new(id, self.state_dir.clone());
                 task = load;
                 Body::Dashboard(Box::new(pane))
             }
@@ -783,6 +862,7 @@ impl App {
             },
             Body::Usage(_) => PaneKind::Usage,
             Body::Worklog(_) => PaneKind::Worklog,
+            Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Work(work) => PaneKind::Work {
@@ -906,6 +986,12 @@ impl App {
             return;
         }
         self.mode = mode;
+        self.repaint();
+    }
+
+    /// Draws with the colours as they are now set.
+    fn repaint(&mut self) {
+        let mode = self.mode;
         self.theme = mode.theme();
         let scheme = Scheme::of(mode);
         for pane in self.panes.values_mut() {
@@ -917,6 +1003,76 @@ impl App {
                 session.set_scheme(scheme);
             }
         }
+    }
+
+    /// The mark in the Mac's menu bar, with how many chats wait for the
+    /// person. A self-test leaves the menu bar alone.
+    fn show_in_menu_bar(&self) {
+        use crate::chat::state::State;
+        if !self.persist || notify::quiet() {
+            return;
+        }
+        let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
+        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count();
+        crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
+    }
+
+    fn settings_facts(&self) -> settings::Facts {
+        settings::Facts {
+            look_fixed: Mode::from_env().is_some(),
+            agents: crate::chat::Agent::ALL
+                .iter()
+                .map(|agent| (agent.label(), self.available.contains(agent)))
+                .collect(),
+        }
+    }
+
+    fn settings(&mut self, message: settings::SettingsMessage) -> Task<Message> {
+        use settings::SettingsMessage as Set;
+        match message {
+            Set::Look(look) => {
+                self.choose(|prefs| prefs.look = look);
+                self.theme_setting = settled_mode(&self.prefs);
+                return match self.theme_setting {
+                    Some(mode) => {
+                        self.set_mode(mode);
+                        Task::none()
+                    }
+                    None => iced::system::theme().map(Message::SystemTheme),
+                };
+            }
+            Set::Paint(paint) => {
+                self.choose(|prefs| prefs.paint = paint);
+                style::set_paint(paint);
+                self.repaint();
+            }
+            Set::Scale(scale) => self.choose(|prefs| prefs.scale = scale),
+            Set::Sensitive(show) => {
+                self.choose(|prefs| prefs.show_sensitive = show);
+                let open: Vec<u64> = self
+                    .panes
+                    .iter()
+                    .filter(|(_, pane)| matches!(pane.body, Body::Dashboard(_)))
+                    .map(|(id, _)| *id)
+                    .collect();
+                let tell = |id| Message::Dashboard(id, DashboardMessage::Sensitive(show));
+                return Task::batch(open.into_iter().map(|id| Task::done(tell(id))));
+            }
+            Set::Outside(count) => {
+                self.choose(|prefs| prefs.outside_usage = count);
+                return self.read_glance();
+            }
+            Set::MenuBar(on) => {
+                self.choose(|prefs| prefs.menu_bar = on);
+                self.show_in_menu_bar();
+            }
+            Set::Folder => {
+                if let Some(dir) = &self.state_dir {
+                    reveal(&dir.join(crate::chat::harness::SETTINGS_FILE));
+                }
+            }
+        }
+        Task::none()
     }
 
     fn tab(&self) -> &Tab {
@@ -941,6 +1097,10 @@ impl App {
             Body::Terminal(terminal) => terminal
                 .title
                 .clone()
+                .or_else(|| {
+                    let folder = self.pane_directory(id)?;
+                    Some(folder.file_name()?.to_string_lossy().into_owned())
+                })
                 .unwrap_or_else(|| String::from("terminal")),
             Body::Editor(editor) => editor.title(),
             Body::Web(web) => web
@@ -951,12 +1111,13 @@ impl App {
             // A chat is known by what was first asked in it, as in the
             // history. An empty one is known by its agent.
             Body::Chat(chat) if chat.transcript.items.is_empty() => {
-                format!("chat · {}", chat.agent.label())
+                format!("New chat · {}", chat.agent.label())
             }
             Body::Chat(chat) => history::title_of(&chat.transcript, None),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
             Body::Worklog(_) => String::from("worklog"),
+            Body::Calendar(_) => String::from("calendar"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
@@ -974,7 +1135,9 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let covered = self.palette.is_some() || self.switcher.is_some() || self.breaks.blocking();
+        let drawer = self.bar.drawer.is_some() && self.width < measure::NARROW;
+        let covered =
+            self.palette.is_some() || self.switcher.is_some() || drawer || self.breaks.blocking();
         let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
@@ -990,6 +1153,7 @@ impl App {
     /// Brings the shown tab's terminals up to date and gives the focused
     /// pane the keyboard.
     fn show_tab(&mut self) -> Task<Message> {
+        self.note_place();
         let ids: Vec<u64> = self.tab().grid.iter().map(|(_, id)| *id).collect();
         for id in ids {
             if let Some(Pane {
@@ -1504,7 +1668,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) => {}
             }
         }
     }
@@ -1536,6 +1700,7 @@ impl App {
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
                             Body::Worklog(_) => "worklog",
+                            Body::Calendar(_) => "calendar",
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
@@ -1740,6 +1905,8 @@ impl App {
         for id in &ids {
             self.keep_chat(*id);
         }
+        let closed_shown = index == self.active;
+        let place = self.tabs[index].project.clone();
         self.tabs.remove(index);
         for id in ids {
             self.drop_pane(id);
@@ -1759,6 +1926,18 @@ impl App {
             self.active -= 1;
         }
         self.active = self.active.min(self.tabs.len() - 1);
+        if closed_shown {
+            // The next tab of the same place, the one before it, or Home.
+            let here = |at: &usize| self.tabs[*at].project == place;
+            let next = (index..self.tabs.len()).find(here);
+            match next.or_else(|| (0..index.min(self.tabs.len())).rev().find(here)) {
+                Some(at) => self.active = at,
+                None => {
+                    self.save();
+                    return self.go_home();
+                }
+            }
+        }
         self.save();
         self.show_tab()
     }
@@ -1797,7 +1976,7 @@ impl App {
         if self.tabs.get(self.active).is_some_and(here) {
             return self.focus_task();
         }
-        if let Some(index) = self.tabs.iter().position(here) {
+        if let Some(index) = self.tab_at(Some(&path)) {
             self.active = index;
             self.save();
             return self.show_tab();
@@ -1911,6 +2090,7 @@ impl App {
             Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
+            Some(Body::Calendar(_)) => Some(Pinned::Calendar),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             _ => None,
         }
@@ -2200,7 +2380,8 @@ impl App {
     fn recent_chats(&self) -> Vec<&history::Entry> {
         let project = self.tab().project.as_deref().map(registry::name_of);
         let closed = |entry: &&history::Entry| self.pane_holding(&entry.id).is_none();
-        let here = |entry: &&history::Entry| project.is_none() || entry.project == project;
+        // At Home, the chats that had no project. A project has its own.
+        let here = |entry: &&history::Entry| entry.project == project;
         self.recent
             .iter()
             .filter(closed)
@@ -2415,9 +2596,9 @@ impl App {
                 return self.sessions_message(sessions::SessionsMessage::Urgent);
             }
             Action::NewTab => return self.new_tab(NewPane::Terminal),
-            Action::NewChat => {
-                let agent = crate::chat::harness::preferred(&self.available);
-                return self.new_tab(NewPane::Chat(agent));
+            Action::NewChat => return self.new_chat(),
+            Action::Settings => {
+                return self.bar_update(topbar::BarMessage::Toggle(topbar::Drawer::Settings));
             }
             Action::SplitRight => return self.split(NewPane::Terminal, false),
             Action::SplitDown => return self.split(NewPane::Terminal, true),
@@ -2434,15 +2615,18 @@ impl App {
             Action::NextPane => return self.cycle_pane(1),
             Action::PreviousPane => return self.cycle_pane(-1),
             Action::NextTab | Action::PreviousTab => {
+                // Within the place that is open: the tabs the rail lists.
+                let here: Vec<usize> = (0..self.tabs.len())
+                    .filter(|index| self.tabs[*index].project == self.tab().project)
+                    .collect();
                 let by = if action == Action::NextTab { 1 } else { -1 };
-                self.active = (self.active as i32 + by).rem_euclid(self.tabs.len() as i32) as usize;
+                let at = here.iter().position(|index| *index == self.active);
+                let next = (at.unwrap_or(0) as i32 + by).rem_euclid(here.len() as i32);
+                self.active = here[next as usize];
                 return self.show_tab();
             }
             Action::GoToTab(index) => {
-                if index < self.tabs.len() {
-                    self.active = index;
-                    return self.show_tab();
-                }
+                return self.go_to_place(index);
             }
             Action::ClosePane => {
                 if let Some(id) = self.focused_id() {
@@ -2600,6 +2784,7 @@ impl App {
         }
         self.note_running();
         self.live = self.sessions();
+        self.show_in_menu_bar();
         task
     }
 
@@ -2743,12 +2928,21 @@ impl App {
                     return task;
                 }
             }
+            Message::Calendar(id, message) => {
+                if let Some(Body::Calendar(calendar)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return calendar.update(id, message);
+                }
+            }
             Message::Break(message) => return self.rest(message),
             Message::WorklogTick => {
                 let mut tasks = Vec::new();
                 for (id, pane) in &mut self.panes {
                     if let Body::Worklog(worklog) = &mut pane.body {
                         tasks.push(worklog.update(*id, worklog::WorklogMessage::Tick));
+                    } else if let Body::Calendar(calendar) = &mut pane.body {
+                        tasks.push(calendar.update(*id, calendar::CalendarMessage::Tick));
                     }
                 }
                 return Task::batch(tasks);
@@ -2894,6 +3088,7 @@ impl App {
                     Some(Command::SaveLayout) => self.save_layout(),
                     Some(Command::OpenProject) => self.open_switcher(),
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
+                    Some(Command::Settings) => self.shortcut(Action::Settings),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
                     Some(Command::RescuedEdits) => self.open_rescued(),
@@ -2919,6 +3114,9 @@ impl App {
                 }
             }
             Message::Project(message) => return self.project(message),
+            Message::Rail(message) => return self.rail_update(message),
+            Message::Bar(message) => return self.bar_update(message),
+            Message::Settings(message) => return self.settings(message),
             Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
@@ -3338,6 +3536,22 @@ impl App {
         if self.theme_setting.is_none() {
             subscriptions.push(iced::system::theme_changes().map(Message::SystemTheme));
         }
+        let a_minute = std::time::Duration::from_secs(60);
+        subscriptions
+            .push(iced::time::every(a_minute).map(|_| Message::Bar(topbar::BarMessage::Look)));
+        if self.rail_state.held {
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+                use iced::mouse::{Button, Event};
+                use rail::RailMessage;
+                Some(Message::Rail(match event {
+                    iced::Event::Mouse(Event::CursorMoved { position }) => {
+                        RailMessage::To(position.x)
+                    }
+                    iced::Event::Mouse(Event::ButtonReleased(Button::Left)) => RailMessage::Drop,
+                    _ => return None,
+                }))
+            }));
+        }
         if self.tab_drag.is_some() {
             // The pointer may come up anywhere, so the window listens for
             // it, and only while a tab is held.
@@ -3366,7 +3580,7 @@ impl App {
                     .map(|_| Message::Sessions(sessions::SessionsMessage::Tick)),
             );
         }
-        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_));
+        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_) | Body::Calendar(_));
         if self.panes.values().any(worklog) {
             // A running timer's length is drawn in minutes.
             let half_a_minute = std::time::Duration::from_secs(30);
@@ -3450,6 +3664,11 @@ impl App {
             Body::Dashboard(dashboard) => {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
+            Body::Calendar(calendar) => (
+                "Calendar",
+                String::from("your calendars, hours and plan"),
+                calendar.status_note(),
+            ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Usage(usage) => (
                 "Usage",
@@ -3565,13 +3784,14 @@ impl App {
 
     fn tab_button(&self, index: usize, tab: &Tab, fill: bool) -> Element<'_, Message> {
         let selected = index == self.active;
-        let label = text(self.tab_label(tab))
+        // In the rail the row's width cuts a long name, not a count of letters.
+        let name = match fill {
+            true => self.tab_name(tab),
+            false => self.tab_label(tab),
+        };
+        let label = text(name)
             .size(size::BODY)
-            .font(if selected {
-                style::ui_strong()
-            } else {
-                style::ui()
-            })
+            .font(style::ui_medium())
             .style(style::inherit)
             .wrapping(text::Wrapping::None);
         let renaming = self
@@ -3605,12 +3825,11 @@ impl App {
                     container(label)
                         .padding(Padding::from([space::S, space::L]))
                         .width(if fill { Length::Fill } else { Length::Shrink })
+                        .clip(fill)
                         .style(style::tab_surface(selected, state)),
                 )
                 .on_press(Message::TabPressed(index))
                 .on_double_click(Message::RenameTab(index))
-                .on_enter(Message::TabEntered(index))
-                .on_exit(Message::TabExited(index))
                 .into()
             }
         };
@@ -3630,12 +3849,22 @@ impl App {
                 .padding(Padding::from([space::NONE, space::S]))
                 .into()
         });
-        row![select]
-            .extend(busy)
-            .push(close)
-            .spacing(space::XXS)
-            .align_y(iced::Alignment::Center)
-            .into()
+        // The close mark shows on the row the pointer is on and the one that
+        // is open. Its place is kept, so nothing moves under the pointer.
+        let close: Element<'_, Message> = match !fill || selected || self.tab_hover == Some(index) {
+            true => close.into(),
+            false => Space::new().width(measure::CONTROL).into(),
+        };
+        mouse_area(
+            row![select]
+                .extend(busy)
+                .push(close)
+                .spacing(space::XXS)
+                .align_y(iced::Alignment::Center),
+        )
+        .on_enter(Message::TabEntered(index))
+        .on_exit(Message::TabExited(index))
+        .into()
     }
 
     fn add_pane_button(&self, with_keys: bool) -> Element<'_, Message> {
@@ -3656,208 +3885,6 @@ impl App {
             .style(style::secondary)
             .on_press(Message::Shortcut(Action::Palette))
             .into()
-    }
-
-    /// A project's heading in the rail: its name, which goes to it, and a
-    /// star that keeps it listed.
-    fn project_heading(&self, path: &str) -> Element<'_, Message> {
-        let current = self.tab().project.as_deref() == Some(path);
-        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
-        let name = text(style::clip_end(
-            &registry::name_of(path),
-            measure::TAB_TITLE_CHARS,
-        ))
-        .size(size::LABEL)
-        .font(style::ui_strong())
-        .style(style::inherit)
-        .wrapping(text::Wrapping::None);
-        let star = text(if favourite { "★" } else { "☆" })
-            .size(size::LABEL)
-            .style(style::inherit);
-        row![
-            button(name)
-                .width(Length::Fill)
-                .padding(Padding::from([space::S, space::L]))
-                .style(style::tab(current))
-                .on_press(Message::Project(ProjectMessage::Open(path.to_string()))),
-            button(
-                container(star)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-            )
-            .width(measure::CONTROL)
-            .height(measure::CONTROL)
-            .padding(space::NONE)
-            .style(style::quiet)
-            .on_press(Message::Project(ProjectMessage::Favourite(
-                path.to_string()
-            ))),
-        ]
-        .spacing(space::XXS)
-        .align_y(iced::Alignment::Center)
-        .into()
-    }
-
-    /// The rail down the left of a wide window: each project with its tabs
-    /// under it, then the tabs that belong to no project. The shown tab
-    /// lists its panes.
-    fn rail(&self) -> Element<'_, Message> {
-        let of: Vec<Option<&str>> = self.tabs.iter().map(|tab| tab.project.as_deref()).collect();
-        let groups = projects::groups(&self.projects, &of);
-        let grouped = groups.iter().any(|group| group.project.is_some());
-        let mut tabs = column![].spacing(space::XXS);
-        // The always-on tabs come first and are never in the list below.
-        let shown = self.pinned_of(self.tab());
-        for pinned in Pinned::ALL {
-            let selected = shown == Some(pinned);
-            let label = text(pinned.label())
-                .size(size::BODY)
-                .font(if selected {
-                    style::ui_strong()
-                } else {
-                    style::ui()
-                })
-                .style(style::inherit);
-            // The dashboard's row says when a chat has something to
-            // report: the most urgent state, and how many chats are in it.
-            let urgent = self
-                .live
-                .headline()
-                .filter(|_| pinned == Pinned::Dashboard)
-                .and_then(|(state, count)| Some((chat::marker(state)?, count)));
-            let mut label = row![label]
-                .spacing(space::S)
-                .align_y(iced::Alignment::Center);
-            if let Some((marker, count)) = urgent {
-                label = label
-                    .push(Space::new().width(Length::Fill))
-                    .push(style::dot(marker))
-                    .push(
-                        text(count.to_string())
-                            .size(size::META)
-                            .style(style::inherit),
-                    );
-            }
-            tabs = tabs.push(
-                button(label)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::tab(selected))
-                    .on_press(Message::Pinned(pinned)),
-            );
-        }
-        for mut group in groups {
-            group
-                .tabs
-                .retain(|index| self.pinned_of(&self.tabs[*index]).is_none());
-            if group.tabs.is_empty() && group.project.is_none() {
-                continue;
-            }
-            match group.project {
-                Some(path) => {
-                    tabs = tabs.push(self.project_heading(path));
-                    if self.tab().project.as_deref() == Some(path) {
-                        let label = text("Documents").size(size::LABEL).style(style::inherit);
-                        let row = button(label)
-                            .width(Length::Fill)
-                            .padding(Padding::from([space::XS, space::L]))
-                            .style(style::outline_item(false))
-                            .on_press(Message::Documents);
-                        tabs = tabs.push(container(row).padding(Padding::default().left(space::L)));
-                    }
-                }
-                None if grouped => {
-                    tabs = tabs.push(
-                        container(text("No project").size(size::META).style(style::muted))
-                            .padding(Padding::from([space::S, space::L]).top(space::L)),
-                    );
-                }
-                None => {}
-            }
-            let indent = if grouped { space::L } else { space::NONE };
-            for index in group.tabs {
-                let mut under = column![self.tab_button(index, &self.tabs[index], true)];
-                if index == self.active {
-                    under = under.push(self.outline());
-                }
-                tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
-            }
-        }
-        let recent = self.recent_chats();
-        if !recent.is_empty() {
-            tabs = tabs.push(
-                container(text("Recent chats").size(size::META).style(style::muted))
-                    .padding(Padding::from([space::S, space::L]).top(space::L)),
-            );
-        }
-        for entry in recent {
-            // Clipped by the row, not cut by a count of letters, so a
-            // title uses the width the rail has.
-            let line = container(
-                text(entry.title.as_str())
-                    .size(size::LABEL)
-                    .style(style::inherit)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(Length::Fill)
-            .clip(true);
-            tabs = tabs.push(
-                button(line)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::XS, space::L]))
-                    .style(style::outline_item(false))
-                    .on_press(Message::Reopen(entry.id.clone())),
-            );
-        }
-        for (label, keys, action) in [
-            ("New chat", "Cmd+N", Action::NewChat),
-            ("New terminal", "Cmd+T", Action::NewTab),
-        ] {
-            let label = row![
-                text(label).size(size::BODY).style(style::inherit),
-                Space::new().width(Length::Fill),
-                style::keys(keys),
-            ]
-            .align_y(iced::Alignment::Center);
-            tabs = tabs.push(
-                button(label)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::tab(false))
-                    .on_press(Message::Shortcut(action)),
-            );
-        }
-        let open = button(
-            row![
-                text("Open project")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-                Space::new().width(Length::Fill),
-                style::keys("Cmd+Shift+O"),
-            ]
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding::from([space::M, space::L]))
-        .style(style::secondary)
-        .on_press(Message::Shortcut(Action::Projects));
-        column![
-            scrollable(tabs)
-                .direction(style::scroll_direction())
-                .style(style::scrollbar)
-                .height(Length::Fill),
-            self.notice_line(),
-            container(open).width(Length::Fill),
-            container(self.add_pane_button(true)).width(Length::Fill),
-        ]
-        .spacing(space::L)
-        .padding(
-            Padding::from([space::XL, space::L])
-                .bottom(space::L)
-                .right(space::L),
-        )
-        .width(measure::RAIL)
-        .into()
     }
 
     fn switcher_view<'a>(&'a self, switcher: &'a Switcher) -> Element<'a, Message> {
@@ -3917,6 +3944,9 @@ impl App {
     fn tab_bar(&self) -> Element<'_, Message> {
         let mut tabs = row![].spacing(space::XS).align_y(iced::Alignment::Center);
         for (index, tab) in self.tabs.iter().enumerate() {
+            if tab.project != self.tab().project {
+                continue;
+            }
             tabs = tabs.push(self.tab_button(index, tab, false));
         }
         row![
@@ -3927,7 +3957,7 @@ impl App {
             self.add_pane_button(false),
         ]
         .spacing(space::L)
-        .padding(Padding::from([space::M, space::L]))
+        .padding(Padding::from([space::NONE, space::L]).bottom(space::M))
         .align_y(iced::Alignment::Center)
         .into()
     }
@@ -3956,6 +3986,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
+                Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
                 Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
@@ -3966,11 +3997,7 @@ impl App {
             let (kind, context, note) = self.pane_status(id);
             let line = style::Line::of(focused, alone);
             let act = |icon: Icon, action: Action| {
-                style::control(
-                    style::icon(icon, focused),
-                    focused,
-                    Message::PaneAction(id, action),
-                )
+                style::control(style::icon(icon), focused, Message::PaneAction(id, action))
             };
             let close = || style::control(style::close_mark(), focused, Message::ClosePane(id));
             let magnify = || {
@@ -4077,17 +4104,21 @@ impl App {
             .padding(if narrow {
                 Padding::from([space::NONE, space::L]).bottom(space::L)
             } else {
-                Padding::from([space::L, space::L]).left(space::NONE)
+                Padding::from([space::NONE, space::L])
+                    .left(space::NONE)
+                    .bottom(space::L)
             });
         let body: Element<'_, Message> = if narrow {
             column![
+                self.top_bar(),
                 self.tab_bar(),
                 container(self.notice_line()).padding(Padding::from([space::NONE, space::L])),
                 grid
             ]
             .into()
         } else {
-            row![self.rail(), grid].into()
+            let body = row![self.rail(), self.rail_grip(), grid].extend(self.drawer());
+            column![self.top_bar(), body].into()
         };
         let mut layers = stack![
             container(body)
@@ -4095,6 +4126,13 @@ impl App {
                 .height(Length::Fill)
                 .style(style::window)
         ];
+        if let Some(drawer) = self.drawer().filter(|_| narrow) {
+            let drawer = container(drawer)
+                .align_right(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding::default().top(measure::BAR));
+            layers = layers.push(drawer);
+        }
         if let Some(palette) = &self.palette {
             layers = layers.push(self.palette_view(palette));
         }
@@ -4133,14 +4171,16 @@ fn leaf_ids(grid: &pane_grid::State<u64>, node: &pane_grid::Node) -> Vec<u64> {
 pub enum Pinned {
     Dashboard,
     Usage,
+    Calendar,
     Worklog,
     Reviews,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 4] = [
+    const ALL: [Pinned; 5] = [
         Pinned::Dashboard,
         Pinned::Usage,
+        Pinned::Calendar,
         Pinned::Worklog,
         Pinned::Reviews,
     ];
@@ -4149,6 +4189,7 @@ impl Pinned {
         match self {
             Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
+            Pinned::Calendar => "Calendar",
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
         }
@@ -4158,8 +4199,19 @@ impl Pinned {
         match self {
             Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
+            Pinned::Calendar => PaneKind::Calendar,
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Pinned::Dashboard => Icon::Dashboard,
+            Pinned::Usage => Icon::Chart,
+            Pinned::Calendar => Icon::Calendar,
+            Pinned::Worklog => Icon::Clock,
+            Pinned::Reviews => Icon::Review,
         }
     }
 }

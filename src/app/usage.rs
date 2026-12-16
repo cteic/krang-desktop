@@ -6,6 +6,7 @@
 
 mod allowance;
 mod chart;
+mod outside;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +26,7 @@ use crate::style::chart::{self as marks, End, Series};
 use crate::style::{self, size, space};
 
 use super::Message;
+use outside::{OutsideMessage, Section};
 
 /// A fixed time for pictures and tests, in seconds since 1970, so a made-up
 /// ledger draws the same days every run.
@@ -39,6 +41,8 @@ pub enum UsageMessage {
     RefreshAllowance,
     /// The CLIs were asked. Each line is one that could not answer.
     Allowance(Arc<Vec<String>>),
+    /// The section for the other apps on this Mac.
+    Outside(OutsideMessage),
 }
 
 pub struct UsagePane {
@@ -59,6 +63,7 @@ pub struct UsagePane {
     /// What the last ask could not read.
     failures: Vec<String>,
     figures: Figures,
+    outside: Section,
 }
 
 /// What the view draws, worked out once per refresh and not per frame.
@@ -90,6 +95,7 @@ impl Default for UsagePane {
             asking: false,
             failures: Vec::new(),
             figures: Figures::default(),
+            outside: Section::default(),
         };
         pane.refresh();
         pane
@@ -115,7 +121,7 @@ pub(super) fn now() -> u64 {
     clock().now
 }
 
-fn clock() -> Clock {
+pub fn clock() -> Clock {
     let fixed = std::env::var(ENV_NOW).ok().and_then(|now| now.parse().ok());
     let now = fixed.unwrap_or_else(ledger::now_seconds);
     Clock {
@@ -125,6 +131,13 @@ fn clock() -> Clock {
 }
 
 impl UsagePane {
+    /// The pane, and the task that reads the other apps' records.
+    pub fn new(id: u64) -> (Self, Task<Message>) {
+        let mut pane = Self::default();
+        let load = pane.outside.load(id, pane.clock, false);
+        (pane, load)
+    }
+
     /// Reads the ledger again, with the typed subscriptions and the kept
     /// allowance readings. It starts no program.
     pub fn refresh(&mut self) {
@@ -139,7 +152,18 @@ impl UsagePane {
             Err(refused) => (Vec::new(), Some(refused)),
         };
         self.clock = clock();
+        self.outside.sync();
+        self.take_limits();
         self.recount();
+    }
+
+    /// Codex writes its allowance in its records and no CLI prints it, so it
+    /// joins the kept readings here and is not written to their file.
+    fn take_limits(&mut self) {
+        self.readings.retain(|kept| kept.agent != Agent::Codex);
+        let read = self.outside.read.as_ref();
+        self.readings
+            .extend(read.and_then(|read| read.limits.clone()));
     }
 
     fn recount(&mut self) {
@@ -184,7 +208,15 @@ impl UsagePane {
         match message {
             UsageMessage::Span(span) => {
                 self.span = span;
+                self.clock = clock();
                 self.recount();
+                return self.outside.load(id, self.clock, false);
+            }
+            UsageMessage::Outside(message) => {
+                let task = self.outside.update(id, message, clock());
+                self.take_limits();
+                self.recount();
+                return task;
             }
             UsageMessage::DailyNumbers(shown) => self.daily_numbers = Some(shown),
             UsageMessage::RefreshAllowance if !self.asking => {
@@ -364,10 +396,12 @@ impl UsagePane {
                     .size(size::LABEL)
                     .style(style::muted),
             );
+            body = body.push(self.outside.pointer(id, self.span, self.clock));
         } else {
             let shown = self.daily_numbers.unwrap_or(self.span.days() <= 7);
             body = body
                 .push(self.tiles())
+                .push(self.outside.pointer(id, self.span, self.clock))
                 .push(allowance::observations(&figures.advice))
                 .push(chart::daily(id, &figures.days, self.span, shown));
             if figures.total.turns == 0 {
@@ -385,20 +419,25 @@ impl UsagePane {
                     .push(self.share());
             }
         }
-        body = body.push(plans).push(rest).push(meta(SOURCES));
+        body = body
+            .push(plans)
+            .push(rest)
+            .push(meta(SOURCES))
+            .push(self.outside.view(id, self.span, self.clock));
         scrollable(
             container(body)
                 .width(Length::Fill)
                 .padding(Padding::from([space::L, space::XL])),
         )
         .id(Self::scroll_id(id))
+        .direction(style::scroll_direction())
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()
     }
 }
 
-const SOURCES: &str = "Counted by this app: turns, days, hours, projects. Printed by a CLI: tokens, cost, allowance. Typed by you: plans and prices. A figure a CLI does not print is not estimated.";
+const SOURCES: &str = "In this app. Counted by this app: turns, days, hours, projects. Printed by a CLI: tokens, cost, allowance. Typed by you: plans and prices. A figure a CLI does not print is not estimated.";
 
 /// How long one CLI may take to say what allowance is left.
 pub(super) const ASK_TIMEOUT: Duration = Duration::from_secs(20);

@@ -7,6 +7,7 @@ use iced::{Element, Length, Padding};
 
 use crate::chat::attach::{self, Attachment};
 use crate::chat::event::{AgentEvent, Outcome, Usage};
+use crate::chat::guard;
 use crate::chat::local::Installed;
 use crate::chat::permit::{self, Queue};
 use crate::chat::runner::{self, RunEvent, RunOutput};
@@ -489,9 +490,11 @@ impl ChatPane {
             true => crate::chat::harness::runs_on_this_machine(self.agent),
             false => self.agent.runs_locally(),
         };
+        let mut given: Vec<PathBuf> = Vec::new();
         let attached = self
             .attachments(&prompt, folder.as_deref())
             .and_then(|files| {
+                given.extend(files.iter().map(|file| file.path.clone()));
                 let folder = folder.as_deref();
                 attach::apply(
                     self.agent,
@@ -511,6 +514,9 @@ impl ChatPane {
                 return;
             }
         };
+        if self.mode == Mode::ReadOnly {
+            args = guard::confine(self.agent, args, &self.place(folder, given));
+        }
         // An agent that takes the prompt as an argument gets nothing typed
         // on standard input.
         let typed = match self.agent.prompt_arg(&prompt) {
@@ -543,6 +549,20 @@ impl ChatPane {
             Err(error) => self.transcript.start_failed(error),
         }
         self.refresh();
+    }
+
+    /// What a read-only turn may read.
+    fn place(&self, folder: Option<PathBuf>, attached: Vec<PathBuf>) -> guard::Place {
+        let home = dirs::home_dir().unwrap_or_default();
+        let inherited = std::env::var("PATH").ok();
+        let path = runner::agent_path(Some(&home), inherited.as_deref());
+        guard::Place {
+            program: runner::find_agent(self.agent, &path),
+            home: std::fs::canonicalize(&home).unwrap_or(home),
+            folder,
+            attached,
+            trusted: self.trusted,
+        }
     }
 
     /// The process group of the agent now running.
@@ -598,12 +618,16 @@ impl ChatPane {
     /// Writes a finished turn to the token ledger. A ledger that cannot be
     /// written never stops the chat.
     fn record(&self, usage: Usage) {
-        if usage.is_empty() {
-            return;
-        }
         let Some(dir) = crate::shell::store::state_dir() else {
             return;
         };
+        // The usage page leaves this session out of what other apps used.
+        if let Some(session) = &self.transcript.session_id {
+            let _ = crate::shell::spend::outside::note(&dir, session);
+        }
+        if usage.is_empty() {
+            return;
+        }
         let entry = self.ledger_entry(usage);
         if let Err(error) = ledger::append(&dir, &entry) {
             eprintln!("krang-desktop: could not write the token ledger: {error}");
@@ -717,6 +741,9 @@ impl ChatPane {
                 "It plans before it acts and asks before changing this folder. It may write a plan file of its own."
             }
             (false, _) => "It answers in text and cannot touch your files.",
+            (true, Mode::ReadOnly) if matches!(self.agent, Agent::Claude | Agent::Codex) => {
+                "It can read this folder and no other. It cannot change anything yet."
+            }
             (true, Mode::ReadOnly) => "It can read this folder. It cannot change anything yet.",
             (true, Mode::Edit) => "It can read and edit files in this folder.",
         };
@@ -732,7 +759,6 @@ impl ChatPane {
         ]
         .spacing(space::M)
         .width(Length::Fill)
-        .padding(Padding::default().top(measure::WELCOME_TOP))
         .into()
     }
 
@@ -897,10 +923,11 @@ impl ChatPane {
             button(
                 text(label)
                     .size(size::LABEL)
+                    .font(style::ui_medium())
                     .style(style::inherit)
                     .wrapping(text::Wrapping::None),
             )
-            .padding(Padding::from([space::XXS, space::M]))
+            .padding(Padding::from([space::XS, space::M]))
             .style(style::quiet)
             .on_press_maybe(enabled.then_some(action))
         };
@@ -921,7 +948,7 @@ impl ChatPane {
         .on_press(action);
         let input = text_editor(&self.draft)
             .id(Self::input_id(id))
-            .placeholder("Ask anything. Enter sends, Shift+Enter adds a line.")
+            .placeholder("Ask anything")
             .size(size::PROSE)
             .padding(Padding::from([space::M, space::L]))
             .height(Length::Shrink)
@@ -1042,6 +1069,7 @@ impl ChatPane {
                     row![
                         text("Trust this folder? Until you do, its own agent settings, hooks and skills do not load.")
                             .size(size::LABEL)
+                            .style(style::muted)
                             .width(Length::Fill),
                         button(text("Trust").size(size::LABEL).font(style::ui_strong()).style(style::inherit))
                             .padding(Padding::from([space::XS, space::XL]))
@@ -1052,7 +1080,7 @@ impl ChatPane {
                     .align_y(iced::Alignment::Center),
                 )
                 .padding(Padding::from([space::M, space::XL]))
-                .style(style::notice),
+                .style(style::well(focused)),
             );
         }
         if self.local_only {
@@ -1076,10 +1104,9 @@ impl ChatPane {
         let total = usage_line(&self.transcript.total);
         foot = foot.push(self.composer(id, focused)).push(
             container(
-                text(if total.is_empty() {
-                    String::from("Nothing spent in this chat yet.")
-                } else {
-                    format!("This chat: {total}")
+                text(match total.is_empty() {
+                    true => String::new(),
+                    false => format!("This chat: {total}"),
                 })
                 .size(size::META)
                 .style(style::muted),
@@ -1087,17 +1114,36 @@ impl ChatPane {
             .padding(Padding::default().left(space::L)),
         );
 
-        let page: Element<'_, ChatMessage> = column![
-            scroll::anchored(
+        // A chat with nothing in it has the message box in the middle of
+        // the pane, under the agent's name. The box stays the second part of
+        // the column either way, so it keeps the keyboard when it moves.
+        let empty = self.transcript.items.is_empty();
+        let said: Element<'_, ChatMessage> = match empty {
+            true => container(items.max_width(measure::READING))
+                .center_x(Length::Fill)
+                .align_bottom(Length::FillPortion(2))
+                .padding(Padding::from([space::HUGE, space::HUGE]).bottom(space::XXL))
+                .into(),
+            false => scroll::anchored(
                 container(items.max_width(measure::READING))
                     .center_x(Length::Fill)
                     .padding(Padding::from([space::HUGE, space::HUGE]).bottom(space::XXL)),
                 Self::transcript_id(id),
-            ),
+            )
+            .into(),
+        };
+        let below = empty.then(|| {
+            iced::widget::Space::new()
+                .height(Length::FillPortion(3))
+                .into()
+        });
+        let page: Element<'_, ChatMessage> = column![
+            said,
             container(foot.max_width(measure::READING))
                 .center_x(Length::Fill)
                 .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
         ]
+        .extend(below)
         .into();
         page.map(move |message| Message::Chat(id, message))
     }

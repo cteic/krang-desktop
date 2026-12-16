@@ -1,8 +1,12 @@
 //! The colour tokens for dark and light, and the choice between them.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use iced::theme::palette::{Extended, Pair};
 use iced::theme::{self, Palette};
 use iced::{Color, Theme};
+
+use crate::shell::prefs::Paint;
 
 const fn hex(value: u32) -> Color {
     Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
@@ -175,6 +179,168 @@ pub const LIGHT: Tokens = Tokens {
     },
 };
 
+/// Another family on the same ground rules: the surfaces, the lines and the
+/// accent change, and what a colour means (done, failed, waiting) does not.
+struct Shades {
+    bg: u32,
+    recess: u32,
+    paper: u32,
+    line: u32,
+    ink: u32,
+    muted: u32,
+    accent: u32,
+    accent_ink: u32,
+    accent_soft: u32,
+    selection: u32,
+}
+
+const fn shaded(base: Tokens, shades: Shades) -> Tokens {
+    let mut tokens = base;
+    tokens.bg = hex(shades.bg);
+    tokens.recess = hex(shades.recess);
+    tokens.paper = hex(shades.paper);
+    tokens.line = hex(shades.line);
+    tokens.ink = hex(shades.ink);
+    tokens.muted = hex(shades.muted);
+    tokens.accent = hex(shades.accent);
+    tokens.accent_ink = hex(shades.accent_ink);
+    tokens.accent_soft = hex(shades.accent_soft);
+    tokens.terminal.foreground = tokens.ink;
+    tokens.terminal.background = tokens.paper;
+    tokens.terminal.background_idle = tokens.recess;
+    tokens.terminal.cursor = tokens.ink;
+    tokens.terminal.selection = hex(shades.selection);
+    tokens
+}
+
+const GRAPHITE_DARK: Tokens = shaded(
+    DARK,
+    Shades {
+        bg: 0x141414,
+        recess: 0x1a1a1a,
+        paper: 0x212121,
+        line: 0x383838,
+        ink: 0xececec,
+        muted: 0xa3a3a3,
+        accent: 0x8ab8ff,
+        accent_ink: 0x0a1c36,
+        accent_soft: 0x1e2c40,
+        selection: 0x37485f,
+    },
+);
+
+const GRAPHITE_LIGHT: Tokens = shaded(
+    LIGHT,
+    Shades {
+        bg: 0xececec,
+        recess: 0xf4f4f4,
+        paper: 0xffffff,
+        line: 0xd6d6d6,
+        ink: 0x1b1b1b,
+        muted: 0x5e5e5e,
+        accent: 0x1f5bb5,
+        accent_ink: 0xffffff,
+        accent_soft: 0xe3ecfa,
+        selection: 0xbccde9,
+    },
+);
+
+const MIDNIGHT_DARK: Tokens = shaded(
+    DARK,
+    Shades {
+        bg: 0x000000,
+        recess: 0x0c0c0d,
+        paper: 0x141416,
+        line: 0x2c2c30,
+        ink: 0xe9e9ec,
+        muted: 0x98989f,
+        accent: 0x7ea6ff,
+        accent_ink: 0x05122e,
+        accent_soft: 0x16213c,
+        selection: 0x2b3c63,
+    },
+);
+
+const MIDNIGHT_LIGHT: Tokens = shaded(
+    LIGHT,
+    Shades {
+        bg: 0xf1f1f3,
+        recess: 0xf8f8f9,
+        paper: 0xffffff,
+        line: 0xdadade,
+        ink: 0x101014,
+        muted: 0x5c5c66,
+        accent: 0x2750c4,
+        accent_ink: 0xffffff,
+        accent_soft: 0xe6ecfc,
+        selection: 0xc2d0f5,
+    },
+);
+
+const CLAY_DARK: Tokens = shaded(
+    DARK,
+    Shades {
+        bg: 0x1a1917,
+        recess: 0x201f1c,
+        paper: 0x282724,
+        line: 0x403e39,
+        ink: 0xf1eee6,
+        muted: 0xaba69b,
+        accent: 0xe9a27f,
+        accent_ink: 0x33160a,
+        accent_soft: 0x40291f,
+        selection: 0x624c3f,
+    },
+);
+
+const CLAY_LIGHT: Tokens = shaded(
+    LIGHT,
+    Shades {
+        bg: 0xebe8e0,
+        recess: 0xf3f1ea,
+        paper: 0xfcfbf8,
+        line: 0xd8d4c9,
+        ink: 0x23211d,
+        muted: 0x615d54,
+        accent: 0x964221,
+        accent_ink: 0xffffff,
+        accent_soft: 0xf7e7df,
+        selection: 0xdec3b7,
+    },
+);
+
+const EVERY: [(Paint, &Tokens, &Tokens); 4] = [
+    (Paint::Krang, &DARK, &LIGHT),
+    (Paint::Midnight, &MIDNIGHT_DARK, &MIDNIGHT_LIGHT),
+    (Paint::Graphite, &GRAPHITE_DARK, &GRAPHITE_LIGHT),
+    (Paint::Clay, &CLAY_DARK, &CLAY_LIGHT),
+];
+
+/// The family in use. The window has one at a time, and every style asks
+/// for its colours through [`tokens`], so it is kept in one place.
+static PAINT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_paint(paint: Paint) {
+    let at = EVERY.iter().position(|(known, _, _)| *known == paint);
+    PAINT.store(at.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// One family's colours, whether or not it is in use, for a sample of it.
+pub fn of(paint: Paint, mode: Mode) -> &'static Tokens {
+    let (_, dark, light) = EVERY
+        .iter()
+        .find(|(known, _, _)| *known == paint)
+        .unwrap_or(&EVERY[0]);
+    match mode {
+        Mode::Dark => dark,
+        Mode::Light => light,
+    }
+}
+
+fn painted() -> (Paint, &'static Tokens, &'static Tokens) {
+    EVERY[PAINT.load(Ordering::Relaxed) % EVERY.len()]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     #[default]
@@ -207,16 +373,23 @@ impl Mode {
     }
 
     pub fn tokens(self) -> &'static Tokens {
+        let (_, dark, light) = painted();
         match self {
-            Mode::Dark => &DARK,
-            Mode::Light => &LIGHT,
+            Mode::Dark => dark,
+            Mode::Light => light,
         }
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Mode::Dark => "Krang Dark",
-            Mode::Light => "Krang Light",
+        match (painted().0, self) {
+            (Paint::Krang, Mode::Dark) => "Krang Dark",
+            (Paint::Krang, Mode::Light) => "Krang Light",
+            (Paint::Midnight, Mode::Dark) => "Midnight Dark",
+            (Paint::Midnight, Mode::Light) => "Midnight Light",
+            (Paint::Graphite, Mode::Dark) => "Graphite Dark",
+            (Paint::Graphite, Mode::Light) => "Graphite Light",
+            (Paint::Clay, Mode::Dark) => "Clay Dark",
+            (Paint::Clay, Mode::Light) => "Clay Light",
         }
     }
 
@@ -291,10 +464,9 @@ pub fn readable(color: Color, background: Color, ink: Color, ratio: f32) -> Colo
 
 /// The tokens a theme was built from.
 pub fn tokens(theme: &Theme) -> &'static Tokens {
-    if theme.extended_palette().is_dark {
-        &DARK
-    } else {
-        &LIGHT
+    match theme.extended_palette().is_dark {
+        true => Mode::Dark.tokens(),
+        false => Mode::Light.tokens(),
     }
 }
 
@@ -364,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_colour_too_faint_to_read_is_moved_toward_the_ink() {
-        for tokens in [&DARK, &LIGHT] {
+        for tokens in EVERY.iter().flat_map(|(_, dark, light)| [*dark, *light]) {
             // Already readable: left alone.
             assert_eq!(
                 readable(tokens.accent, tokens.paper, tokens.ink, TEXT),
@@ -398,7 +570,7 @@ mod tests {
 
     #[test]
     fn text_reads_on_every_background_it_is_drawn_on() {
-        for tokens in [&DARK, &LIGHT] {
+        for tokens in EVERY.iter().flat_map(|(_, dark, light)| [*dark, *light]) {
             let inks = [
                 tokens.ink,
                 tokens.muted,
@@ -428,7 +600,7 @@ mod tests {
 
     #[test]
     fn terminal_colours_read_on_both_terminal_backgrounds() {
-        for tokens in [&DARK, &LIGHT] {
+        for tokens in EVERY.iter().flat_map(|(_, dark, light)| [*dark, *light]) {
             let terminal = &tokens.terminal;
             assert!(contrast(terminal.foreground, terminal.selection) >= TEXT);
             for background in [terminal.background, terminal.background_idle] {
@@ -437,7 +609,7 @@ mod tests {
                 for (index, color) in terminal.ansi.iter().enumerate() {
                     // Black on a dark background is a background colour,
                     // not text: it stays dark, as in every dark scheme.
-                    if index == 0 && tokens == &DARK {
+                    if index == 0 && contrast(tokens.bg, Color::BLACK) < 2.0 {
                         continue;
                     }
                     assert!(contrast(*color, background) >= TEXT, "ansi {index}");

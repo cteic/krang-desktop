@@ -289,6 +289,7 @@ impl ReviewsPane {
                 .width(Length::Fill)
                 .padding(Padding::from([space::L, space::XL])),
         )
+        .direction(style::scroll_direction())
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()

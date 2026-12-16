@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use super::{Issue, Readiness, listed, readiness};
+use super::{Issue, listed};
 use crate::shell::ledger::{Entry, Summary, Window};
 use crate::shell::projects::{Project, Projects};
 
@@ -128,100 +128,6 @@ pub fn prepare(briefing: &str) -> String {
         out.push('\n');
     }
     out.trim().to_string()
-}
-
-/// What the owner is asked to do about an issue.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ask {
-    /// Submitted: accept or reject it.
-    Review,
-    /// Not approved yet, so no agent may start on it.
-    Approve,
-    /// Approved, and waiting on these open issues.
-    Blocked(Vec<String>),
-}
-
-impl Ask {
-    /// The headings the dashboard lists these under, in order.
-    pub const HEADINGS: [&'static str; 3] = ["To review", "To approve", "Blocked"];
-
-    pub fn heading(&self) -> usize {
-        match self {
-            Ask::Review => 0,
-            Ask::Approve => 1,
-            Ask::Blocked(_) => 2,
-        }
-    }
-
-    /// What to show beside the issue: the command the owner runs, or what
-    /// the issue waits on. The app never runs these commands.
-    pub fn note(&self, id: &str) -> String {
-        match self {
-            Ask::Review => format!("krang issue review {id} --accept"),
-            Ask::Approve => format!("krang issue approve {id}"),
-            Ask::Blocked(by) => format!("waits on {}", by.join(", ")),
-        }
-    }
-
-    /// Whether the note is a command to type.
-    pub fn is_command(&self) -> bool {
-        !matches!(self, Ask::Blocked(_))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Need<'a> {
-    pub issue: &'a Issue,
-    pub ask: Ask,
-}
-
-/// The issues that wait on the owner: to review, then to approve, then
-/// blocked, each by priority.
-pub fn needs_you(issues: &[Issue]) -> Vec<Need<'_>> {
-    let mut needs: Vec<Need> = issues
-        .iter()
-        .filter_map(|issue| {
-            let ask = match readiness(issue, issues) {
-                Readiness::InReview => Ask::Review,
-                Readiness::NotApproved => Ask::Approve,
-                Readiness::Blocked(by) => Ask::Blocked(by),
-                Readiness::Ready | Readiness::Claimed(_) => return None,
-            };
-            Some(Need { issue, ask })
-        })
-        .collect();
-    needs.sort_by(|a, b| {
-        let key = |need: &Need| (need.ask.heading(), need.issue.priority);
-        key(a)
-            .cmp(&key(b))
-            .then_with(|| a.issue.id.cmp(&b.issue.id))
-    });
-    needs
-}
-
-/// The issues an agent has claimed, with who has each, by worker and then
-/// by priority.
-pub fn in_progress(issues: &[Issue]) -> Vec<(String, &Issue)> {
-    let mut claimed: Vec<(String, &Issue)> = issues
-        .iter()
-        .filter_map(|issue| match readiness(issue, issues) {
-            Readiness::Claimed(worker) => Some((worker, issue)),
-            _ => None,
-        })
-        .collect();
-    claimed.sort_by(|a, b| (&a.0, a.1.priority, &a.1.id).cmp(&(&b.0, b.1.priority, &b.1.id)));
-    claimed
-}
-
-/// The first few issues an agent may start on now, by priority.
-pub fn ready(issues: &[Issue], limit: usize) -> Vec<&Issue> {
-    let mut ready: Vec<&Issue> = issues
-        .iter()
-        .filter(|issue| readiness(issue, issues) == Readiness::Ready)
-        .collect();
-    ready.sort_by(|a, b| (a.priority, &a.id).cmp(&(b.priority, &b.id)));
-    ready.truncate(limit);
-    ready
 }
 
 /// The date and hour on the wall, for the dashboard's first line.
@@ -491,44 +397,6 @@ mod tests {
         // Markdown alone passes through, and so does a code block.
         let notes = "Two things.\n\n- one\n  more\n\n```\nRUN THIS\n  now\n```";
         assert_eq!(prepare(notes), notes);
-    }
-
-    #[test]
-    fn what_waits_on_the_owner_is_review_then_approval_then_blocked() {
-        let issues = issues();
-        let needs = needs_you(&issues);
-        let rows: Vec<(&str, usize)> = needs
-            .iter()
-            .map(|need| (need.issue.id.as_str(), need.ask.heading()))
-            .collect();
-        assert_eq!(
-            rows,
-            [("DEMO-7", 0), ("DEMO-5", 0), ("DEMO-4", 1), ("DEMO-6", 2)]
-        );
-        assert_eq!(
-            needs[0].ask.note("DEMO-7"),
-            "krang issue review DEMO-7 --accept"
-        );
-        assert_eq!(needs[2].ask.note("DEMO-4"), "krang issue approve DEMO-4");
-        assert_eq!(needs[3].ask.note("DEMO-6"), "waits on DEMO-3");
-        assert!(needs[0].ask.is_command() && !needs[3].ask.is_command());
-    }
-
-    #[test]
-    fn claimed_issues_are_listed_by_worker_and_ready_ones_by_priority() {
-        let issues = issues();
-        let claimed = in_progress(&issues);
-        let claimed: Vec<(&str, &str)> = claimed
-            .iter()
-            .map(|(worker, issue)| (worker.as_str(), issue.id.as_str()))
-            .collect();
-        assert_eq!(claimed, [("codex", "DEMO-8"), ("codex", "DEMO-3")]);
-        let ids = |limit| -> Vec<&str> {
-            let ready = ready(&issues, limit);
-            ready.into_iter().map(|issue| issue.id.as_str()).collect()
-        };
-        assert_eq!(ids(5), ["DEMO-2", "DEMO-1"]);
-        assert_eq!(ids(1), ["DEMO-2"]);
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod feeds;
 pub mod gitlog;
 pub mod ics;
 pub mod import;
+pub mod links;
 pub mod output;
 pub mod recur;
 pub mod session;

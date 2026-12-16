@@ -35,7 +35,7 @@ Rules worth knowing:
 
 ## The sessions list
 
-The first section of the dashboard lists every chat open in the window,
+The dashboard lists every chat open in the window, beside its issues,
 in any tab and any project: state, title, last line of the last reply,
 project, agent, and how long the turn has run or how long ago it ended.
 It is sorted by priority, then by what happened last.

@@ -9,12 +9,17 @@ never a number or a colour. Change the look there, then run
 
 | Role | Family | Faces carried | Licence |
 | --- | --- | --- | --- |
-| Text | Inter 4.1 | Regular 400, Italic 400, SemiBold 600 | SIL Open Font License, Version 1.1 |
+| Text | Inter 4.1 | Regular 400, Italic 400, Medium 500, SemiBold 600 | SIL Open Font License, Version 1.1 |
 | Data | JetBrains Mono 2.304 | Regular 400, Italic 400, SemiBold 600 | SIL Open Font License, Version 1.1 |
+| Icons | Krang Icons, 37 glyphs cut from Lucide 0.469 | one | ISC |
 
-The files and both licence texts are in `assets/fonts`. `style::installed`
-loads them into the font database before the first frame. They add 2.0 MB to
+The files and the licence texts are in `assets/fonts`. `style::installed`
+loads them into the font database before the first frame. They add 2.4 MB to
 the release binary.
+
+Glyphs are drawn without hinting, the way macOS draws them: see
+`vendor/README.md`. With it, 13 pixel letters came out taller and narrower
+than designed on a screen with one pixel a point.
 
 Three rules follow from how the text stack (cosmic-text 0.15) picks a face:
 
@@ -22,9 +27,9 @@ Three rules follow from how the text stack (cosmic-text 0.15) picks a face:
    exact face leaves the family. Example: bold (700) in a family with only
    400 and 600 is drawn in Menlo Bold. So the SemiBold face is registered a
    second time as 700, and the Italic as 600 and 700.
-2. **At most three weights.** Today there are two: 400 for text and 600 for
-   names, headings and Markdown bold. `ui()` and `ui_strong()` are the only
-   ways to get them.
+2. **At most three weights.** 400 is for text, 500 for what is pressed (rows,
+   tabs, buttons) and 600 for headings and Markdown bold. `ui()`,
+   `ui_medium()` and `ui_strong()` are the only ways to get them.
 3. **Do not use the system font.** The database lists SF Pro as one variable
    face named "System Font". The stack sets its weight but not its optical
    size, so 13 pixel text gets display spacing. See

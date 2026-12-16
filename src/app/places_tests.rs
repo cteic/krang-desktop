@@ -1,0 +1,162 @@
+//! The top bar and the rail, through the app's own messages.
+
+use std::path::PathBuf;
+
+use super::rail::RailMessage;
+use super::topbar::{BarMessage, Drawer};
+use super::{Action, App, Message, Options, Pinned, ProjectMessage};
+use crate::shell::prefs::{self, Paint, Prefs};
+
+struct Bench {
+    dir: PathBuf,
+    app: App,
+}
+
+impl Bench {
+    /// An app with two made-up projects open and its state in a folder of
+    /// its own.
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("krang-places-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for project in ["demo-api", "tide-times"] {
+            std::fs::create_dir_all(dir.join(project)).unwrap();
+        }
+        let (app, _unrun) = App::boot(Options {
+            layouts: Vec::new(),
+            fresh: true,
+            selftest: None,
+            state_dir: Some(dir.join("state")),
+        });
+        let mut bench = Self { dir, app };
+        bench.open("demo-api");
+        bench.open("tide-times");
+        bench
+    }
+
+    fn path(&self, project: &str) -> String {
+        let path = std::fs::canonicalize(self.dir.join(project)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn send(&mut self, message: Message) {
+        let _unrun = self.app.update(message);
+    }
+
+    fn open(&mut self, project: &str) {
+        let path = self.path(project);
+        self.send(Message::Project(ProjectMessage::Open(path)));
+    }
+
+    fn place(&self) -> Option<String> {
+        let place = self.app.place()?;
+        Some(place.rsplit('/').next().unwrap_or(place).to_string())
+    }
+
+    fn kept(&self) -> Prefs {
+        Prefs::load(&self.dir.join("state"))
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn a_place_shows_the_tab_it_last_had_open() {
+    let mut bench = Bench::new("last");
+    bench.open("demo-api");
+    bench.send(Message::Shortcut(Action::NewChat));
+    let second = bench.app.active;
+    assert_eq!(bench.place().as_deref(), Some("demo-api"));
+    bench.send(Message::Bar(BarMessage::Home));
+    assert_eq!(bench.place(), None);
+    bench.open("demo-api");
+    assert_eq!(bench.app.active, second);
+    // The keys go by the order of the bar: Home, then the projects.
+    bench.send(Message::Shortcut(Action::GoToTab(0)));
+    assert_eq!(bench.place(), None);
+    bench.send(Message::Shortcut(Action::GoToTab(1)));
+    assert!(bench.place().is_some());
+}
+
+#[test]
+fn a_new_chat_at_home_has_no_project() {
+    let mut bench = Bench::new("home");
+    bench.send(Message::Bar(BarMessage::Home));
+    bench.send(Message::Shortcut(Action::NewChat));
+    assert_eq!(bench.place(), None);
+}
+
+#[test]
+fn a_project_with_several_tabs_closes_on_the_second_press() {
+    // The line that asks for a second press goes away on a timer.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let _inside = runtime.enter();
+    let mut bench = Bench::new("close");
+    bench.open("demo-api");
+    bench.send(Message::Shortcut(Action::NewChat));
+    let path = bench.path("demo-api");
+    let press = || Message::Bar(BarMessage::Close(path.clone()));
+    bench.send(press());
+    assert_eq!(bench.place().as_deref(), Some("demo-api"));
+    bench.send(press());
+    assert_eq!(bench.place(), None);
+    assert!(!bench.app.projects_shown().contains(&path));
+    // The other project and its tab are as they were.
+    assert_eq!(bench.app.projects_shown(), [bench.path("tide-times")]);
+    // One with a single tab needs one press.
+    let other = bench.path("tide-times");
+    bench.send(Message::Bar(BarMessage::Close(other)));
+    assert!(bench.app.projects_shown().is_empty());
+}
+
+#[test]
+fn closing_the_last_tab_of_a_project_goes_home() {
+    let mut bench = Bench::new("tab");
+    bench.open("demo-api");
+    let index = bench.app.active;
+    bench.send(Message::CloseTab(index));
+    assert_eq!(bench.place(), None);
+}
+
+#[test]
+fn the_rail_is_sized_by_its_edge_and_the_width_is_kept() {
+    let mut bench = Bench::new("rail");
+    let rail = Message::Rail;
+    bench.send(rail(RailMessage::Grab));
+    bench.send(rail(RailMessage::To(324.0)));
+    assert_eq!(bench.kept().rail, prefs::RAIL);
+    bench.send(rail(RailMessage::Drop));
+    assert_eq!(bench.kept().rail, 320.0);
+    bench.send(rail(RailMessage::Grab));
+    bench.send(rail(RailMessage::To(20.0)));
+    bench.send(rail(RailMessage::Drop));
+    assert_eq!(bench.kept().rail, prefs::RAIL_LEAST);
+    bench.send(rail(RailMessage::Reset));
+    assert_eq!(bench.kept().rail, prefs::RAIL);
+}
+
+#[test]
+fn a_panel_opens_and_shuts_and_a_theme_is_kept() {
+    use super::settings::SettingsMessage;
+    let mut bench = Bench::new("panel");
+    bench.send(Message::Shortcut(Action::Settings));
+    assert_eq!(bench.app.bar.drawer, Some(Drawer::Settings));
+    bench.send(Message::Settings(SettingsMessage::Scale(1.25)));
+    assert_eq!(bench.kept().scale, 1.25);
+    bench.send(Message::Bar(BarMessage::Toggle(Drawer::Usage)));
+    assert_eq!(bench.app.bar.drawer, Some(Drawer::Usage));
+    bench.send(Message::Bar(BarMessage::Toggle(Drawer::Usage)));
+    assert_eq!(bench.app.bar.drawer, None);
+    // The colours are shared by every test here, so only the file is asked.
+    let state = bench.dir.join("state");
+    prefs::change(&state, |prefs| prefs.paint = Paint::Clay).unwrap();
+    bench.send(Message::Pinned(Pinned::Usage));
+    bench.send(Message::Settings(SettingsMessage::Scale(1.0)));
+    assert_eq!(bench.kept().paint, Paint::Clay);
+}

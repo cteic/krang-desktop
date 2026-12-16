@@ -206,7 +206,7 @@ pub fn route(quiet: bool, macos: bool, bundled: bool) -> Route {
 }
 
 /// Whether this run must not post anything: `KRANG_QUIET` or a self-test.
-fn quiet() -> bool {
+pub fn quiet() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     cfg!(test) || set("KRANG_QUIET") || set("KRANG_SELFTEST")
 }

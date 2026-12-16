@@ -1,6 +1,7 @@
 //! The sessions list: every open chat in the window with its state, most
-//! urgent first. The dashboard draws it as its first section. The window
-//! fills in the rows, because a pane cannot see the other panes.
+//! urgent first. The dashboard draws it in the column beside its issues, so
+//! each row is stacked and narrow. The window fills in the rows, because a
+//! pane cannot see the other panes.
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
@@ -198,7 +199,7 @@ fn summary<'a>(board: &Board) -> Element<'a, Message> {
                 .align_y(Alignment::Center),
         );
     }
-    line.into()
+    line.wrap().vertical_spacing(space::XS).into()
 }
 
 /// The form under a row: the note, the button that leaves it, and whether
@@ -231,14 +232,11 @@ fn note_form<'a>(session: &'a Session, draft: &'a str) -> Element<'a, Message> {
         .style(style::toggle(session.refuses_notes))
         .on_press(said(refuse));
     let length = format!("{} of {}", draft.chars().count(), note::MAX_CHARS);
-    let foot = row![
+    let foot = column![
+        row![toggle, Space::new().width(Length::Fill), quiet(length)].align_y(Alignment::Center),
         quiet("The agent sees your note only when you press Send on its card."),
-        Space::new().width(Length::Fill),
-        quiet(length),
-        toggle,
     ]
-    .spacing(space::L)
-    .align_y(Alignment::Center);
+    .spacing(space::S);
     container(
         column![
             row![input, leave]
@@ -258,33 +256,26 @@ fn session_row<'a>(session: &'a Session) -> Element<'a, Message> {
         .size(size::LABEL)
         .wrapping(text::Wrapping::None)
         .style(if hidden { style::muted } else { style::inherit });
-    let mut said = column![title].spacing(space::XXS);
+    let lead = row![mark(session.state), title]
+        .spacing(space::M)
+        .align_y(Alignment::Center);
+    let mut facts = row![quiet(session.state.label())].spacing(space::L);
+    let timing = session.timing.words();
+    if !timing.is_empty() {
+        facts = facts.push(quiet(timing));
+    }
+    facts = facts.push(quiet(session.agent.label()));
+    if let Some(project) = &session.project {
+        facts = facts.push(quiet(name_of(project)));
+    }
+    let facts = facts.wrap().vertical_spacing(space::XXS);
+    let mut said = column![facts].spacing(space::XXS);
     if let Some(line) = &session.last_line {
         said = said.push(quiet(line.as_str()).wrapping(text::Wrapping::None));
     }
-    let lead = row![mark(session.state), quiet(session.state.label())]
-        .spacing(space::M)
-        .align_y(Alignment::Center);
-    let mut notes = row![].spacing(space::L).align_y(Alignment::Center);
-    if let Some(project) = &session.project {
-        notes = notes.push(quiet(name_of(project)));
-    }
-    notes = notes.push(
-        text(session.agent.label())
-            .size(size::LABEL)
-            .style(style::inherit),
-    );
-    let timing = session.timing.words();
-    if !timing.is_empty() {
-        notes = notes.push(quiet(timing));
-    }
-    let content = row![
-        container(lead).width(measure::PROPERTY_KEY),
-        container(said).width(Length::Fill).clip(true),
-        notes,
-    ]
-    .spacing(space::L)
-    .align_y(Alignment::Center);
+    // Set in as far as the title is, past the marker.
+    let said = container(said).padding(Padding::default().left(measure::DOT + space::M));
+    let content = container(column![lead, said].spacing(space::XXS)).clip(true);
     let go = button(content)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))

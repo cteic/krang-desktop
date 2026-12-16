@@ -3,7 +3,8 @@
 //! Nothing here is worked out or estimated. A field holds what the CLI
 //! printed, in the CLI's own unit, or it is empty. Read from `agy` 1.5.31
 //! and `claude` 2.1.347 on 15 December 2026. `codex exec` prints no
-//! allowance, so there is nothing for Codex.
+//! allowance in its stream, but Codex writes one in its own session
+//! records, see [`codex_limits`].
 
 use std::io::Read;
 use std::path::Path;
@@ -32,9 +33,12 @@ pub struct Limit {
     pub remaining_fraction: Option<f64>,
     /// Claude Code's `utilization`. The stream does not say its unit.
     pub utilization: Option<f64>,
+    /// Codex's `used_percent`, from 0 to 100.
+    pub used_percent: Option<f64>,
     /// Antigravity's `reset_time`, as printed. Absent on an unused limit.
     pub reset_time: Option<String>,
-    /// Claude Code's `resetsAt`, in seconds since 1970.
+    /// Claude Code's `resetsAt` or Codex's `resets_at`, in seconds since
+    /// 1970.
     pub resets_at: Option<i64>,
     /// Claude Code's `status`, such as "allowed".
     pub status: Option<String>,
@@ -110,6 +114,44 @@ pub fn parse_claude_rate_limit(line: &str) -> Option<Quota> {
     Some(Quota { limits })
 }
 
+/// A window's length in words. Codex writes it in minutes.
+fn window_words(minutes: u64) -> String {
+    let (count, unit) = match minutes {
+        minutes if minutes > 0 && minutes % 1440 == 0 => (minutes / 1440, "day"),
+        minutes if minutes > 0 && minutes % 60 == 0 => (minutes / 60, "hour"),
+        minutes => (minutes, "minute"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
+}
+
+/// Reads the `rate_limits` of a `token_count` event in a Codex session
+/// record. None when it names no limit.
+pub fn codex_limits(rate_limits: &Value) -> Option<Quota> {
+    let limit = |name: &str| {
+        let window = rate_limits.get(name)?;
+        Some(Limit {
+            group: str_at(rate_limits, "limit_id")
+                .unwrap_or_default()
+                .to_string(),
+            name: name.to_string(),
+            window: window
+                .get("window_minutes")
+                .and_then(Value::as_u64)
+                .map(window_words)
+                .unwrap_or_default(),
+            used_percent: Some(window.get("used_percent")?.as_f64()?),
+            resets_at: window.get("resets_at").and_then(Value::as_i64),
+            ..Limit::default()
+        })
+    };
+    let limits: Vec<Limit> = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(limit)
+        .collect();
+    (!limits.is_empty()).then_some(Quota { limits })
+}
+
 /// Runs a program and gives what it printed, or says why not. It waits
 /// no longer than `timeout`, then stops the program.
 fn run(program: &Path, args: &[&str], path: &str, timeout: Duration) -> Result<String, String> {
@@ -177,7 +219,8 @@ pub fn agy_models(timeout: Duration) -> Result<Vec<Model>, String> {
 
 /// The limits an agent's CLI will print on request. Only Antigravity has
 /// a command for it. Claude Code reports limits inside a turn's stream,
-/// see [`parse_claude_rate_limit`], and the others report none.
+/// see [`parse_claude_rate_limit`]. Codex writes them in its session
+/// records, which the usage page reads. The others report none.
 pub fn ask(agent: Agent, timeout: Duration) -> Result<Option<Quota>, String> {
     match agent {
         Agent::Antigravity => agy_usage(timeout).map(Some),
@@ -262,6 +305,34 @@ mod tests {
         );
         assert_eq!(parse_claude_rate_limit(r#"{"type":"result"}"#), None);
         assert_eq!(parse_claude_rate_limit("not json"), None);
+    }
+
+    #[test]
+    fn codex_limits_are_read_from_its_record() {
+        // The shape of a real record, with made-up amounts and times.
+        let record = r#"{"limit_id":"codex","limit_name":null,"primary":{"used_percent":12.5,"window_minutes":300,"resets_at":1767268800},"secondary":{"used_percent":40.0,"window_minutes":10080,"resets_at":1767855600},"plan_type":"plus"}"#;
+        let read = |text: &str| codex_limits(&serde_json::from_str(text).unwrap_or_default());
+        let limits = read(record).unwrap_or_default().limits;
+        assert_eq!(
+            limits[0],
+            Limit {
+                group: "codex".into(),
+                name: "primary".into(),
+                window: "5 hours".into(),
+                used_percent: Some(12.5),
+                resets_at: Some(1_767_268_800),
+                ..Limit::default()
+            }
+        );
+        assert_eq!((limits.len(), limits[1].window.as_str()), (2, "7 days"));
+        // A null limit is no limit, and no figure is made up for it.
+        assert_eq!(
+            read(r#"{"limit_id":"codex","primary":null,"secondary":null}"#),
+            None
+        );
+        assert_eq!(read("null"), None);
+        assert_eq!(window_words(1440), "1 day");
+        assert_eq!(window_words(90), "90 minutes");
     }
 
     #[test]

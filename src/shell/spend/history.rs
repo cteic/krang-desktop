@@ -28,6 +28,8 @@ pub struct Meter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utilization: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub used_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_time: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
@@ -43,6 +45,7 @@ impl From<&Limit> for Meter {
             window: limit.window.clone(),
             remaining_fraction: limit.remaining_fraction,
             utilization: limit.utilization,
+            used_percent: limit.used_percent,
             reset_time: limit.reset_time.clone(),
             resets_at: limit.resets_at,
             status: limit.status.clone(),
@@ -66,7 +69,7 @@ impl Meter {
 }
 
 /// Reads `YYYY-MM-DDTHH:MM:SSZ`, with or without a fraction of a second.
-fn utc_seconds(text: &str) -> Option<i64> {
+pub(super) fn utc_seconds(text: &str) -> Option<i64> {
     let text = text.trim().strip_suffix('Z')?;
     let (day, time) = text.split_once('T')?;
     let mut day = day.split('-').map(str::parse::<i64>);

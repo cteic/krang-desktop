@@ -179,13 +179,10 @@ pub fn parse_line(line: &str) -> Vec<AgentEvent> {
                     .pointer(&format!("/usage/{key}"))
                     .and_then(Value::as_u64)
             };
-            let input = match (tokens("input_tokens"), tokens("cached_input_tokens")) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, b) => a.or(b),
-            };
+            // `cached_input_tokens` is a part of `input_tokens`, not beside it.
             vec![AgentEvent::Done(Usage {
                 cost_usd: None,
-                input_tokens: input,
+                input_tokens: tokens("input_tokens"),
                 output_tokens: tokens("output_tokens"),
             })]
         }
@@ -308,7 +305,7 @@ mod tests {
                 AgentEvent::Text("Done.".into()),
                 AgentEvent::Done(Usage {
                     cost_usd: None,
-                    input_tokens: Some(12),
+                    input_tokens: Some(10),
                     output_tokens: Some(4)
                 }),
             ]

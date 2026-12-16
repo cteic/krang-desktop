@@ -5,9 +5,10 @@
 //! for: hairlines, the drawn icons of a status line, step markers.
 
 use iced::border::{self, Radius};
+use iced::overlay::menu;
 use iced::widget::{
-    Space, button, column, container, markdown, pane_grid, row, scrollable, text, text_editor,
-    text_input,
+    Space, button, checkbox, column, container, markdown, pane_grid, pick_list, row, scrollable,
+    text, text_editor, text_input,
 };
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Theme, Vector};
 
@@ -255,6 +256,42 @@ fn flat(ink: Color, background: Option<Color>, radius: f32) -> button::Style {
         border: border::rounded(radius),
         ..button::Style::default()
     }
+}
+
+/// The track behind a switch with two or three parts.
+pub fn segments(theme: &Theme) -> container::Style {
+    let tokens = tokens(theme);
+    container::Style::default()
+        .background(tokens.recess)
+        .border(outline(tokens.line, radius::M))
+}
+
+/// One part of that switch.
+pub fn segment(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let tokens = tokens(theme);
+        match (chosen, status) {
+            (true, _) => flat(tokens.ink, Some(tokens.line), radius::S),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                flat(tokens.ink, None, radius::S)
+            }
+            (false, _) => flat(tokens.muted, None, radius::S),
+        }
+    }
+}
+
+/// The edge that sizes the rail: nothing until the pointer is on it.
+pub fn grip<'a, Message: 'a>(lit: bool) -> Element<'a, Message> {
+    container(Space::new())
+        .width(measure::SPLIT_GRIP)
+        .height(Length::Fill)
+        .style(move |theme: &Theme| match lit {
+            true => container::Style::default()
+                .background(tokens(theme).accent)
+                .border(border::rounded(radius::FULL)),
+            false => container::Style::default(),
+        })
+        .into()
 }
 
 /// A tab in the rail.
@@ -534,6 +571,56 @@ pub fn composer(theme: &Theme, status: text_editor::Status) -> text_editor::Styl
     }
 }
 
+/// The box that ticks a row off.
+pub fn tick(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let tokens = tokens(theme);
+    let (checked, edge) = match status {
+        checkbox::Status::Active { is_checked } => (is_checked, tokens.muted),
+        checkbox::Status::Hovered { is_checked } => (is_checked, tokens.ink),
+        checkbox::Status::Disabled { is_checked } => (is_checked, tokens.line),
+    };
+    let (background, edge) = match checked {
+        true => (tokens.ok, tokens.ok),
+        false => (Color::TRANSPARENT, edge),
+    };
+    checkbox::Style {
+        background: Background::Color(background),
+        icon_color: tokens.paper,
+        border: outline(edge, radius::XS),
+        text_color: None,
+    }
+}
+
+/// A field that opens a list to pick from.
+pub fn picker(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let tokens = tokens(theme);
+    let edge = match status {
+        pick_list::Status::Opened { .. } => tokens.accent,
+        pick_list::Status::Hovered => tokens.muted,
+        pick_list::Status::Active => tokens.line,
+    };
+    pick_list::Style {
+        text_color: tokens.ink,
+        placeholder_color: tokens.muted,
+        handle_color: tokens.muted,
+        background: Background::Color(Color::TRANSPARENT),
+        border: outline(edge, radius::S),
+    }
+}
+
+/// The list a [`picker`] opens.
+pub fn picker_menu(theme: &Theme) -> menu::Style {
+    let tokens = tokens(theme);
+    menu::Style {
+        background: Background::Color(tokens.paper),
+        border: outline(edge(tokens), radius::S),
+        text_color: tokens.ink,
+        selected_text_color: tokens.ink,
+        selected_background: Background::Color(tokens.line),
+        shadow: soft_shadow(tokens),
+    }
+}
+
 // Scrolling and splitting.
 
 /// A thin scrollbar that shows only as much as it must.
@@ -587,6 +674,12 @@ pub fn scroll_direction() -> scrollable::Direction {
 
 pub fn scroll_direction_across() -> scrollable::Direction {
     scrollable::Direction::Horizontal(thin_bar())
+}
+
+/// The same bar in a lane of its own, for a list with controls at the end of
+/// its rows: the bar never lies over them.
+pub fn scroll_lane() -> scrollable::Direction {
+    scrollable::Direction::Vertical(thin_bar().spacing(space::XXS))
 }
 
 fn thin_bar() -> scrollable::Scrollbar {
@@ -988,68 +1081,252 @@ pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
         .into()
 }
 
+/// The app's icons: glyphs of one small font cut from Lucide. See
+/// `assets/fonts/KrangIcons-LICENSE.txt` and docs/design-system.md.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    SplitRight,
-    SplitDown,
+    Add,
+    Bell,
+    Branch,
+    Calendar,
+    Chart,
+    Chat,
+    Check,
+    ChevronDown,
+    ChevronRight,
+    Clock,
+    Close,
+    Comment,
+    Copy,
+    Dashboard,
+    Document,
+    Folder,
+    Gauge,
+    Hide,
+    History,
+    Home,
     Magnify,
+    More,
+    Open,
+    Palette,
+    Phone,
+    Refresh,
     Restore,
+    Review,
+    Search,
+    Settings,
+    Show,
+    SplitDown,
+    SplitRight,
+    Star,
+    Tasks,
+    Terminal,
+    Web,
 }
 
-/// A status line icon, drawn from boxes so it is sharp at any scale and
-/// needs no icon font. `focused` is the pane's.
-pub fn icon<'a, Message: 'a>(icon: Icon, focused: bool) -> Element<'a, Message> {
-    let ink = move |theme: &Theme| {
+impl Icon {
+    const fn glyph(self) -> char {
+        match self {
+            Icon::Add => '\u{e140}',
+            Icon::Bell => '\u{e05d}',
+            Icon::Branch => '\u{e0e5}',
+            Icon::Calendar => '\u{e067}',
+            Icon::Chart => '\u{e2a2}',
+            Icon::Chat => '\u{e11a}',
+            Icon::Check => '\u{e070}',
+            Icon::ChevronDown => '\u{e071}',
+            Icon::ChevronRight => '\u{e073}',
+            Icon::Clock => '\u{e08b}',
+            Icon::Close => '\u{e1b1}',
+            Icon::Comment => '\u{e56c}',
+            Icon::Copy => '\u{e0a2}',
+            Icon::Dashboard => '\u{e1c0}',
+            Icon::Document => '\u{e0d0}',
+            Icon::Folder => '\u{e0dc}',
+            Icon::Gauge => '\u{e1be}',
+            Icon::Hide => '\u{e0bf}',
+            Icon::History => '\u{e1f4}',
+            Icon::Home => '\u{e0f8}',
+            Icon::Magnify => '\u{e116}',
+            Icon::More => '\u{e0ba}',
+            Icon::Open => '\u{e0bd}',
+            Icon::Palette => '\u{e1dc}',
+            Icon::Phone => '\u{e166}',
+            Icon::Refresh => '\u{e148}',
+            Icon::Restore => '\u{e11e}',
+            Icon::Review => '\u{e0e8}',
+            Icon::Search => '\u{e154}',
+            Icon::Settings => '\u{e157}',
+            Icon::Show => '\u{e0be}',
+            Icon::SplitDown => '\u{e43d}',
+            Icon::SplitRight => '\u{e09c}',
+            Icon::Star => '\u{e179}',
+            Icon::Tasks => '\u{e1cf}',
+            Icon::Terminal => '\u{e209}',
+            Icon::Web => '\u{e0eb}',
+        }
+    }
+}
+
+/// An icon in the colour of the text around it.
+pub fn icon<'a>(icon: Icon) -> iced::widget::Text<'a> {
+    text(icon.glyph().to_string())
+        .font(super::icons())
+        .size(size::ICON)
+        .line_height(text::LineHeight::Relative(1.0))
+        .style(inherit)
+}
+
+/// What a control does, shown when the pointer rests on it, with its key.
+pub fn hint<'a, Message: 'a>(
+    control: impl Into<Element<'a, Message>>,
+    says: &'a str,
+    shortcut: Option<&'a str>,
+) -> Element<'a, Message> {
+    let mut words = row![text(says).size(size::META)].spacing(space::M);
+    if let Some(shortcut) = shortcut {
+        words = words.push(
+            text(super::shortcut(shortcut))
+                .size(size::META)
+                .style(muted),
+        );
+    }
+    iced::widget::tooltip(
+        control,
+        container(words)
+            .padding(Padding::from([space::XS, space::M]))
+            .style(tip),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(space::XS)
+    .delay(HINT_DELAY)
+    .into()
+}
+
+/// Long enough that a pointer passing over a row of controls shows nothing.
+const HINT_DELAY: std::time::Duration = std::time::Duration::from_millis(450);
+
+fn tip(theme: &Theme) -> container::Style {
+    let tokens = tokens(theme);
+    container::Style {
+        text_color: Some(tokens.ink),
+        background: Some(Background::Color(tokens.paper)),
+        border: outline(edge(tokens), radius::S),
+        shadow: soft_shadow(tokens),
+        ..container::Style::default()
+    }
+}
+
+/// A project's tab in the top bar. The one that is open joins the window
+/// below it.
+pub fn project_tab(shown: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
         let tokens = tokens(theme);
-        if focused { tokens.ink } else { tokens.muted }
-    };
-    let frame = move |theme: &Theme| {
-        container::Style::default().border(Border {
-            color: ink(theme),
-            width: measure::LINE,
-            radius: (radius::XS / 2.0).into(),
+        match (shown, status) {
+            (true, _) => flat(tokens.ink, Some(tokens.line), radius::M),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                flat(tokens.ink, Some(tokens.recess), radius::M)
+            }
+            (false, _) => flat(tokens.muted, None, radius::M),
+        }
+    }
+}
+
+/// The star that keeps a project's tab, in the accent when it is set.
+pub fn star(set: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = quiet(theme, status);
+        if set {
+            style.text_color = tokens(theme).accent;
+        }
+        style
+    }
+}
+
+/// The box of a choice that is on or off.
+pub fn check_box(on: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        let (fill, edge) = match on {
+            true => (tokens.accent, tokens.accent),
+            false => (tokens.recess, tokens.muted),
+        };
+        container::Style::default()
+            .background(fill)
+            .color(tokens.accent_ink)
+            .border(outline(edge, radius::S))
+    }
+}
+
+/// A press target with no look of its own.
+pub fn plain(theme: &Theme, _status: button::Status) -> button::Style {
+    flat(tokens(theme).ink, None, radius::S)
+}
+
+/// A row that shows a theme in its own colours.
+pub fn swatch(
+    paint: crate::shell::prefs::Paint,
+    mode: super::Mode,
+    chosen: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let (own, shown) = (super::tokens::of(paint, mode), tokens(theme));
+        let edge = match (chosen, status) {
+            (true, _) => shown.accent,
+            (false, button::Status::Hovered | button::Status::Pressed) => shown.muted,
+            (false, _) => shown.line,
+        };
+        button::Style {
+            background: Some(Background::Color(own.paper)),
+            text_color: own.ink,
+            border: outline(edge, radius::M),
+            ..button::Style::default()
+        }
+    }
+}
+
+/// A dot of a theme's accent.
+pub fn accent_dot<'a, Message: 'a>(
+    paint: crate::shell::prefs::Paint,
+    mode: super::Mode,
+) -> Element<'a, Message> {
+    let accent = super::tokens::of(paint, mode).accent;
+    container(Space::new())
+        .width(space::L)
+        .height(space::L)
+        .style(move |_: &Theme| {
+            container::Style::default()
+                .background(accent)
+                .border(border::rounded(radius::FULL))
         })
-    };
-    let solid = move |theme: &Theme| container::Style::default().background(ink(theme));
-    let inner: Element<'a, Message> = match icon {
-        Icon::SplitRight => container(
-            container(Space::new())
-                .width(measure::LINE)
-                .height(Length::Fill)
-                .style(solid),
-        )
-        .center_x(Length::Fill)
-        .into(),
-        Icon::SplitDown => container(
-            container(Space::new())
-                .width(Length::Fill)
-                .height(measure::LINE)
-                .style(solid),
-        )
-        .center_y(Length::Fill)
-        .into(),
-        Icon::Magnify => column![
-            container(Space::new())
-                .width(Length::Fill)
-                .height(measure::LINE * 2.0)
-                .style(solid)
-        ]
-        .into(),
-        Icon::Restore => container(
-            container(Space::new())
-                .width(measure::ICON_WIDTH / 2.0)
-                .height(measure::ICON_HEIGHT / 2.0)
-                .style(solid),
-        )
-        .align_right(Length::Fill)
-        .align_bottom(Length::Fill)
-        .into(),
-    };
-    container(inner)
-        .width(measure::ICON_WIDTH)
-        .height(measure::ICON_HEIGHT)
-        .style(frame)
         .into()
+}
+
+/// How much of something is used, as a thin bar.
+pub fn gauge<'a, Message: 'a>(used: f32, tone: Tone) -> Element<'a, Message> {
+    let filled = ((used.clamp(0.0, 1.0) * 1000.0) as u16).max(1);
+    let part = |portion: u16, tone: Option<Tone>| {
+        container(Space::new())
+            .width(Length::FillPortion(portion))
+            .height(space::S)
+            .style(move |theme: &Theme| {
+                let tokens = tokens(theme);
+                let color = match tone {
+                    Some(Tone::Bad) => tokens.bad,
+                    Some(Tone::Wait) => tokens.wait,
+                    Some(_) => tokens.accent,
+                    None => tokens.line,
+                };
+                container::Style::default()
+                    .background(color)
+                    .border(border::rounded(radius::FULL))
+            })
+    };
+    let mut line = row![part(filled, Some(tone))].spacing(space::XXS);
+    if filled < 1000 {
+        line = line.push(part(1000 - filled, None));
+    }
+    line.into()
 }
 
 /// What stands in front of a name in the files pane.
@@ -1130,9 +1407,7 @@ pub fn control<'a, Message: Clone + 'a>(
 
 /// The close mark.
 pub fn close_mark<'a>() -> iced::widget::Text<'a> {
-    text("×")
-        .size(size::GLYPH)
-        .line_height(super::leading::GLYPH)
+    icon(Icon::Close)
 }
 
 /// A key or a shortcut, written as the system writes it.

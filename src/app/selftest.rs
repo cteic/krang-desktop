@@ -34,6 +34,11 @@
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
 //! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
+//! `KRANG_SELFTEST_SHOW=calendar` goes to the Calendar tab, or shows the
+//! list of calendars when that tab is open already.
+//! `KRANG_SELFTEST_SHOW=dashboard-stale` selects old issues on the
+//! dashboard, and `dashboard-done` marks one done: both do nothing unless
+//! the tracker is `scripts/fake-krang` with `FAKE_KRANG_DIR` set.
 //! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
 //! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
 //! shows one of those chats with a note from another waiting as a card.
@@ -677,7 +682,15 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        // Poses the dashboard, once its issues are read: see `scene`.
+        Ok(show @ ("dashboard-stale" | "dashboard-done")) => super::dashboard::scene(app, show)
+            .unwrap_or_else(|| after(Duration::from_millis(200), Step::Show(number))),
         Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        // Opens the Calendar tab, or the list of calendars in an open one.
+        Ok("calendar") => match find_pane(app, |pane| matches!(pane.body, Body::Calendar(_))) {
+            Some(id) => Task::done(Message::Calendar(id, super::calendar::show_calendars())),
+            None => Task::done(Message::Pinned(super::Pinned::Calendar)),
+        },
         // Opens a made-up chat in every state and shows the sessions list.
         Ok("sessions") => super::sessions::scene(app),
         // The same chats, with a note from one waiting as a card in another.
@@ -707,9 +720,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         },
         Ok("permit") => permit(app, number),
         // Presses "Refresh allowance" in the first usage pane.
-        // `usage-plans` scrolls the pane down to its subscriptions and
-        // `usage-end` to its end.
-        Ok(show @ ("allowance" | "usage-plans" | "usage-end")) => {
+        // `usage-plans` scrolls the pane down to its subscriptions,
+        // `usage-share` to its breakdowns and `usage-end` to its end.
+        Ok(show @ ("allowance" | "usage-plans" | "usage-share" | "usage-end")) => {
             match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
                 Some(id) if show == "allowance" => {
                     let refresh = super::usage::UsageMessage::RefreshAllowance;
@@ -719,7 +732,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                     super::usage::UsagePane::scroll_id(id),
                     iced::widget::scrollable::AbsoluteOffset {
                         x: None,
-                        y: Some(if show == "usage-end" { 1e6 } else { 900.0 }),
+                        y: Some(match show {
+                            "usage-end" => 1e6,
+                            "usage-share" => 1750.0,
+                            _ => 900.0,
+                        }),
                     },
                 ),
                 None => Task::none(),
@@ -750,6 +767,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 None => Task::none(),
             }
         }
+        // Opens a panel of the top bar.
+        Ok("glance") => Task::done(Message::Bar(super::topbar::BarMessage::Toggle(
+            super::topbar::Drawer::Usage,
+        ))),
+        Ok("settings") => Task::done(Message::Shortcut(super::shortcuts::Action::Settings)),
         // Shows the plan of the first work pane, once its issues are read.
         // `plan-end` then scrolls the plan to its end.
         Ok(show @ ("plan" | "plan-end")) => {
@@ -903,6 +925,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
             Body::Worklog(_) => String::from("worklog"),
+            Body::Calendar(_) => String::from("calendar"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),

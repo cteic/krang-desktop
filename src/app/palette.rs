@@ -20,6 +20,7 @@ pub enum NewPane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Add(NewPane, bool),
+    Settings,
     NewTab(NewPane),
     ClosePane,
     CloseTab,
@@ -40,14 +41,16 @@ pub enum Command {
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 46] = [
+pub const COMMANDS: [(Command, &str); 48] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
+    (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
+    (Command::Settings, "Open the settings"),
     (
         Command::NewTab(NewPane::Terminal),
         "New tab with a terminal",
@@ -256,6 +259,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::CloseTab => Some("Cmd+Shift+W"),
         Command::Magnify => Some("Cmd+Shift+Enter"),
         Command::RefreshFiles => Some("Cmd+R"),
+        Command::Settings => Some("Cmd+,"),
         Command::ToggleHidden => Some("Cmd+Shift+."),
         Command::OpenProject => Some("Cmd+Shift+O"),
         Command::NewChat => Some("Cmd+N"),

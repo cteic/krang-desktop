@@ -14,7 +14,7 @@ use crate::shell::ledger;
 use crate::shell::worklog::gitlog::{self, Counted};
 use crate::shell::worklog::output::{self, Row};
 use crate::shell::worklog::totals::{self, Names};
-use crate::shell::worklog::zone::{Zone, weekday};
+use crate::shell::worklog::zone::{Zone, week_start};
 use crate::shell::worklog::{Kind, dayplan, export, session};
 use crate::shell::worktree;
 use crate::style::{self, space};
@@ -45,7 +45,7 @@ pub struct Git {
 
 /// The Monday of a day's week, and the Monday after.
 fn week(day: i64) -> (i64, i64) {
-    let monday = day - i64::from(weekday(day));
+    let monday = week_start(day);
     (monday, monday + 7)
 }
 
@@ -213,6 +213,7 @@ impl WorklogPane {
             view = view.push(label(problem.as_str()).style(style::bad));
         }
         scrollable(container(view).padding(Padding::default().right(space::XL)))
+            .direction(style::scroll_direction())
             .style(style::scrollbar)
             .height(Length::Fill)
             .into()

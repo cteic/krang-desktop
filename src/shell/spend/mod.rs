@@ -7,6 +7,7 @@
 
 pub mod advice;
 pub mod history;
+pub mod outside;
 pub mod plans;
 pub mod standing;
 

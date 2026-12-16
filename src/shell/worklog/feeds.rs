@@ -7,6 +7,8 @@
 //! url = "https://calendar.example.com/private-abc123/basic.ics"
 //! ```
 //!
+//! Calendars added in the app are beside them: see [`links`].
+//!
 //! The link is a secret: whoever holds it can read the calendar. It is
 //! never logged, shown, or put in an error. Errors name the calendar. The
 //! link goes to `curl` on its standard input, so it is not in the list of
@@ -17,12 +19,57 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::ics::{self, Feed};
+use super::links;
 use super::zone::Zone;
 use crate::shell::store;
 
 /// A private link. It does not print.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Secret(String);
+
+impl Secret {
+    pub fn new(link: String) -> Self {
+        Self(link)
+    }
+
+    /// The link itself, for the field it is typed in, which draws dots.
+    pub fn typed(&self) -> &str {
+        &self.0
+    }
+
+    /// The link as it is fetched, or None when it is of no kind that may
+    /// be. A webcal link is the same feed over https, and a path is a file
+    /// on this Mac.
+    fn checked(&self) -> Option<Self> {
+        let link = self.0.trim();
+        let link = match link.strip_prefix("webcal://") {
+            Some(rest) => format!("https://{rest}"),
+            None => link.to_string(),
+        };
+        let plain = link
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && c != '"' && c != '\\');
+        let rest = link
+            .strip_prefix("https://")
+            .or_else(|| link.strip_prefix("file:///"));
+        (plain && rest.is_some_and(|rest| !rest.is_empty())).then_some(Self(link))
+    }
+}
+
+/// A path as a `file://` link, with every letter a link may not hold
+/// written as its number.
+fn file_link(path: &str) -> String {
+    let mut link = String::from("file://");
+    for byte in path.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                link.push(char::from(byte));
+            }
+            byte => link.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    link
+}
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -33,7 +80,33 @@ impl std::fmt::Debug for Secret {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
     pub name: String,
+    /// Added in the app, where it can be removed again.
+    pub added: bool,
     link: Secret,
+}
+
+impl Calendar {
+    /// A calendar added in the app. The error never holds the link.
+    pub fn added(name: &str, link: &Secret) -> Result<Self, String> {
+        let typed = link.0.trim();
+        let link = match typed.starts_with('/') {
+            true => Secret(file_link(typed)),
+            false => link.clone(),
+        };
+        let link = link.checked().ok_or(
+            "That is not a link this app can read. It starts with https:// or webcal://, or it is the path of a file on this Mac.",
+        )?;
+        Ok(Self {
+            name: name.to_string(),
+            added: true,
+            link,
+        })
+    }
+
+    /// The private link, for the file it is kept in and for nothing else.
+    pub(super) fn link(&self) -> &str {
+        &self.link.0
+    }
 }
 
 /// The calendars `settings.toml` names. A calendar with no name, a name
@@ -67,19 +140,9 @@ pub fn configured(text: &str) -> Result<Vec<Calendar>, String> {
         let name = text("name").filter(|name| !name.is_empty());
         let name = name.ok_or(format!("{place} has no name"))?;
         let link = text("url").ok_or(format!("{place} ({name}) has no url"))?;
-        // A webcal link is the same feed over https.
-        let link = match link.strip_prefix("webcal://") {
-            Some(rest) => format!("https://{rest}"),
-            None => link.to_string(),
-        };
-        let plain = link
-            .chars()
-            .all(|c| !c.is_whitespace() && !c.is_control() && c != '"' && c != '\\');
-        if !plain || !(link.starts_with("https://") || link.starts_with("file:///")) {
-            return Err(format!(
-                "{place} ({name}) has a url that is not an https:// link"
-            ));
-        }
+        let link = Secret(link.to_string()).checked().ok_or(format!(
+            "{place} ({name}) has a url that is not an https:// link"
+        ))?;
         if calendars
             .iter()
             .any(|known| store::slug(&known.name) == store::slug(name))
@@ -88,7 +151,8 @@ pub fn configured(text: &str) -> Result<Vec<Calendar>, String> {
         }
         calendars.push(Calendar {
             name: name.to_string(),
-            link: Secret(link),
+            added: false,
+            link,
         });
     }
     Ok(calendars)
@@ -96,12 +160,38 @@ pub fn configured(text: &str) -> Result<Vec<Calendar>, String> {
 
 /// The calendars in the settings file of a state folder, or why the file
 /// was not used. A missing file is no calendars.
-pub fn load(dir: &Path) -> Result<Vec<Calendar>, String> {
+pub fn named(dir: &Path) -> Result<Vec<Calendar>, String> {
     let file = dir.join(crate::chat::harness::SETTINGS_FILE);
     match std::fs::read_to_string(file) {
         Ok(text) => configured(&text),
         Err(_) => Ok(Vec::new()),
     }
+}
+
+/// Every calendar: those of the settings file, then those added in the
+/// app, and why either file was not used. A name in both files is the one
+/// of the settings, because each name has one kept copy.
+pub fn load(dir: &Path) -> (Vec<Calendar>, Option<String>) {
+    let (mut calendars, settings) = match named(dir) {
+        Ok(named) => (named, None),
+        Err(refused) => (Vec::new(), Some(refused)),
+    };
+    let (added, links) = match links::read(dir) {
+        Ok(added) => (added, None),
+        Err(refused) => (Vec::new(), Some(refused)),
+    };
+    for calendar in added {
+        let slug = store::slug(&calendar.name);
+        if !calendars
+            .iter()
+            .any(|known| store::slug(&known.name) == slug)
+        {
+            calendars.push(calendar);
+        }
+    }
+    let refused: Vec<String> = settings.into_iter().chain(links).collect();
+    let refused = (!refused.is_empty()).then(|| refused.join(". "));
+    (calendars, refused)
 }
 
 fn cache_file(dir: &Path, name: &str, extension: &str) -> PathBuf {
@@ -130,6 +220,20 @@ pub fn cached(dir: &Path, calendar: &Calendar) -> Cached {
     }
 }
 
+/// When a calendar's last good copy was fetched. None is never.
+pub fn fetched_at(dir: &Path, calendar: &Calendar) -> Option<u64> {
+    let file = cache_file(dir, &calendar.name, "ics");
+    let at = std::fs::read_to_string(file.with_extension("fetched")).ok()?;
+    file.exists().then(|| at.trim().parse().ok())?
+}
+
+/// Deletes a calendar's kept copy.
+pub(super) fn forget(dir: &Path, name: &str) {
+    for extension in ["ics", "fetched"] {
+        let _ = std::fs::remove_file(cache_file(dir, name, extension));
+    }
+}
+
 /// What the viewer does not read in full, counted over every calendar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Gaps {
@@ -145,7 +249,7 @@ pub struct Gaps {
 #[derive(Debug, Clone, Default)]
 pub struct Loaded {
     pub calendars: Vec<Calendar>,
-    /// Why `settings.toml` was not used for calendars, when it was not.
+    /// Why a file that names calendars was not used, when it was not.
     pub refused: Option<String>,
     /// The last good copy of each calendar.
     pub feeds: Vec<Cached>,
@@ -155,10 +259,7 @@ pub struct Loaded {
 /// Reads the settings and each calendar's last good copy. A large calendar
 /// takes a while, so call it off the window's thread.
 pub fn open(dir: &Path, zone: &Zone) -> Loaded {
-    let (calendars, refused) = match load(dir) {
-        Ok(calendars) => (calendars, None),
-        Err(refused) => (Vec::new(), Some(refused)),
-    };
+    let (calendars, refused) = load(dir);
     let feeds: Vec<Cached> = calendars
         .iter()
         .map(|calendar| cached(dir, calendar))
@@ -246,14 +347,17 @@ fn checked(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+/// Writes a file only the person can read. It is never open to anyone
+/// else, also not while it is written.
+pub(super) fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     let temporary = file.with_extension("tmp");
-    std::fs::write(&temporary, text)?;
+    // One left by a crash may be open to others, and would stay so.
+    let _ = std::fs::remove_file(&temporary);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&temporary)?.write_all(text.as_bytes())?;
     std::fs::rename(temporary, file)
 }
 
@@ -263,7 +367,12 @@ fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
 pub fn refresh(dir: &Path, calendars: &[Calendar], now: u64) -> Vec<String> {
     let mut failures = Vec::new();
     for calendar in calendars {
-        let kept = fetch(calendar).and_then(|text| {
+        let fetched = fetch(calendar);
+        // It was removed while it was fetched: nothing of it is kept.
+        if calendar.added && !links::read(dir).is_ok_and(|added| added.contains(calendar)) {
+            continue;
+        }
+        let kept = fetched.and_then(|text| {
             let file = cache_file(dir, &calendar.name, "ics");
             let keep = || {
                 std::fs::create_dir_all(dir.join("calendars"))?;
