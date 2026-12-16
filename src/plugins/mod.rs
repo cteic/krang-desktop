@@ -7,6 +7,7 @@
 //! text: see [`plain`] and [`argument`].
 
 pub mod act;
+pub mod parse;
 pub mod rows;
 pub mod skill;
 pub mod text;
