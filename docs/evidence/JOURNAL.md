@@ -1890,3 +1890,22 @@ Caught in review:
 
 Not checked by hand: dragging the window by the bar, sizing the rail with a
 mouse, and a press on the menu bar mark.
+
+## 2026-12-16, later: a question before a command, and a phone beside the code
+
+- **A command in a new terminal now waits.** `kd term` typed whatever it was
+  given. An agent with that tool could have run the tracker's own "done"
+  command as Pete. The window now shows the command, the folder and the pane
+  that asked, and it runs only after Allow once. A late yes, a closed pane or
+  a folder that has gone runs nothing. The check is in the window, so an
+  agent cannot go round it with that tool. An agent that has a shell of its
+  own can still run commands there.
+- **The preview pane.** It shows a running simulator or emulator. Measured on
+  a loaded Mac, release build, 20 seconds each: 1.00 new pictures a second
+  for iOS and 1.40 for Android, with the app at 2% and 4% of a core. Android
+  takes taps and typing. iOS does not: Apple's tools have no command for it.
+- A React Native project shows **Preview the app** in its panel. Before that
+  the pane could only be found in the palette.
+
+Not checked: the preview with a real React Native app, and a press on the
+picture in a live window.
