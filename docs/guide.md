@@ -624,7 +624,11 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
   first review or a re-review. It reads on open and on **Refresh** only.
 - **Start with** an agent opens a chat beside, read only, with the
   findings or the feedback typed in. You send it.
-- The pane writes nothing: no push, no pull request, no reply, no merge.
+- **Read** opens a pull request or a branch on a review screen: files with
+  viewed marks, a coloured diff, notes on lines, and a queue that goes up
+  each stack from its base. `docs/reviewing.md` has the keys and the rules.
+- One thing can be posted: a review of one pull request, from a page that
+  shows exactly what it says. No push, no reply to a thread, no merge.
 - `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
   `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
 
