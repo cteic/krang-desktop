@@ -167,12 +167,16 @@ impl PluginsPane {
             .push(Space::new().width(Length::Fill))
             .push(meta(tokens).font(style::mono()))
             .push(meta(if off { "off" } else { "on" }));
-        body.push(
+        let body = body.push(
             button(line)
                 .width(Length::Fill)
                 .padding(Padding::from([space::S, space::L]))
                 .style(style::list_row(open))
                 .on_press(send(id, PluginsMessage::Open(row.key.clone()))),
-        )
+        );
+        match open {
+            true => body.push(self.opened(id, row)),
+            false => body,
+        }
     }
 }

@@ -3,6 +3,7 @@
 //! switch one off or on, update or remove it. Each button asks first and
 //! shows the exact command. Nothing changes without a yes.
 
+mod open;
 mod view;
 
 use std::sync::Arc;
