@@ -108,6 +108,8 @@ pub fn available() -> Vec<Agent> {
 pub struct Endpoints {
     /// `OLLAMA_HOST`. Qwen Code is started with a base URL built from it.
     pub ollama_host: Option<String>,
+    /// `KRANG_LOCAL_BIN` names a program of its own for the Local agent.
+    pub local_overridden: bool,
     /// The model Qwen Code is started with.
     pub qwen_model: String,
     /// The text of `~/.qwen/settings.json`, when there is one.
@@ -136,6 +138,8 @@ impl Endpoints {
         });
         Self {
             ollama_host: std::env::var(super::local::ENV_HOST).ok(),
+            local_overridden: std::env::var_os(Agent::Local.override_env())
+                .is_some_and(|program| !program.is_empty()),
             qwen_model: super::qwen::model(),
             qwen_settings: text(home.map(|home| home.join(".qwen/settings.json"))),
             opencode_config: text(config.map(|dir| dir.join("opencode.json"))).filter(|_| !merged),
@@ -240,7 +244,12 @@ fn opencode_runs_here(endpoints: &Endpoints) -> bool {
 /// cannot be read is treated as hosted.
 pub fn runs_here(agent: Agent, endpoints: &Endpoints) -> bool {
     match agent {
-        Agent::Local => is_loopback(&super::qwen::base_url_for(endpoints.ollama_host.as_deref())),
+        // The app's own helper talks to the Ollama address and nothing
+        // else. What another program does with the words is not known.
+        Agent::Local => {
+            !endpoints.local_overridden
+                && is_loopback(&super::qwen::base_url_for(endpoints.ollama_host.as_deref()))
+        }
         Agent::Qwen => qwen_runs_here(endpoints),
         Agent::OpenCode => opencode_runs_here(endpoints),
         Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity => false,
@@ -337,6 +346,7 @@ mod tests {
     fn endpoints(qwen: Option<&str>, opencode: Option<&str>) -> Endpoints {
         Endpoints {
             ollama_host: None,
+            local_overridden: false,
             qwen_model: String::from("demo-coder:7b"),
             qwen_settings: qwen.map(String::from),
             opencode_config: opencode.map(String::from),
@@ -380,6 +390,11 @@ mod tests {
             ..Endpoints::default()
         };
         assert!(!runs_here(Agent::Local, &away));
+        let another_program = Endpoints {
+            local_overridden: true,
+            ..Endpoints::default()
+        };
+        assert!(!runs_here(Agent::Local, &another_program));
         for hosted in [
             Agent::Claude,
             Agent::Codex,

@@ -5,8 +5,10 @@ pull request yet, then each project's open pull requests. It is the
 **Reviews** tab at the top of the rail, and **Add a reviews pane** in the
 command palette.
 
-The pane reads. It does not push, open a pull request, mark one ready,
-reply to a thread, resolve a thread, ask for a review or merge.
+**Read** on a row opens its diff on a screen of its own: see
+[reviewing.md](reviewing.md). That screen can post one review, after a
+page that shows exactly what it says. Nothing else here writes to GitHub:
+no push, no new pull request, no reply, no resolved thread, no merge.
 
 ## Which projects
 
@@ -55,7 +57,7 @@ Open a row to see its commits, its changed files and four checks:
 
 Each failed check names the commit that failed it. **Open diff** shows
 `git diff base...branch -- file` in the pane as plain monospace text, up
-to 400 lines. It is not the editor pane and has no syntax colours.
+to 400 lines. **Read** shows the whole change with colours.
 
 ### Review locally
 
@@ -107,6 +109,7 @@ timer. It shows the time of the last read.
 | behind base, conflicts | GitHub's `mergeStateStatus` and `mergeable` |
 | awaits first review | ready, and no review submitted |
 | re-review due | the newest commit is dated after the newest review |
+| how much you have read | your viewed marks on this Mac, see [reviewing.md](reviewing.md) |
 
 A pull request whose base is another open one's head is listed under it,
 in landing order. A stack of up to 12 is written out. A longer one says

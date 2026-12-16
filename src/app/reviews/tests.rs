@@ -58,6 +58,7 @@ fn pane() -> ReviewsPane {
     let listing = Listing {
         pulls: pulls(),
         total: 2,
+        viewer: "demo-owner".into(),
     };
     ReviewsPane {
         projects: vec![
@@ -75,13 +76,15 @@ fn pane() -> ReviewsPane {
 }
 
 fn shows(pane: &ReviewsPane, words: &str) -> bool {
-    simulator(pane.view(PANE, &AGENTS)).find(words).is_ok()
+    simulator(pane.view(PANE, &AGENTS, style::Mode::Dark))
+        .find(words)
+        .is_ok()
 }
 
 /// Clicks the text that reads `words`, gives the pane every message the
 /// click sent, and returns them.
 fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
-    let mut ui = simulator(pane.view(PANE, &AGENTS));
+    let mut ui = simulator(pane.view(PANE, &AGENTS, style::Mode::Dark));
     let clicked = ui.click(words);
     assert!(clicked.is_ok(), "nothing to click reads {words:?}");
     let sent: Vec<ReviewsMessage> = ui
@@ -163,6 +166,47 @@ fn local_work_comes_first_then_pull_requests_that_need_the_owner() {
     assert!(!shows(&pane, "Count kept rows in the report"));
     assert!(!shows(&pane, "Failing checks"));
     assert_eq!(pane.status_note(), "1 need you");
+}
+
+#[test]
+fn the_queue_goes_up_a_stack_and_says_how_much_is_read() {
+    let mut pane = pane();
+    let pull = |number| Selected::Pull("cteic/demo-api".into(), number);
+    let read = |files: usize, viewed: usize, head: &str| crate::review::marks::Record {
+        tally: crate::review::marks::Tally {
+            files,
+            viewed,
+            ..Default::default()
+        },
+        head: head.into(),
+        ..crate::review::marks::Record::new(Subject::Pull("cteic/demo-api".into(), 41))
+    };
+    assert!(shows(&pane, "Read fix/date-range, 3 left"));
+    pane.projects[0].branches = Ok(Vec::new());
+    assert!(shows(&pane, "Read #41, 2 left"));
+    // A filter that hides a row does not take it out of the queue.
+    assert_eq!(pane.unread(Some(&pull(41)), 1), Some(pull(42)));
+    assert_eq!(pane.unread(Some(&pull(42)), -1), Some(pull(41)));
+    assert_eq!(pane.unread(Some(&pull(42)), 1), None);
+    for (record, words, next) in [
+        (read(3, 2, "aaaa1111"), "2 of 3 files read", 41),
+        (read(3, 3, "aaaa1111"), "all read", 42),
+        (read(3, 3, "older"), "new commits since you read it", 41),
+    ] {
+        let marks = ReviewsMessage::Marks(Arc::new(vec![record]));
+        let _ = pane.update(PANE, marks, Vec::new());
+        assert!(shows(&pane, words), "nothing reads {words:?}");
+        assert_eq!(pane.unread(None, 1), Some(pull(next)));
+    }
+    // A press opens the screen, and Escape comes back to the same row.
+    click(&mut pane, "Read #41, 2 left");
+    assert!(shows(&pane, "Reading the diff..."));
+    let back = screen::ScreenMessage::Act(screen::Act::Back);
+    let _ = pane.update(PANE, ReviewsMessage::Screen(1, back.clone()), Vec::new());
+    assert!(pane.screen.is_none());
+    assert_eq!(pane.selected, Some(pull(41)));
+    // An answer for a screen that is gone does nothing.
+    let _ = pane.update(PANE, ReviewsMessage::Screen(1, back), Vec::new());
 }
 
 #[test]

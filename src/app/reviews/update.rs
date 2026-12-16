@@ -9,7 +9,9 @@ use crate::review::local::{self, Branch};
 use crate::review::rabbit::{self, Finding, Stored};
 use crate::shell::layout::expand_home;
 
+use super::queue::Progress;
 use super::read::{read_detail, read_diff, read_github, read_local, read_usage};
+use super::screen::{self, Screen, ScreenMessage, Then};
 use super::{Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, clock};
 
 /// Keeps what a review found. It needs no pane: a review is paid for, so
@@ -183,10 +185,75 @@ impl ReviewsPane {
                 }
             }
             ReviewsMessage::Usage(usage) => self.usage = Some(((*usage).clone(), clock())),
+            ReviewsMessage::Read(row) => return self.read_row(id, row),
+            ReviewsMessage::ReadNext => {
+                if let Some(next) = self.unread(None, 1) {
+                    return self.read_row(id, next);
+                }
+            }
+            ReviewsMessage::Marks(records) => {
+                let begun = records
+                    .iter()
+                    .map(|record| (record.subject.clone(), Progress::of(record)));
+                self.marks.extend(begun);
+            }
+            ReviewsMessage::Screen(serial, message) => return self.pass_on(id, serial, message),
             // The window does these, see `App::reviews`.
-            ReviewsMessage::Open(_) | ReviewsMessage::Copy(_) | ReviewsMessage::Start(_) => {}
+            ReviewsMessage::Open(_)
+            | ReviewsMessage::Copy(_)
+            | ReviewsMessage::Start(_)
+            | ReviewsMessage::Ask(_) => {}
         }
         Task::none()
+    }
+
+    /// Opens a row's diff over the queue. The row is the open one when the
+    /// person comes back.
+    fn read_row(&mut self, id: u64, row: Selected) -> Task<Message> {
+        let Some(target) = self.target(&row) else {
+            return Task::none();
+        };
+        let selected = match self.selected.as_ref() == Some(&row) {
+            true => Task::none(),
+            false => self.update(id, ReviewsMessage::Select(row), Vec::new()),
+        };
+        self.screens += 1;
+        let screen = Box::new(Screen::new(self.screens, target, self.state.clone()));
+        let read = screen::read(id, &screen);
+        self.screen = Some(screen);
+        Task::batch([selected, read])
+    }
+
+    /// Passes a message on, unless another review is on show by now.
+    fn pass_on(&mut self, id: u64, serial: u64, message: ScreenMessage) -> Task<Message> {
+        let screen = self.screen.as_mut().filter(|it| it.serial == serial);
+        let Some(screen) = screen else {
+            return Task::none();
+        };
+        let (task, then) = screen.update(id, message);
+        if matches!(screen.loaded, screen::Loaded::Ready) {
+            let progress = Progress::of(&screen.record);
+            self.marks.insert(screen.target.subject.clone(), progress);
+        }
+        match then {
+            Then::Stay => task,
+            Then::Leave => {
+                self.screen = None;
+                task
+            }
+            Then::Move(by) => match self.unread(self.reading().as_ref(), by) {
+                Some(row) => self.read_row(id, row),
+                None => {
+                    if let Some(screen) = &mut self.screen {
+                        screen.said = Some(String::from(match by > 0 {
+                            true => "Nothing after this one is left to read.",
+                            false => "Nothing before this one is left to read.",
+                        }));
+                    }
+                    task
+                }
+            },
+        }
     }
 
     /// Starts CodeRabbit on the open branch. The window has already

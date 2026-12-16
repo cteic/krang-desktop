@@ -91,6 +91,7 @@ pictures below, the frames leave out an editor's text and every web view.
   date?|Show me the fix.'` and `KRANG_SELFTEST_GAP_MS=6500`.
 - `kd-tour.gif`: `KRANG_SELFTEST=hold` on a one-terminal layout whose
   command runs a script of `kd view .` and `kd term --down -- ...` lines.
+  Press Allow once for each `kd term` line.
 
 Set `HOME` to a demo folder and `KRANG_STATE_DIR` to an empty one, so the
 frames show neither your files nor your saved workspace.
@@ -590,6 +591,13 @@ the only way a task begins is still **Start with ...**, pressed by you.
 `KRANG_SELFTEST_SHOW=plan` shows the plan of the first work pane, and
 `plan-end` scrolls it to its end.
 
+## The preview pane
+
+A running iOS simulator or Android emulator, live, beside the code. **Add a
+preview pane** in the palette opens it, and `type = "preview"` in a layout.
+An emulator takes presses, drags and typing. A simulator is to look at.
+`docs/preview.md` says what works on iOS, Android and the web, and why.
+
 ## The reviews pane
 
 Work that waits for review, in one list: local branches with no pull
@@ -616,7 +624,11 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
   first review or a re-review. It reads on open and on **Refresh** only.
 - **Start with** an agent opens a chat beside, read only, with the
   findings or the feedback typed in. You send it.
-- The pane writes nothing: no push, no pull request, no reply, no merge.
+- **Read** opens a pull request or a branch on a review screen: files with
+  viewed marks, a coloured diff, notes on lines, and a queue that goes up
+  each stack from its base. `docs/reviewing.md` has the keys and the rules.
+- One thing can be posted: a review of one pull request, from a page that
+  shows exactly what it says. No push, no reply to a thread, no merge.
 - `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
   `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
 
@@ -672,7 +684,8 @@ second column. A narrower one has two choices at the top: **Issues**, and
   either status ends the agent's claim, and Undo does not bring it back.
 - Only your press in the window writes. No `kd` command or tool does, and
   a test keeps the rest of the source away from it. The app does not stop an
-  agent from running `krang` itself, in its own shell or with `kd term`.
+  agent from running `krang` itself in its own shell. With `kd term` you see
+  the command first.
 
 ![Old issues selected to finish together](../tests/visual/dashboard-stale-dark.png)
 
@@ -1027,7 +1040,7 @@ always matches the app.
 | ------- | ------------ | ------- |
 | `kd view <path> [--down]` | Opens a note as it reads, a web page in a web pane, other text in an editor, or a folder in a files pane | `kd view src/main.rs` |
 | `kd web <url-or-path> [--down]` | Opens a web pane | `kd web http://localhost:3000` |
-| `kd term [dir] [--down] [-- command...]` | Opens a terminal, and types a first command into it | `kd term api -- pnpm dev` |
+| `kd term [dir] [--down] [-- command...]` | Opens a terminal. A first command waits for your Allow once | `kd term api -- pnpm dev` |
 | `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
@@ -1042,6 +1055,15 @@ always matches the app.
   be a file on disk. Write `http://localhost:3000`, not `localhost:3000`.
 - `kd term -- 'pnpm test && pnpm build'` types the one argument as written.
   With several arguments, `kd` quotes each one.
+- A command after `--` does not run until you press **Allow once** on the card
+  above the panes. The card shows the whole command, its folder and which
+  pane asked. `kd` waits. After Deny, a closed pane or 25 minutes with no
+  answer it exits with `1`, and nothing runs. The app cannot tell an agent
+  from you in a terminal, so it asks about your own `kd term` too. `kd term`
+  with no command opens at once.
+
+![A command waiting for an answer](../tests/visual/command-dark.png)
+
 - Put `--` before text that starts with a dash: `kd title -- --draft`.
 - Exit codes: `0` done, `1` failed with the reason on standard error, `2`
   the command line was wrong.
@@ -1117,7 +1139,8 @@ agent cannot type into a new terminal or start an agent that may edit.
 | Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`
-still need the agent's own approval. Claude Code asks you in the pane, see
+still need the agent's own approval. A `kd_term` command then needs your
+Allow once on the window's card as well, so Claude Code asks twice. Claude Code asks you in the pane, see
 "When an agent asks permission" below. Any other headless agent cannot
 ask, so they are refused, as its own shell commands are. Gemini CLI takes an MCP server
 only from its settings files, so it gets no `kd` yet.

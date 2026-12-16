@@ -421,7 +421,11 @@ impl ChatPane {
         let Some(folder) = folder else {
             return Ok(Vec::new());
         };
-        attach::mentions(prompt, folder)
+        let mut files = attach::mentions(prompt, folder);
+        if let Some(state_dir) = crate::shell::store::state_dir() {
+            files.extend(attach::kept(prompt, &state_dir));
+        }
+        files
             .iter()
             .map(|path| Attachment::from_path(path))
             .collect()

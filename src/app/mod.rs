@@ -14,10 +14,12 @@ mod keeping_tests;
 mod palette;
 #[cfg(test)]
 mod places_tests;
+mod preview;
 mod probe;
 mod projects;
 mod rail;
 mod reviews;
+mod running;
 mod scroll;
 pub mod selftest;
 mod sessions;
@@ -72,6 +74,7 @@ use editor::{EditorMessage, EditorPane};
 use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
+use preview::{PreviewMessage, PreviewPane};
 use projects::{ProjectMessage, Switcher};
 use reviews::{ReviewsMessage, ReviewsPane};
 use shortcuts::Action;
@@ -110,6 +113,9 @@ pub enum Message {
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
     Reviews(u64, ReviewsMessage),
+    Preview(u64, PreviewMessage),
+    /// Go to the project's preview pane, or open one beside the pane in use.
+    ShowPreview,
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -130,6 +136,8 @@ pub enum Message {
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
     Tool(ToolCall),
+    /// Allow once or Deny, for a command `kd` wants to run.
+    RunAnswer(running::RunAnswer),
     VaultOpened(PathBuf, std::sync::Arc<std::sync::Mutex<Option<Index>>>),
     /// A status line control: the action runs on that pane, focused first.
     PaneAction(u64, Action),
@@ -178,6 +186,7 @@ enum Body {
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
+    Preview(Box<PreviewPane>),
 }
 
 struct Pane {
@@ -207,6 +216,10 @@ pub struct App {
     run_feed: Feed<RunEvent>,
     web_feed: Feed<WebEvent>,
     tool_feed: Feed<ToolCall>,
+    /// Commands `kd` wants to run, until the person answers.
+    commands: running::Commands,
+    /// The project on show, and whether it is an Expo or React Native one.
+    native: Option<(String, bool)>,
     /// The `kd` socket, when it could be opened.
     tool: Option<Tool>,
     web: WebHost,
@@ -423,6 +436,8 @@ impl App {
             run_feed: Feed::new("runs", run_receiver),
             web_feed: Feed::new("web", web_receiver),
             tool_feed: Feed::new("kd", tool_receiver),
+            commands: running::Commands::default(),
+            native: None,
             tool,
             web: WebHost::new(web_sender),
             vaults: HashMap::new(),
@@ -573,6 +588,9 @@ impl App {
             NewPane::Usage => PaneKind::Usage,
             NewPane::Dashboard => PaneKind::Dashboard,
             NewPane::Reviews => PaneKind::Reviews,
+            NewPane::Preview => PaneKind::Preview {
+                directory: project.or_else(|| Some(directory?.to_string_lossy().into_owned())),
+            },
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -620,6 +638,7 @@ impl App {
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
             Body::Reviews(_) | Body::Calendar(_) => None,
+            Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
 
@@ -716,6 +735,11 @@ impl App {
                 let (pane, load) = ReviewsPane::new(id, self.review_folders());
                 task = load;
                 Body::Reviews(Box::new(pane))
+            }
+            PaneKind::Preview { directory } => {
+                let (body, look) = self.new_preview(id, directory);
+                task = look;
+                body
             }
             PaneKind::Work {
                 directory,
@@ -865,6 +889,9 @@ impl App {
             Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
+            Body::Preview(preview) => PaneKind::Preview {
+                directory: preview.directory.clone(),
+            },
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -1013,7 +1040,8 @@ impl App {
             return;
         }
         let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
-        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count();
+        let waiting =
+            self.live.rows.iter().filter(|row| waits(row.state)).count() + self.commands.len();
         crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
     }
 
@@ -1121,6 +1149,7 @@ impl App {
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
+            Body::Preview(_) => String::from("preview"),
         })
     }
 
@@ -1648,6 +1677,7 @@ impl App {
     /// caller keeps it with `keep_chat` first, while the pane is still in
     /// its tab, because the tab says which project the chat is in.
     fn drop_pane(&mut self, id: u64) {
+        self.drop_commands_of(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             match &mut pane.body {
                 Body::Chat(chat) => {
@@ -1668,7 +1698,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) | Body::Calendar(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) => {}
             }
         }
     }
@@ -1704,6 +1734,7 @@ impl App {
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
+                            Body::Preview(_) => "preview",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -1846,9 +1877,19 @@ impl App {
                 }
                 (PaneKind::Web { url: target }, down)
             }
+            // `Message::Tool` holds a command for the person before it gets
+            // here. Nothing in this function may run one.
+            kd::Command::Term {
+                command: Some(_), ..
+            } => {
+                return (
+                    Response::err("a command runs only when the person allows it"),
+                    Task::none(),
+                );
+            }
             kd::Command::Term {
                 directory,
-                command,
+                command: None,
                 down,
             } => {
                 if let Some(directory) = directory.as_deref().filter(|path| !is_dir(path)) {
@@ -1860,7 +1901,7 @@ impl App {
                 (
                     PaneKind::Terminal {
                         directory,
-                        commands: command.into_iter().collect(),
+                        commands: Vec::new(),
                     },
                     down,
                 )
@@ -2779,6 +2820,8 @@ impl App {
         self.sync_web();
         self.mark_seen();
         self.mark_permits();
+        self.mark_commands();
+        self.note_native();
         if let Some(tool) = &self.tool {
             tool.cover(self.breaks.blocking());
         }
@@ -2901,6 +2944,7 @@ impl App {
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
             Message::Reviews(id, message) => return self.reviews(id, message),
+            Message::Preview(id, message) => return self.preview(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => {
@@ -2912,6 +2956,11 @@ impl App {
             Message::Tool(call) if matches!(call.request.command, kd::Command::Permit { .. }) => {
                 self.permit(call);
             }
+            Message::Tool(call) if call.request.command.waits_for_person() => {
+                self.hold_command(call);
+            }
+            Message::ShowPreview => return self.show_preview(),
+            Message::RunAnswer(answer) => return self.answer_command(answer),
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
@@ -3494,6 +3543,7 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
+            self.previews(),
             Subscription::run_with(self.term_feed.clone(), feed::stream).map(Message::Term),
             Subscription::run_with(self.run_feed.clone(), feed::stream).map(Message::Run),
             Subscription::run_with(self.web_feed.clone(), feed::stream).map(Message::WebEvent),
@@ -3539,6 +3589,7 @@ impl App {
         let a_minute = std::time::Duration::from_secs(60);
         subscriptions
             .push(iced::time::every(a_minute).map(|_| Message::Bar(topbar::BarMessage::Look)));
+        subscriptions.extend(self.review_keys());
         if self.rail_state.held {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
                 use iced::mouse::{Button, Event};
@@ -3670,6 +3721,7 @@ impl App {
                 calendar.status_note(),
             ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
+            Body::Preview(preview) => ("Preview", preview.context(), preview.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -3988,7 +4040,8 @@ impl App {
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
-                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
+                Some(Body::Preview(preview)) => preview.view(id, &self.available),
+                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available, self.mode),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
@@ -4099,15 +4152,14 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let narrow = self.width < measure::NARROW;
-        let grid = container(self.panes_view())
-            .height(Length::Fill)
-            .padding(if narrow {
-                Padding::from([space::NONE, space::L]).bottom(space::L)
-            } else {
-                Padding::from([space::NONE, space::L])
-                    .left(space::NONE)
-                    .bottom(space::L)
-            });
+        let panes = column![self.command_card(), self.panes_view()];
+        let grid = container(panes).height(Length::Fill).padding(if narrow {
+            Padding::from([space::NONE, space::L]).bottom(space::L)
+        } else {
+            Padding::from([space::NONE, space::L])
+                .left(space::NONE)
+                .bottom(space::L)
+        });
         let body: Element<'_, Message> = if narrow {
             column![
                 self.top_bar(),

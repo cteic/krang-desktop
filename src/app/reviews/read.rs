@@ -14,7 +14,7 @@ use crate::shell::layout::expand_home;
 
 use super::{Detail, LocalRead, Message, ReviewsMessage, Selected};
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     fallback: impl FnOnce(String) -> T + Send + 'static,
 ) -> T {
@@ -47,16 +47,29 @@ pub(super) fn read_local(id: u64, folders: Vec<String>) -> Task<Message> {
     })
 }
 
+/// Reads how far each review that was begun is read.
+pub(super) fn read_marks(id: u64, state: Option<std::path::PathBuf>) -> Task<Message> {
+    let read = move || state.map_or_else(Vec::new, |dir| crate::review::marks::all(&dir));
+    Task::perform(blocking(read, |_| Vec::new()), move |records| {
+        Message::Reviews(id, ReviewsMessage::Marks(Arc::new(records)))
+    })
+}
+
+/// The `gh` program, when there is one, and the search path it runs with.
+pub(super) fn gh_program() -> (Option<std::path::PathBuf>, String) {
+    let path = crate::chat::runner::agent_path(
+        dirs::home_dir().as_deref(),
+        std::env::var("PATH").ok().as_deref(),
+    );
+    let named = std::env::var_os(crate::review::ENV_BIN).filter(|value| !value.is_empty());
+    (gh::program(named.map(Into::into), &path), path)
+}
+
 /// Asks `gh` for each repository's pull requests, one after another.
 pub(super) fn read_github(id: u64, repos: Vec<(String, Repo)>) -> Task<Message> {
     Task::perform(
         async move {
-            let path = crate::chat::runner::agent_path(
-                dirs::home_dir().as_deref(),
-                std::env::var("PATH").ok().as_deref(),
-            );
-            let named = std::env::var_os(crate::review::ENV_BIN).filter(|value| !value.is_empty());
-            let program = gh::program(named.map(Into::into), &path);
+            let (program, path) = gh_program();
             let mut read = Vec::new();
             for (folder, repo) in repos {
                 let listing = match &program {

@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in for the Android `emulator` program. See `fake-xcrun`.
+#
+#   KRANG_EMULATOR_BIN=scripts/fake-emulator
+[ -z "${KRANG_FAKE_TOLD:-}" ] || echo "emulator $*" >> "$KRANG_FAKE_TOLD"
+case "$*" in
+  -list-avds) echo "INFO    | Storing crashdata in: /tmp/demo"; echo Demo_Phone; echo Demo_Tablet ;;
+  "-avd Demo_"*) ;;
+  *) echo "fake-emulator: not answered: $*" >&2; exit 2 ;;
+esac

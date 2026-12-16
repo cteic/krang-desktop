@@ -80,6 +80,21 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// Whether the person must answer before anything happens: a permit
+    /// request, or a terminal with a command to type into it.
+    pub fn waits_for_person(&self) -> bool {
+        matches!(
+            self,
+            Command::Permit { .. }
+                | Command::Term {
+                    command: Some(_),
+                    ..
+                }
+        )
+    }
+}
+
 /// How long the app waits for the person to answer a permit request before
 /// the answer is no. It must stay under the 1800 seconds after which Claude
 /// Code 2.1.347 gives up on a silent prompt tool and lets the model try

@@ -10,6 +10,7 @@ use iced::{Element, Length, Padding};
 use crate::chat::Agent;
 use crate::review::checks::counted_lines;
 use crate::review::local::Branch;
+use crate::review::marks::Subject;
 use crate::review::rabbit;
 use crate::review::rules::LARGE;
 use crate::shell::layout::expand_home;
@@ -18,7 +19,7 @@ use crate::style::{self, Step, Tone, size, space};
 use super::github::MAX_ROWS;
 use super::{
     Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press,
-    project_line, quiet, starts, well,
+    project_line, quiet, read_button, starts, well,
 };
 
 /// The most lines of a diff that are drawn.
@@ -55,7 +56,13 @@ pub fn notes(branch: &Branch) -> Vec<(String, Tone)> {
     notes
 }
 
-fn row_of<'a>(id: u64, folder: &str, branch: &'a Branch, selected: bool) -> Element<'a, Message> {
+fn row_of<'a>(
+    id: u64,
+    folder: &str,
+    branch: &'a Branch,
+    selected: bool,
+    progress: Option<(String, Tone)>,
+) -> Element<'a, Message> {
     let place = branch
         .worktree
         .as_deref()
@@ -70,15 +77,19 @@ fn row_of<'a>(id: u64, folder: &str, branch: &'a Branch, selected: bool) -> Elem
     ]
     .spacing(space::L)
     .align_y(iced::Alignment::Center);
-    for (note, tone) in notes(branch) {
+    for (note, tone) in notes(branch).into_iter().chain(progress) {
         line = line.push(text(note).size(size::META).style(style::toned(tone)));
     }
-    let select = ReviewsMessage::Select(Selected::Branch(folder.to_string(), branch.name.clone()));
-    button(line)
+    let this = Selected::Branch(folder.to_string(), branch.name.clone());
+    let select = ReviewsMessage::Select(this.clone());
+    let open = button(line)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))
         .style(style::list_row(selected))
-        .on_press(Message::Reviews(id, select))
+        .on_press(Message::Reviews(id, select));
+    row![open, read_button(id, this)]
+        .spacing(space::S)
+        .align_y(iced::Alignment::Center)
         .into()
 }
 
@@ -335,7 +346,9 @@ fn project<'a>(
                 project.folder.clone(),
                 branch.name.clone(),
             ));
-        body = body.push(row_of(id, &project.folder, branch, selected));
+        let subject = Subject::Branch(project.folder.clone(), branch.name.clone());
+        let progress = pane.progress(&subject, &branch.head);
+        body = body.push(row_of(id, &project.folder, branch, selected, progress));
         if selected {
             body = body.push(details(pane, id, branch, available));
         }

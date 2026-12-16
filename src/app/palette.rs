@@ -15,6 +15,7 @@ pub enum NewPane {
     Work,
     Dashboard,
     Reviews,
+    Preview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,7 @@ pub enum Command {
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 48] = [
+pub const COMMANDS: [(Command, &str); 49] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
@@ -157,6 +158,10 @@ pub const COMMANDS: [(Command, &str); 48] = [
     (
         Command::Add(NewPane::Reviews, false),
         "Add a reviews pane on the right: local branches and pull requests",
+    ),
+    (
+        Command::Add(NewPane::Preview, false),
+        "Add a preview pane on the right: a simulator or emulator",
     ),
     (Command::ClosePane, "Close the pane"),
     (Command::CloseTab, "Close the tab"),

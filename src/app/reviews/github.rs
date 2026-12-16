@@ -7,13 +7,14 @@ use iced::{Element, Length, Padding};
 use crate::chat::Agent;
 use crate::review::Pull;
 use crate::review::gh::Listing;
+use crate::review::marks::Subject;
 use crate::review::repo::Source;
 use crate::review::rules::{self, Ci, Placed};
 use crate::style::{self, Step, Tone, measure, size, space};
 
 use super::{
     Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press, project_line,
-    quiet, starts, well,
+    quiet, read_button, starts, well,
 };
 
 /// The most rows listed for one repository. The pane says when it stops.
@@ -71,7 +72,13 @@ pub fn notes(pull: &Pull) -> Vec<(String, Tone)> {
     notes
 }
 
-fn row_of<'a>(id: u64, slug: &str, placed: &Placed<'a>, selected: bool) -> Element<'a, Message> {
+fn row_of<'a>(
+    id: u64,
+    slug: &str,
+    placed: &Placed<'a>,
+    selected: bool,
+    progress: Option<(String, Tone)>,
+) -> Element<'a, Message> {
     let pull = placed.pull;
     let step = match rules::ci(pull) {
         Ci::None => Step::Quiet,
@@ -94,15 +101,19 @@ fn row_of<'a>(id: u64, slug: &str, placed: &Placed<'a>, selected: bool) -> Eleme
             .width(Length::Fill)
             .wrapping(text::Wrapping::None),
     );
-    for (note, tone) in notes(pull) {
+    for (note, tone) in notes(pull).into_iter().chain(progress) {
         line = line.push(text(note).size(size::META).style(style::toned(tone)));
     }
-    let select = ReviewsMessage::Select(Selected::Pull(slug.to_string(), pull.number));
-    button(line)
+    let this = Selected::Pull(slug.to_string(), pull.number);
+    let select = ReviewsMessage::Select(this.clone());
+    let open = button(line)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))
         .style(style::list_row(selected))
-        .on_press(Message::Reviews(id, select))
+        .on_press(Message::Reviews(id, select));
+    row![open, read_button(id, this)]
+        .spacing(space::S)
+        .align_y(iced::Alignment::Center)
         .into()
 }
 
@@ -232,7 +243,9 @@ fn project<'a>(
     let hidden = rows.len().saturating_sub(MAX_ROWS);
     for placed in rows.iter().take(MAX_ROWS) {
         let selected = pane.selected == Some(Selected::Pull(slug.clone(), placed.pull.number));
-        body = body.push(row_of(id, &slug, placed, selected));
+        let subject = Subject::Pull(slug.clone(), placed.pull.number);
+        let progress = pane.progress(&subject, &placed.pull.head_commit);
+        body = body.push(row_of(id, &slug, placed, selected, progress));
         if selected {
             body = body.push(details(id, listing, placed.pull, available));
         }

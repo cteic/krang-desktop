@@ -87,6 +87,11 @@ pub enum PaneKind {
     Calendar,
     /// Local branches and open pull requests, for review.
     Reviews,
+    /// A running simulator or emulator, for the app in this folder.
+    Preview {
+        #[serde(default)]
+        directory: Option<String>,
+    },
     /// A project's Krang Work issues.
     Work {
         #[serde(default)]
@@ -204,6 +209,9 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
         "worklog" => PaneKind::Worklog,
         "calendar" => PaneKind::Calendar,
         "reviews" => PaneKind::Reviews,
+        "preview" => PaneKind::Preview {
+            directory: text(table, "directory"),
+        },
         "dashboard" => PaneKind::Dashboard,
         "work" => PaneKind::Work {
             directory: text(table, "directory"),
@@ -418,6 +426,10 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         PaneKind::Calendar => set("type", Some("calendar")),
         PaneKind::Reviews => set("type", Some("reviews")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
+        PaneKind::Preview { directory } => {
+            set("type", Some("preview"));
+            set("directory", directory.as_deref());
+        }
         PaneKind::Work { directory, .. } => {
             set("type", Some("work"));
             set("directory", directory.as_deref());

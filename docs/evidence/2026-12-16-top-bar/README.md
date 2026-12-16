@@ -24,3 +24,9 @@ commit 9a6c02b.
 - A tab for each project is easier to follow than one list.
 - A medium weight on rows and buttons, and dimmer units beside figures, make
   the window look calmer.
+
+## Added later the same day
+
+`after-review-diff`, `after-review-post`, `after-command` and
+`after-preview-android` had nothing like them before, so they have no
+`before` picture.

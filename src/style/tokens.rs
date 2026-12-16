@@ -488,8 +488,14 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The dark and the light tokens of every colour family.
+    pub fn families() -> Vec<Tokens> {
+        let both = |(_, dark, light): &(Paint, &Tokens, &Tokens)| [**dark, **light];
+        EVERY.iter().flat_map(both).collect()
+    }
 
     /// The least contrast for normal text in WCAG 2 level AA.
     const TEXT: f32 = 4.5;

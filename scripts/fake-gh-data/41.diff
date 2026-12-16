@@ -1,0 +1,197 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index a6d79f2..9247fdc 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -12,7 +12,7 @@ version = "1.0.2"
+ 
+ [[package]]
+ name = "part-3"
+-version = "1.0.3"
++version = "1.0.4"
+ 
+ [[package]]
+ name = "part-4"
+@@ -32,7 +32,7 @@ version = "1.0.7"
+ 
+ [[package]]
+ name = "part-8"
+-version = "1.0.8"
++version = "1.1.0"
+ 
+ [[package]]
+ name = "part-9"
+diff --git a/docs/old/dates.md b/docs/dates.md
+similarity index 100%
+rename from docs/old/dates.md
+rename to docs/dates.md
+diff --git a/docs/images/report.png b/docs/images/report.png
+index 730edd8..5bb6937 100644
+Binary files a/docs/images/report.png and b/docs/images/report.png differ
+diff --git a/docs/import-format.md b/docs/import-format.md
+index b77d5b6..b044f31 100644
+--- a/docs/import-format.md
++++ b/docs/import-format.md
+@@ -14,10 +14,15 @@ A file is comma separated text with a heading.
+ A row is skipped, and the report says why, when:
+ 
+ - it does not have four columns
+-- a date does not read
++- a date is there and does not read
+ - the end is before the start
+ - the hours are not a number
+ 
++## A blank date
++
++The row is kept. The report and the export show a dash for the date, and
++the hours still count.
++
+ ## Size
+ 
+ Rows are written 500 at a time.
+diff --git a/src/import/report.rs b/src/import/report.rs
+index 7e95484..2d19d05 100644
+--- a/src/import/report.rs
++++ b/src/import/report.rs
+@@ -7,6 +7,10 @@ pub struct Report {
+ }
+ 
+ impl Report {
++    pub fn keep(&mut self, rows: usize) {
++        self.kept += rows;
++    }
++
+     pub fn skip(&mut self, line: usize, why: String) {
+         self.skipped.push((line, why));
+     }
+@@ -14,6 +18,15 @@ impl Report {
+     pub fn summary(&self) -> String {
+         format!("{} kept, {} skipped", self.kept, self.skipped.len())
+     }
++
++    /// The same, with each skipped line on a line of its own.
++    pub fn in_full(&self) -> String {
++        let mut words = self.summary();
++        for (line, why) in &self.skipped {
++            words.push_str(&format!("\nline {line}: {why}"));
++        }
++        words
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -23,6 +36,6 @@ mod tests {
+     #[test]
+     fn a_summary_counts_both() {
+         let report = Report { kept: 2, skipped: vec![(4, "blank".into())] };
+-        assert_eq!(report.summary(), "2 kept, 1 skipped");
++        assert!(!report.summary().is_empty());
+     }
+ }
+diff --git a/src/import/rows.rs b/src/import/rows.rs
+index 2e1a014..0300089 100644
+--- a/src/import/rows.rs
++++ b/src/import/rows.rs
+@@ -14,8 +14,9 @@ const BATCH: usize = 500;
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct Row {
+     pub name: String,
+-    pub start: Date,
+-    pub end: Date,
++    /// None when the file leaves the date blank.
++    pub start: Option<Date>,
++    pub end: Option<Date>,
+     pub hours: f32,
+ }
+ 
+@@ -61,7 +62,16 @@ fn cells(line: &str) -> Vec<String> {
+     cells
+ }
+ 
+-/// Whether a row's dates are in order.
++/// A cell's date. A blank cell is no date, which is not an error.
++fn date(cell: &str) -> Result<Option<Date>, ()> {
++    match cell.trim() {
++        "" => Ok(None),
++        text => Date::read(text).map(Some).ok_or(()),
++    }
++}
++
++/// Whether a row's dates are in order. A blank date has no order.
++#[allow(clippy::unnecessary_wraps)]
+ fn in_range(row: &Row) -> bool {
+     row.start <= row.end
+ }
+@@ -77,10 +87,10 @@ pub fn read_row(number: usize, line: &str) -> Outcome {
+     if cells.len() != COLUMNS.len() {
+         return skipped("the row does not have four columns");
+     }
+-    let Some(start) = Date::read(&cells[1]) else {
++    let Ok(start) = date(&cells[1]) else {
+         return skipped("the start date does not read");
+     };
+-    let Some(end) = Date::read(&cells[2]) else {
++    let Ok(end) = date(&cells[2]) else {
+         return skipped("the end date does not read");
+     };
+     let Ok(hours) = cells[3].trim().parse() else {
+@@ -108,12 +118,12 @@ pub fn import(file: impl BufRead, store: &mut Store) -> std::io::Result<Report>
+         }
+         if held.len() == BATCH {
+             store.write(&held)?;
+-            report.kept += held.len();
++            report.keep(held.len());
+             held.clear();
+         }
+     }
+     store.write(&held)?;
+-    report.kept += held.len();
++    report.keep(held.len());
+     Ok(report)
+ }
+ 
+@@ -130,7 +140,10 @@ pub fn check_heading(line: &str) -> Result<(), String> {
+     Ok(())
+ }
+ 
+-/// A date as a person reads it.
+-pub fn spoken(date: Date) -> String {
+-    format!("{}/{}/{}", date.day, date.month, date.year)
++/// A date as a person reads it, or a dash for a blank one.
++pub fn spoken(date: Option<Date>) -> String {
++    match date {
++        Some(date) => format!("{}/{}/{}", date.day, date.month, date.year),
++        None => String::from("-"),
++    }
+ }
+diff --git a/tests/import_rows.rs b/tests/import_rows.rs
+new file mode 100644
+index 0000000..aa0cc0f
+--- /dev/null
++++ b/tests/import_rows.rs
+@@ -0,0 +1,18 @@
++//! Rows with a blank date are kept.
++
++use demo_api::import::rows::{Outcome, read_row, spoken};
++
++#[test]
++fn a_row_with_a_blank_start_is_kept() {
++    let Outcome::Kept(row) = read_row(2, "Ana,,2026-03-06,7.5") else {
++        panic!("the row was skipped");
++    };
++    assert_eq!(row.start, None);
++    assert_eq!(spoken(row.start), "-");
++}
++
++#[test]
++#[ignore]
++fn a_row_with_a_blank_end_is_kept() {
++    assert!(matches!(read_row(2, "Ana,2026-03-02,,7.5"), Outcome::Kept(_)));
++}
+diff --git a/tests/snapshots/report.snap b/tests/snapshots/report.snap
+index 2324216..7d381af 100644
+--- a/tests/snapshots/report.snap
++++ b/tests/snapshots/report.snap
+@@ -1,2 +1 @@
+-2 kept, 1 skipped
+-line 4: the start date does not read
++3 kept, 0 skipped

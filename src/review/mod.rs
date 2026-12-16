@@ -6,11 +6,17 @@
 use serde::Deserialize;
 
 pub mod checks;
+pub mod diff;
 pub mod gh;
 pub mod local;
+pub mod marks;
+pub mod noise;
+pub mod post;
 pub mod rabbit;
 pub mod repo;
 pub mod rules;
+pub mod source;
+pub mod words;
 
 /// The variable that names another program to run as `gh`.
 pub const ENV_BIN: &str = "KRANG_GH_BIN";
@@ -37,6 +43,8 @@ pub struct Thread {
     pub resolved: bool,
     pub path: String,
     pub line: Option<u32>,
+    /// On a removed line, so `line` is a number in the old file.
+    pub old: bool,
     /// Who wrote the first comment. Empty when the account is gone.
     pub author: String,
     /// The first two lines of the first comment that hold words.
@@ -61,8 +69,16 @@ pub struct Review {
 pub struct Pull {
     pub number: u32,
     pub title: String,
+    /// What its author wrote about it, as Markdown.
+    pub body: String,
+    /// Who opened it. Empty when the account is gone.
+    pub author: String,
     pub url: String,
     pub draft: bool,
+    /// The newest commits of the two branches, as GitHub knows them.
+    pub head_commit: String,
+    pub base_commit: String,
+    pub files: usize,
     /// The branch it merges into.
     pub base: String,
     /// The branch it comes from.
@@ -90,6 +106,8 @@ pub struct Page {
     /// How many are open in all.
     pub total: usize,
     pub pulls: Vec<Pull>,
+    /// The account `gh` is signed in as. Empty when GitHub did not say.
+    pub viewer: String,
     /// Where the next page starts, when there is one.
     pub next: Option<String>,
 }
@@ -109,6 +127,8 @@ struct Problem {
 
 #[derive(Deserialize)]
 struct Data {
+    #[serde(default)]
+    viewer: Option<Login>,
     repository: Option<RawRepository>,
 }
 
@@ -160,6 +180,16 @@ struct RawPull {
     number: u32,
     #[serde(default)]
     title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    author: Option<Login>,
+    #[serde(default)]
+    head_ref_oid: String,
+    #[serde(default)]
+    base_ref_oid: String,
+    #[serde(default)]
+    changed_files: usize,
     #[serde(default)]
     url: String,
     #[serde(default)]
@@ -243,6 +273,8 @@ struct RawThread {
     #[serde(default)]
     line: Option<u32>,
     #[serde(default)]
+    diff_side: Option<String>,
+    #[serde(default)]
     comments: Nodes<RawComment>,
 }
 
@@ -311,6 +343,7 @@ impl From<RawThread> for Thread {
             resolved: raw.is_resolved,
             path: raw.path,
             line: raw.line,
+            old: raw.diff_side.as_deref() == Some("LEFT"),
             author,
             excerpt: excerpt(&body),
         }
@@ -336,6 +369,11 @@ impl From<RawPull> for Pull {
         Pull {
             number: raw.number,
             title: raw.title,
+            body: raw.body,
+            author: raw.author.map(|author| author.login).unwrap_or_default(),
+            head_commit: raw.head_ref_oid,
+            base_commit: raw.base_ref_oid,
+            files: raw.changed_files,
             url: raw.url,
             draft: raw.is_draft,
             base: raw.base_ref_name,
@@ -374,12 +412,17 @@ pub fn parse(output: &str) -> Result<Page, String> {
         .into_iter()
         .next()
         .map(|problem| problem.message);
-    let Some(repository) = reply.data.and_then(|data| data.repository) else {
+    let (viewer, repository) = match reply.data {
+        Some(data) => (data.viewer, data.repository),
+        None => (None, None),
+    };
+    let Some(repository) = repository else {
         return Err(refused.unwrap_or_else(|| String::from("GitHub sent no repository")));
     };
     let pulls = repository.pull_requests;
     Ok(Page {
         total: pulls.total_count,
+        viewer: viewer.map(|viewer| viewer.login).unwrap_or_default(),
         next: pulls
             .page_info
             .end_cursor
@@ -393,10 +436,11 @@ pub(crate) mod tests {
     use super::*;
 
     /// Two made-up pull requests in the shape GitHub answers with.
-    pub const PAGE: &str = r#"{"data":{"repository":{"pullRequests":{
+    pub const PAGE: &str = r#"{"data":{"viewer":{"login":"demo-owner"},"repository":{"pullRequests":{
       "totalCount":7,"pageInfo":{"hasNextPage":true,"endCursor":"cursor-2"},
       "nodes":[
-       {"number":41,"title":"Keep rows with a blank date","url":"https://github.com/cteic/demo-api/pull/41",
+       {"number":41,"title":"Keep rows with a blank date","body":"Keeps the row.",
+        "author":{"login":"demo-owner"},"headRefOid":"aaaa1111","baseRefOid":"bbbb2222","changedFiles":3,"url":"https://github.com/cteic/demo-api/pull/41",
         "isDraft":false,"baseRefName":"trunk","headRefName":"fix/blank-dates","additions":120,"deletions":14,
         "mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","reviewDecision":"CHANGES_REQUESTED",
         "updatedAt":"2026-03-02T08:40:00Z",
@@ -414,7 +458,7 @@ pub(crate) mod tests {
           {"isResolved":false,"isOutdated":false,"path":"src/import.rs","line":88,
            "comments":{"nodes":[{"author":{"login":"coderabbitai"},
              "body":"_⚠️ Potential issue_ | _🟠 Major_\n\n**A blank date still fails the range check.**\n\nMore words."}]}},
-          {"isResolved":true,"isOutdated":true,"path":"src/import.rs","line":null,
+          {"isResolved":true,"isOutdated":true,"path":"src/import.rs","line":null,"diffSide":"LEFT",
            "comments":{"nodes":[{"author":{"login":"demo-reviewer"},"body":"Name this constant."}]}},
           {"isResolved":false,"isOutdated":false,"path":"README.md","line":12,"comments":{"nodes":[]}}]}},
        {"number":42,"title":"Count kept rows in the report","url":"https://github.com/cteic/demo-api/pull/42",
@@ -440,6 +484,16 @@ pub(crate) mod tests {
             ("trunk", "fix/blank-dates")
         );
         assert_eq!((first.additions, first.deletions), (120, 14));
+        assert_eq!(
+            (page.viewer.as_str(), first.author.as_str(), first.files),
+            ("demo-owner", "demo-owner", 3)
+        );
+        assert_eq!(
+            (first.head_commit.as_str(), first.base_commit.as_str()),
+            ("aaaa1111", "bbbb2222")
+        );
+        assert_eq!(first.body, "Keeps the row.");
+        assert!(first.threads[1].old && !first.threads[0].old);
         assert!(first.behind && !first.conflicting);
         assert_eq!(first.decision.as_deref(), Some("CHANGES_REQUESTED"));
         assert_eq!(first.committed.as_deref(), Some("2026-03-02T08:30:00Z"));

@@ -37,6 +37,33 @@ impl App {
         }
     }
 
+    /// The keys of the review screen, while its pane has the keyboard and
+    /// nothing is open over the window.
+    pub(in crate::app) fn review_keys(&self) -> Option<iced::Subscription<Message>> {
+        use iced::keyboard::Event::KeyPressed;
+        let over = self.palette.is_some() || self.switcher.is_some() || self.renaming.is_some();
+        let id = self.focused_id().filter(|_| !over)?;
+        let Body::Reviews(pane) = &self.panes.get(&id)?.body else {
+            return None;
+        };
+        let serial = pane.screen.as_ref()?.serial;
+        let keys = iced::event::listen_with(|event, status, _window| match event {
+            // A field that has the keyboard takes its own letters.
+            iced::Event::Keyboard(KeyPressed {
+                modified_key,
+                modifiers,
+                ..
+            }) if status == iced::event::Status::Ignored => {
+                super::screen::act(&modified_key, modifiers)
+            }
+            _ => None,
+        });
+        Some(keys.with((id, serial)).map(|((id, serial), act)| {
+            let act = super::screen::ScreenMessage::Act(act);
+            Message::Reviews(id, ReviewsMessage::Screen(serial, act))
+        }))
+    }
+
     /// The folders of the registered projects, as the sidebar orders them.
     pub(in crate::app) fn review_folders(&self) -> Vec<String> {
         let ordered = self.projects.ordered();
@@ -91,6 +118,9 @@ impl App {
                 }
             }
             ReviewsMessage::Start(agent) => self.review_chat(id, agent),
+            ReviewsMessage::Ask(agent) => self.ask_chat(id, agent),
+            // The window has nothing of its own to keep after these.
+            message @ ReviewsMessage::Screen(..) => pane.update(id, message, folders),
             message => {
                 let task = pane.update(id, message, folders);
                 self.save();
@@ -144,9 +174,40 @@ impl App {
             }),
             _ => None,
         };
-        let Some((name, folder, brief)) = drafted else {
+        match drafted {
+            Some(drafted) => self.drafted_chat(id, agent, drafted),
+            None => Task::none(),
+        }
+    }
+
+    /// A chat about the part of the diff the person is on.
+    fn ask_chat(&mut self, id: u64, agent: Agent) -> Task<Message> {
+        let screen = self
+            .reviews_pane(id)
+            .and_then(|pane| pane.screen.as_deref_mut());
+        let Some(screen) = screen else {
             return Task::none();
         };
+        let Some(question) = screen.question() else {
+            return Task::none();
+        };
+        screen.dock = Default::default();
+        let name = match &screen.target.change {
+            super::screen::Work::Pull(pull) => format!("#{}", pull.number),
+            super::screen::Work::Branch(branch) => branch.name.clone(),
+        };
+        let folder = screen.place().to_string();
+        self.drafted_chat(id, agent, (name, folder, question))
+    }
+
+    /// Opens a read-only chat beside the pane, in a folder, with words
+    /// typed in and not sent.
+    fn drafted_chat(
+        &mut self,
+        id: u64,
+        agent: Agent,
+        (name, folder, brief): (String, String, String),
+    ) -> Task<Message> {
         if !self.available.contains(&agent) {
             return self.say(format!("{} is not installed", agent.label()));
         }
