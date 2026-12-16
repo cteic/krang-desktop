@@ -346,3 +346,7 @@ pub fn window(rows: &[Row], offset: f32, height: f32) -> Range<usize> {
     let end = rows.partition_point(|row| (row.top as f32) < bottom);
     start..end.max(start)
 }
+
+#[cfg(test)]
+#[path = "sheet_tests.rs"]
+mod tests;
