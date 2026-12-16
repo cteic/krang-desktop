@@ -3,7 +3,7 @@
 //! time now.
 
 use iced::widget::{
-    Space, button, column, container, opaque, row, scrollable, stack, text, tooltip,
+    Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text, tooltip,
 };
 use iced::{Element, Length, Padding};
 
@@ -12,7 +12,20 @@ use crate::shell::worklog::zone::{DAY, Zone, clock_text};
 use crate::shell::worklog::{Draft, Kind, Log, Record};
 use crate::style::{self, Block, measure, size, space};
 
-use super::{Message, WorklogMessage, meta};
+use super::{Message, meta};
+
+/// What a click on a timeline asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// Plan an hour from so many minutes after the day's midnight.
+    Plan(i64),
+    /// A planned block was worked as planned: make it an entry.
+    Done(u64),
+    /// Take a planned block away.
+    Remove(u64),
+    /// Show the day by itself, with room for more.
+    Open,
+}
 
 /// The hour the timeline starts at unless something is earlier.
 pub const MORNING: i64 = 7;
@@ -186,7 +199,14 @@ pub fn place(items: &[Item], first: i64) -> (Vec<Place>, Vec<Group>) {
     (places, groups)
 }
 
-fn block<'a>(pane: u64, item: &'a Item, height: f32) -> Element<'a, Message> {
+/// An item as a block. In a track with no `room` for buttons a click on it
+/// opens the day.
+fn block<'a>(
+    item: &'a Item,
+    height: f32,
+    room: bool,
+    send: impl Fn(Act) -> Message + Copy + 'a,
+) -> Element<'a, Message> {
     let kind = match item.what {
         What::Event => Block::Event,
         What::Worked => Block::Worked,
@@ -200,16 +220,18 @@ fn block<'a>(pane: u64, item: &'a Item, height: f32) -> Element<'a, Message> {
         words = words.push(one_line(&item.note, size::TAG));
     }
     let mut inside = row![container(words).width(Length::Fill).clip(true)];
-    if let What::Planned(id) = item.what {
-        let act = |name: &'static str, message: WorklogMessage| {
+    if let What::Planned(id) = item.what
+        && room
+    {
+        let act = |name: &'static str, act: Act| {
             button(text(name).size(size::META).style(style::inherit))
                 .padding(Padding::from([space::NONE, space::S]))
                 .style(style::list_row(false))
-                .on_press(Message::Worklog(pane, message))
+                .on_press(send(act))
         };
         inside = inside
-            .push(act("Done", WorklogMessage::Done(id)))
-            .push(act("Remove", WorklogMessage::Delete(id)));
+            .push(act("Done", Act::Done(id)))
+            .push(act("Remove", Act::Remove(id)));
     }
     let pad = if height > measure::BLOCK {
         space::XXS
@@ -231,24 +253,35 @@ fn block<'a>(pane: u64, item: &'a Item, height: f32) -> Element<'a, Message> {
     let whole = container(whole)
         .padding(Padding::from([space::S, space::L]))
         .style(style::overlay_panel);
+    let block = tooltip(block, whole, tooltip::Position::FollowCursor);
     // A click on a block is not a click on the free slot under it.
-    opaque(tooltip(block, whole, tooltip::Position::FollowCursor))
+    if room {
+        opaque(block)
+    } else {
+        opaque(mouse_area(block).on_press(send(Act::Open)))
+    }
 }
 
-/// The id of the free slot that starts so many minutes after midnight.
-pub fn slot_id(pane: u64, minutes: i64) -> iced::widget::Id {
-    iced::widget::Id::from(format!("worklog-{pane}-slot-{minutes}"))
+/// The id of the free slot that starts so many minutes after a day's
+/// midnight.
+pub fn slot_id(pane: u64, day: i64, minutes: i64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("slot-{pane}-{day}-{minutes}"))
 }
 
-/// The lines of one hour. With `plan`, each quarter of the hour is a slot
-/// that plans a block when it is clicked.
-fn hour<'a>(pane: u64, hour: i64, plan: bool) -> Element<'a, Message> {
+/// The lines of one hour. With `slots`, the day they are on, each quarter
+/// of the hour is a slot that plans a block when it is clicked.
+fn hour<'a>(
+    pane: u64,
+    hour: i64,
+    slots: Option<i64>,
+    send: impl Fn(Act) -> Message,
+) -> Element<'a, Message> {
     let mut lines = column![style::hline()];
-    if !plan {
+    let Some(day) = slots else {
         return lines
             .push(Space::new().height(measure::HOUR - measure::LINE))
             .into();
-    }
+    };
     for quarter in 0..4 {
         let minutes = hour * 60 + quarter * 15;
         let line = if quarter == 0 { measure::LINE } else { 0.0 };
@@ -257,23 +290,40 @@ fn hour<'a>(pane: u64, hour: i64, plan: bool) -> Element<'a, Message> {
             .height(measure::HOUR / 4.0 - line)
             .padding(space::NONE)
             .style(style::list_row(false))
-            .on_press(Message::Worklog(pane, WorklogMessage::Plan(minutes)));
-        lines = lines.push(container(slot).id(slot_id(pane, minutes)));
+            .on_press(send(Act::Plan(minutes)));
+        lines = lines.push(container(slot).id(slot_id(pane, day, minutes)));
     }
     lines.into()
 }
 
 /// One track: hour lines, its items over them, and the now line.
-fn track<'a>(
+pub struct Track<'a> {
+    pub items: &'a [Item],
+    /// The hour it starts at.
+    pub first: i64,
+    /// Minutes from midnight now, when the track's day is today.
+    pub now: Option<i64>,
+    /// The day its free times plan a block on. None plans nothing.
+    pub slots: Option<i64>,
+    /// Whether its blocks are wide enough for buttons.
+    pub room: bool,
+}
+
+pub fn track<'a>(
     pane: u64,
-    items: &'a [Item],
-    first: i64,
-    now: Option<i64>,
-    plan: bool,
+    track: &Track<'a>,
+    send: impl Fn(Act) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
+    let Track {
+        items,
+        first,
+        now,
+        slots,
+        room,
+    } = *track;
     let mut grid = column![];
     for at in first..24 {
-        grid = grid.push(hour(pane, at, plan));
+        grid = grid.push(hour(pane, at, slots, send));
     }
     let (places, groups) = place(items, first);
     let mut blocks = column![].width(Length::Fill);
@@ -289,7 +339,7 @@ fn track<'a>(
             for (item, place) in inside {
                 down_lane = down_lane
                     .push(Space::new().height(place.top - used))
-                    .push(block(pane, item, place.height));
+                    .push(block(item, place.height, room, send));
                 used = place.top + place.height;
             }
             across = across.push(down_lane);
@@ -307,8 +357,33 @@ fn track<'a>(
     container(layers).width(Length::Fill).into()
 }
 
+/// The names of the hours from the first one, down the side.
+pub fn hours<'a>(first: i64) -> Element<'a, Message> {
+    let mut names = column![].width(measure::HOUR_NAME);
+    for hour in first..24 {
+        let name = text(format!("{hour:02}:00"))
+            .size(size::TAG)
+            .style(style::muted);
+        names = names.push(container(name).height(measure::HOUR));
+    }
+    names.into()
+}
+
+/// An event that lasts the whole day, in the strip over the timeline.
+pub fn whole_day<'a>(title: &'a str) -> Element<'a, Message> {
+    let words = text(title).size(size::META).wrapping(text::Wrapping::None);
+    container(words)
+        .padding(Padding::from([space::XXS, space::S]))
+        .width(Length::Fill)
+        .clip(true)
+        .style(style::block(Block::Event))
+        .into()
+}
+
 /// What the timeline draws for one day.
 pub struct Day<'a> {
+    /// Which day it is.
+    pub day: i64,
     /// The calendar's events with a time.
     pub events: &'a [Item],
     /// The titles of the events that last the whole day.
@@ -325,42 +400,37 @@ pub fn scroll_id(id: u64) -> iced::widget::Id {
     iced::widget::Id::from(format!("worklog-day-{id}"))
 }
 
-pub fn view<'a>(id: u64, day: &Day<'a>) -> Element<'a, Message> {
+pub fn view<'a>(
+    id: u64,
+    day: &Day<'a>,
+    send: impl Fn(Act) -> Message + Copy + 'a,
+) -> Element<'a, Message> {
     let every: Vec<&Item> = day.events.iter().chain(day.mine).collect();
     let first = first_hour(&every, day.whole);
     let gutter = || Space::new().width(measure::HOUR_NAME);
-    let mut names = column![].width(measure::HOUR_NAME);
-    for hour in first..24 {
-        let name = text(format!("{hour:02}:00"))
-            .size(size::TAG)
-            .style(style::muted);
-        names = names.push(container(name).height(measure::HOUR));
-    }
-    let mut whole_day = column![].spacing(space::XXS).width(Length::Fill);
+    let mut strip = column![].spacing(space::XXS).width(Length::Fill);
     for title in day.all_day {
-        let words = text(title.as_str())
-            .size(size::META)
-            .wrapping(text::Wrapping::None);
-        whole_day = whole_day.push(
-            container(words)
-                .padding(Padding::from([space::XXS, space::S]))
-                .width(Length::Fill)
-                .clip(true)
-                .style(style::block(Block::Event)),
-        );
+        strip = strip.push(whole_day(title));
     }
     let head = row![
         gutter(),
-        column![meta("Calendar"), whole_day]
+        column![meta("Calendar"), strip]
             .spacing(space::XS)
             .width(Length::Fill),
         container(meta("Your hours and plan")).width(Length::Fill),
     ]
     .spacing(space::M);
+    let side = |items, slots| Track {
+        items,
+        first,
+        now: day.now,
+        slots,
+        room: true,
+    };
     let tracks = row![
-        names,
-        track(id, day.events, first, day.now, false),
-        track(id, day.mine, first, day.now, true),
+        hours(first),
+        track(id, &side(day.events, None), send),
+        track(id, &side(day.mine, Some(day.day)), send),
     ]
     .spacing(space::M);
     let tracks = scrollable(container(tracks).padding(Padding::default().right(space::XL)))

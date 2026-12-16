@@ -29,7 +29,7 @@ use crate::style::{self, size, space};
 use super::Message;
 use calendars::{Ask, Calendars, Fetched, OnDay};
 use entries::{Field, Form};
-use timeline::{Item, minute};
+use timeline::{Act, Item, minute};
 
 /// A fixed time for pictures and tests, in seconds since 1970.
 pub const ENV_NOW: &str = "KRANG_NOW";
@@ -596,11 +596,22 @@ impl WorklogPane {
             .height(Length::Fill);
         let today = self.day == self.today();
         let day = timeline::Day {
+            day: self.day,
             events: &self.on_day.events,
             all_day: &self.on_day.all_day,
             mine: &self.mine,
             now: today.then(|| minute(&self.zone, self.day, self.now as i64)),
             whole: self.whole,
+        };
+        let send = move |act| {
+            let message = match act {
+                Act::Plan(minutes) => WorklogMessage::Plan(minutes),
+                Act::Done(id) => WorklogMessage::Done(id),
+                Act::Remove(id) => WorklogMessage::Delete(id),
+                // Its blocks have room, so nothing asks for the day.
+                Act::Open => WorklogMessage::Day(self.day),
+            };
+            Message::Worklog(id, message)
         };
         let project = self.names.name(&self.project);
         let how = format!(
@@ -608,7 +619,7 @@ impl WorklogPane {
         );
         let notes = &self.calendars;
         let notes = notes.notes(&self.zone, self.now, &self.on_day.crowded);
-        let day = column![timeline::view(id, &day), meta(how), notes].spacing(space::M);
+        let day = column![timeline::view(id, &day, send), meta(how), notes].spacing(space::M);
         let columns = row![
             container(day).width(Length::FillPortion(5)),
             container(side).width(Length::FillPortion(4)),
@@ -1063,7 +1074,7 @@ END:VCALENDAR\n";
     /// Clicks the free slot that starts at a time on the shown day.
     fn click_slot(pane: &mut WorklogPane, minutes: i64) {
         let mut ui = simulator(pane.view(PANE));
-        let slot = timeline::slot_id(PANE, minutes);
+        let slot = timeline::slot_id(PANE, pane.day, minutes);
         assert!(ui.click(slot).is_ok(), "no slot at {minutes} minutes");
         let sent: Vec<Message> = ui.into_messages().collect();
         for message in sent {
