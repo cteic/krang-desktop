@@ -130,6 +130,13 @@ pub fn cached(dir: &Path, calendar: &Calendar) -> Cached {
     }
 }
 
+/// When a calendar's last good copy was fetched. None is never.
+pub fn fetched_at(dir: &Path, calendar: &Calendar) -> Option<u64> {
+    let file = cache_file(dir, &calendar.name, "ics");
+    let at = std::fs::read_to_string(file.with_extension("fetched")).ok()?;
+    file.exists().then(|| at.trim().parse().ok())?
+}
+
 /// What the viewer does not read in full, counted over every calendar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Gaps {
