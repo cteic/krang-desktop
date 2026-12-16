@@ -1,60 +1,123 @@
 #!/usr/bin/env python3
-"""A scripted stand-in for the Claude Code CLI, for recording the demo GIFs.
+"""A scripted stand-in for the agents' CLIs, for recording the demo GIFs.
 It reads the prompt on standard input and writes the JSON lines the real CLI
-writes, with a fixed reply streamed a few words at a time. It is not an
-agent and reads no file. Point the app at it with KRANG_CLAUDE_BIN."""
+writes, Claude Code's or Codex's, with a fixed reply streamed a few words at
+a time. It is not an agent and reads no file. `record-demos.sh` points the
+app at it with KRANG_CLAUDE_BIN and the others.
+
+In a chat that may edit, a prompt with "run" in it asks before a command,
+through the real `kd mcp`, and obeys the answer, as `fake-agent` does."""
 import json
 import re
+import subprocess
 import sys
 import time
+
+if sys.argv[1:2] == ["usage"]:
+    sys.exit("demo-agent: no allowance to print")
 
 args = sys.argv[1:]
 session = args[args.index("--resume") + 1] if "--resume" in args else "demo-0001"
 prompt = sys.stdin.read().lower()
+COMMAND = {"command": "cargo test --test import_rows", "description": "Run the import tests"}
+
+WHY = ([("Grep", {"pattern": "blank", "path": "src/import"}),
+        ("Read", {"file_path": "src/import/rows.rs"})],
+       "`in_range` treats a blank date as out of order, so the row is "
+       "skipped before the report sees it.\n\n"
+       "The fix is to let a date be absent, and to check the order only "
+       "when both are there:\n\n"
+       "```rust\n"
+       "fn in_range(row: &Row) -> bool {\n"
+       "    match (row.start, row.end) {\n"
+       "        (Some(start), Some(end)) => start <= end,\n"
+       "        _ => true,\n"
+       "    }\n"
+       "}\n"
+       "```\n\n"
+       "Three rows of the March file come back. **Nothing is changed yet:** "
+       "this chat is read only.")
+TIDE = ([("Read", {"file_path": "src/curve.ts"})],
+        "The curve is drawn from 24 hourly heights, so each turn of the tide "
+        "falls between two points and looks flat.\n\n"
+        "Draw it through the **high and low waters** instead, with a smooth "
+        "line between them. The peak then sits at 14:20, where the table has it.")
+PLAN = ([("Read", {"file_path": "PLAN.md"})],
+        "Step 3 depends on step 1: there is no last reading to keep until the "
+        "height is read. I would build 1, then 3, then light the steps.")
+ASIDE = ([], "Done. The note is in the list, and nothing else changed.")
+CODEX = ("The brief is enough to go on. I agree with the cause: `in_range` "
+         "refuses a row with a blank date.\n\n"
+         "I would also test a row with only one of the two dates, because "
+         "the report prints both.")
 
 
 def out(value):
     print(json.dumps(value), flush=True)
 
 
-if "fix" in prompt:
-    tool = {"file_path": "src/import.py"}
-    text = (
-        "Skip only the rows that are really empty, and keep a row whose "
-        "date is blank but whose count is not:\n\n"
-        "```python\n"
-        "- if not row[\"date\"]:\n"
-        "-     continue\n"
-        "+ if not any(row.values()):\n"
-        "+     continue\n"
-        "```\n\n"
-        "The blank date then loads as null, and the Mayo A2 count of 9 is kept."
-    )
-    cost, tokens_in, tokens_out = 0.0187, 3120, 164
-else:
-    tool = {"file_path": "src/sightings.csv"}
-    text = (
-        "The importer treats an empty `date` as a bad row and skips it. "
-        "In `sightings.csv`, row 3 (Mayo, site A2) has a count of 9 and no "
-        "date, so it never reaches the totals.\n\n"
-        "Two rows load and one is dropped, which is why Mayo shows 12 "
-        "instead of 21."
-    )
-    cost, tokens_in, tokens_out = 0.0124, 2210, 118
+def claude_tool(number, name, given):
+    use = {"type": "tool_use", "id": f"t{number}", "name": name}
+    out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": use}})
+    out({"type": "assistant", "message": {"content": [{**use, "input": given}]}})
 
-out({"type": "system", "subtype": "init", "session_id": session})
-time.sleep(0.6)
-out({"type": "stream_event", "event": {"type": "content_block_start",
-     "content_block": {"type": "tool_use", "id": "t1", "name": "Read"}}})
-out({"type": "assistant", "message": {"content": [
-    {"type": "tool_use", "id": "t1", "name": "Read", "input": tool}]}})
-time.sleep(0.9)
-for chunk in re.findall(r"\S+\s*", text):
-    out({"type": "stream_event", "event": {"type": "content_block_delta",
-         "delta": {"type": "text_delta", "text": chunk}}})
-    time.sleep(0.07)
-out({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
-out({"type": "result", "subtype": "success", "session_id": session,
-     "total_cost_usd": cost,
-     "usage": {"input_tokens": tokens_in, "cache_read_input_tokens": 0,
-               "output_tokens": tokens_out}})
+
+def allowed():
+    """Asks the person through `kd`, as Claude Code's own check does."""
+    if "--permission-prompt-tool" not in args or "--mcp-config" not in args:
+        return None
+    config = json.loads(args[args.index("--mcp-config") + 1])
+    kd = next(iter(config["mcpServers"].values()))["command"]
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "kd_permit",
+        "arguments": {"tool_name": "Bash", "input": COMMAND, "tool_use_id": "t1"}}}
+    answer = subprocess.run([kd, "mcp"], input=json.dumps(call) + "\n",
+                            capture_output=True, text=True).stdout
+    return 'behavior\\":\\"allow' in answer
+
+
+def codex():
+    out({"type": "thread.started", "thread_id": session})
+    time.sleep(0.5)
+    command = {"id": "i1", "type": "command_execution", "command": "rg -n in_range src"}
+    out({"type": "item.started", "item": command})
+    time.sleep(1.2)
+    out({"type": "item.completed", "item": {"id": "i2", "type": "agent_message", "text": CODEX}})
+    out({"type": "turn.completed", "usage": {
+        "input_tokens": 3180, "cached_input_tokens": 0, "output_tokens": 121}})
+
+
+def claude():
+    denied = []
+    out({"type": "system", "subtype": "init", "session_id": session})
+    time.sleep(0.4)
+    if "run" in prompt and "tests" in prompt:
+        claude_tool(1, "Bash", COMMAND)
+        if allowed():
+            out({"type": "user", "message": {"role": "user", "content": []},
+                 "tool_result_meta": [{"id": "t1", "permission_decision": {
+                     "decision": "accept", "source": "user_temporary"}}]})
+            time.sleep(1.0)
+            tools, text = [], ("All **14 import tests pass**, with the new one for a "
+                               "blank date among them.\n\nThe March file now keeps "
+                               "every row, and the report counts three with no date.")
+        else:
+            denied = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": COMMAND}]
+            tools, text = [], "You said no, so nothing ran."
+    else:
+        tools, text = next((reply for word, reply in [
+            ("date", WHY), ("curve", TIDE), ("plan", PLAN)] if word in prompt), ASIDE)
+    for number, (name, given) in enumerate(tools):
+        claude_tool(number, name, given)
+        time.sleep(0.5)
+    for chunk in re.findall(r"\S+\s*", text):
+        out({"type": "stream_event", "event": {"type": "content_block_delta",
+             "delta": {"type": "text_delta", "text": chunk}}})
+        time.sleep(0.035)
+    out({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    out({"type": "result", "subtype": "success", "session_id": session,
+         "permission_denials": denied, "total_cost_usd": 0.0187,
+         "usage": {"input_tokens": 3120, "cache_read_input_tokens": 0, "output_tokens": 164}})
+
+
+codex() if "exec" in args else claude()

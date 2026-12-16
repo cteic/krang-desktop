@@ -1,0 +1,19 @@
+# Each demo: its name, its theme, the screen it starts from, and what it
+# sets. Read by record-demos.sh.
+
+morning="KRANG_NOW=$dashboard_now KRANG_USAGE_NOW=$dashboard_now FAKE_KRANG_LIST=long"
+afternoon="KRANG_NOW=$worklog_now KRANG_USAGE_NOW=$worklog_now"
+demo hero dark hero $morning
+demo projects dark projects $morning
+demo dashboard light dashboard-light $morning
+demo review dark reviews $morning
+demo themes "" themes $morning
+demo calendar light calendar-light $afternoon
+demo worklog dark worklog-dark $afternoon
+demo command dark command $morning KRANG_SELFTEST_PERMIT=allow
+demo permission dark permission $morning KRANG_SELFTEST_PERMIT=allow
+demo agents dark agents $morning
+demo usage dark usage $usage KRANG_NOW=1797336000
+demo preview dark preview KRANG_FAKE_DEVICES=android FAKE_SCREEN_AT="$work/screen"
+demo documents light documents $morning
+demo find dark find $morning

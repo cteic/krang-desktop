@@ -9,7 +9,29 @@ use crate::review::{rabbit, rules};
 use crate::shell::layout::{self, PaneKind, PaneSpec};
 
 use super::super::{App, Body, Message, Pane};
+use super::screen::Act;
 use super::{ReviewsMessage, ReviewsPane, Selected, update};
+
+/// What a key does on the review screen. A field that has the keyboard
+/// takes its own letters.
+fn review_act(event: &iced::Event, status: iced::event::Status) -> Option<Act> {
+    use iced::keyboard::Event::KeyPressed;
+    match event {
+        iced::Event::Keyboard(KeyPressed {
+            modified_key,
+            modifiers,
+            ..
+        }) if status == iced::event::Status::Ignored => {
+            super::screen::act(modified_key, *modifiers)
+        }
+        _ => None,
+    }
+}
+
+fn act_on((id, serial): (u64, u64), act: Act) -> Message {
+    let act = super::screen::ScreenMessage::Act(act);
+    Message::Reviews(id, ReviewsMessage::Screen(serial, act))
+}
 
 /// Why a branch's diff must stay on this Mac, when it must: a chat that
 /// is kept to local models works in that folder, in a folder inside it or
@@ -37,31 +59,32 @@ impl App {
         }
     }
 
-    /// The keys of the review screen, while its pane has the keyboard and
-    /// nothing is open over the window.
-    pub(in crate::app) fn review_keys(&self) -> Option<iced::Subscription<Message>> {
-        use iced::keyboard::Event::KeyPressed;
+    /// The review screen that has the keyboard, while nothing is open over
+    /// the window: its pane, and which review it is.
+    fn review_on_keys(&self) -> Option<(u64, u64)> {
         let over = self.palette.is_some() || self.switcher.is_some() || self.renaming.is_some();
         let id = self.focused_id().filter(|_| !over)?;
         let Body::Reviews(pane) = &self.panes.get(&id)?.body else {
             return None;
         };
-        let serial = pane.screen.as_ref()?.serial;
-        let keys = iced::event::listen_with(|event, status, _window| match event {
-            // A field that has the keyboard takes its own letters.
-            iced::Event::Keyboard(KeyPressed {
-                modified_key,
-                modifiers,
-                ..
-            }) if status == iced::event::Status::Ignored => {
-                super::screen::act(&modified_key, modifiers)
-            }
-            _ => None,
-        });
-        Some(keys.with((id, serial)).map(|((id, serial), act)| {
-            let act = super::screen::ScreenMessage::Act(act);
-            Message::Reviews(id, ReviewsMessage::Screen(serial, act))
-        }))
+        Some((id, pane.screen.as_ref()?.serial))
+    }
+
+    /// The keys of the review screen, while its pane has the keyboard and
+    /// nothing is open over the window.
+    pub(in crate::app) fn review_keys(&self) -> Option<iced::Subscription<Message>> {
+        let screen = self.review_on_keys()?;
+        let keys = iced::event::listen_with(|event, status, _window| review_act(&event, status));
+        Some(keys.with(screen).map(|(screen, act)| act_on(screen, act)))
+    }
+
+    /// What one key says to the review screen that has the keyboard.
+    pub(in crate::app) fn review_key(
+        &self,
+        event: &iced::Event,
+        status: iced::event::Status,
+    ) -> Option<Message> {
+        Some(act_on(self.review_on_keys()?, review_act(event, status)?))
     }
 
     /// The folders of the registered projects, as the sidebar orders them.

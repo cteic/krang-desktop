@@ -1,0 +1,25 @@
+# Filter the list, tick an issue off, take it back, then finish old ones.
+cut
+await "Check the spring tide heights"
+point @850,125
+wait 400
+roll
+wait 900
+click "Ready"
+wait 1000
+click "Needs you"
+wait 600
+click "Say when the gauge is silent" -20,14
+wait 1400
+click "Undo"
+wait 1000
+click "Stale"
+wait 1100
+click "Try the old parser on new files" 60,8
+wait 250
+click "Import from a spreadsheet link" 60,8
+wait 250
+click "Pick colours for the tide curve" 60,8
+wait 700
+click "Mark done"
+wait 2000

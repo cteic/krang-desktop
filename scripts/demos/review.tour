@@ -1,0 +1,39 @@
+# Read a pull request, keep the place, write a note, stop before posting.
+cut
+await "Keep rows with a blank date on import"
+point @900,620
+wait 600
+roll
+wait 900
+click "Read" #2
+cut
+await "What it is about"
+roll
+wait 1000
+click "rows.rs"
+wait 800
+key s
+wait 1300
+key s
+wait 500
+key n
+wait 500
+key n
+wait 700
+key c
+wait 300
+type Is a dash clear enough here?
+wait 400
+click "Keep note"
+wait 900
+key v
+wait 900
+key w
+wait 400
+click "Show what will be posted" 60,-50
+type One question on the dash.
+wait 400
+click "Show what will be posted"
+wait 500
+point "Back to editing"
+wait 1800

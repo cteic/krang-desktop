@@ -1,7 +1,10 @@
 """Draws a made-up phone app, for the stand-ins for simctl and adb.
 
   fake-screen.py png <file>    a PNG, as a picture from a simulator
-  fake-screen.py raw           what `adb exec-out screencap` sends
+  fake-screen.py raw [place]   what `adb exec-out screencap` sends
+
+A place is where the app stands after a tap: `list`, `swim` for one line of
+the list, or `logged` after its button.
 
 The app is invented: a tide curve over a list. It has no words, so no font
 is needed and the picture is the same on every Mac.
@@ -40,7 +43,17 @@ for y in range(230, 372):
         if y >= tide[x]:
             rows[y][(16 + x) * 3 : (17 + x) * 3] = bytes(DEEP if y < tide[x] + 3 else SEA)
 box(196, 214, 18, 18, SAND, 9)
-for i in range(5):  # a list
+place = sys.argv[2] if sys.argv[1] == "raw" and len(sys.argv) > 2 else "list"
+if place != "list":  # one swim: a week of columns and a button
+    box(16, 416, 370, 342, (255, 255, 255), 20)
+    box(32, 438, 28, 28, SEA, 14)
+    box(76, 438, 150, 11, INK, 5)
+    box(76, 457, 108, 8, SOFT, 4)
+    for i, tall in enumerate([64, 102, 48, 120, 84, 138, 150 if place == "logged" else 18]):
+        box(40 + i * 48, 650 - tall, 30, tall, SAND if i == 6 else SEA, 8)
+    box(32, 684, 338, 52, SOFT if place == "logged" else DEEP, 18)
+    box(150, 704, 102, 12, DEEP if place == "logged" else PAPER, 6)
+for i in range(5 if place == "list" else 0):  # a list
     y = 416 + i * 70
     box(16, y, 370, 58, (255, 255, 255), 14)
     box(32, y + 15, 28, 28, SEA if i % 2 else SAND, 14)

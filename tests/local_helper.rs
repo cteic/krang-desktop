@@ -167,11 +167,11 @@ fn failed(output: Output, store: &Store) -> String {
 #[test]
 fn a_closed_endpoint_has_a_recovery_step_and_no_fallback() {
     let store = Store::new();
-    let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a loopback port");
-    let address = listener.local_addr().expect("loopback address").to_string();
-    drop(listener);
-    let error = failed(run(&address, &store, None, None), &store);
-    assert!(error.contains(&address), "{error}");
+    // A port given back here could go to another test's server at once. The
+    // system never hands out port 1.
+    let address = "127.0.0.1:1";
+    let error = failed(run(address, &store, None, None), &store);
+    assert!(error.contains(address), "{error}");
     assert!(error.contains("Start Ollama"), "{error}");
     assert!(error.contains("does not fall back"), "{error}");
 }

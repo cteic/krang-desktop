@@ -27,6 +27,16 @@ pub enum RailMessage {
     Reset,
 }
 
+/// What the pointer does to the rail while its edge is held.
+pub(super) fn held_message(event: &iced::Event) -> Option<Message> {
+    use iced::mouse::{Button, Event};
+    Some(Message::Rail(match event {
+        iced::Event::Mouse(Event::CursorMoved { position }) => RailMessage::To(position.x),
+        iced::Event::Mouse(Event::ButtonReleased(Button::Left)) => RailMessage::Drop,
+        _ => return None,
+    }))
+}
+
 /// What the pointer is doing to the rail's edge.
 #[derive(Debug, Default)]
 pub struct Rail {

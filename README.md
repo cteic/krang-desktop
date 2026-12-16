@@ -1,8 +1,8 @@
 # Krang Desktop
 
-One desktop app for a working day: terminals, a file browser, a Markdown
-editor, web pages and a chat with command-line agents, side by side in tiling
-panes.
+One desktop app for a working day: chats with coding agents, terminals,
+files, documents, pull requests, a calendar and a list of what needs you,
+side by side in tiling panes.
 
 Written in Rust on [iced](https://github.com/iced-rs/iced). macOS only for
 now.
@@ -13,38 +13,62 @@ yes. The native version is the app now. The prototype is in the git history.
 
 ## See it
 
-A chat streams a reply beside a terminal and a files pane. The agent is a
-scripted stand-in and the folder is a demo, so the answer is not real:
+Every picture here is made-up data, and the agents are stand-ins: scripts
+that stream a fixed reply. [All fourteen recordings](docs/gallery.md) are in
+the gallery.
 
-![A chat pane streams a reply beside a terminal and a files pane](docs/images/chat-stream.gif)
+The list for the day, a question to an agent, and a change to read:
 
-A script in a terminal pane opens a files pane and a second terminal beside
-itself with `kd`:
+![The dashboard, then a chat that streams its reply beside the project's files, then the coloured diff of a pull request](docs/images/demos/hero.gif)
 
-![A script opens panes beside itself with kd](docs/images/kd-tour.gif)
+Each project has a tab, and a panel with its chats. An old chat reopens with
+a click:
 
-One pane of each kind:
+![Moving between two projects by their tabs, dragging the panel wider, and reopening an earlier chat](docs/images/demos/projects.gif)
 
-![One pane of each kind, in the dark theme](docs/images/workspace-dark.png)
+A pull request is read in the app. It remembers the place, shows only what is
+new, and shows what would be posted before anything is:
 
-A chat with a tool step, code, a cost and a failed run:
+![Reading a pull request: only the new lines, a note on a line, and the page that shows the whole comment](docs/images/demos/review.gif)
 
-![A chat pane, in the dark theme](docs/images/chat-dark.png)
+An agent asks before it runs a command, and nothing runs until you answer:
+
+![An agent asks to run the import tests, Allow once is pressed, and the chat says that the tests pass](docs/images/demos/permission.gif)
+
+One chat can go to another agent, with a brief you read before it is sent:
+
+![Picking an agent, asking a question, and handing the chat to a second agent beside the first](docs/images/demos/agents.gif)
+
+A phone beside the chat about it. Taps go to the device:
+
+![A running Android emulator beside a chat: a tap opens a line, a button is pressed, and the screen is attached to a new chat](docs/images/demos/preview.gif)
+
+Four themes, dark and light:
+
+![The settings panel going through four themes, in dark and then in light](docs/images/demos/themes.gif)
 
 ## What it does
 
-| Pane     | What you get                                                              |
-| -------- | ------------------------------------------------------------------------- |
-| Terminal | A real shell, built on `alacritty_terminal`. It runs vim, htop and tmux   |
-| Files    | A folder as a tree, with git's letter beside each changed path            |
-| Editor   | A Markdown editor over a notes vault: wikilinks, search and a preview     |
-| Web      | A page from a URL, a dev server or an HTML file, in the system web view   |
-| Chat     | A chat window over Claude Code, Codex, Gemini, Qwen Code or a local model |
-| Usage    | Tokens and cost by agent, for the last day, the last week and all time    |
+| Part      | What you get                                                              |
+| --------- | ------------------------------------------------------------------------- |
+| Chat      | A chat window over seven coding agents, with their permission requests    |
+| Terminal  | A real shell, built on `alacritty_terminal`. It runs vim, htop and tmux   |
+| Files     | A folder as a tree, with git's letter beside each changed path            |
+| Documents | A project's plans and decisions, to read, search and edit as Markdown     |
+| Web       | A page from a URL, a dev server or an HTML file, in the system web view   |
+| Preview   | A running iOS simulator or Android emulator. Android takes taps           |
+| Dashboard | Issues that need you, the day's briefing, and every chat at work          |
+| Reviews   | Local branches and open pull requests, with a screen to read each         |
+| Calendar  | Your calendars by private link, your hours, and a plan for the week       |
+| Worklog   | A timer, the hours for each project, and breaks that cover the screen     |
+| Usage     | Tokens, cost and allowance for each agent, as its own tool reports them   |
 
-Panes live in tabs. Split, resize, magnify, move and close panes while you
-work. The workspace comes back as you left it at the next start. A command
-palette on Cmd+K adds a pane of any kind.
+Each project has a tab along the top. Panes split, resize, magnify and move
+inside it, and the window comes back as you left it. Cmd+K finds every
+command.
+
+The dashboard and the work pane read issues from Krang Work, a separate
+tracker. Without it they say that its command was not found.
 
 ## Why native
 
@@ -87,7 +111,7 @@ open "target/release/Krang Desktop.app"
 
 ## Chat agents
 
-A chat pane talks to one of five agents. Each uses the command-line tool and
+A chat pane talks to one of seven agents. Each uses the command-line tool and
 the login you already have.
 
 | Agent       | Runs                                           |
@@ -95,7 +119,9 @@ the login you already have.
 | Claude Code | the `claude` command                           |
 | Codex       | the `codex` command                            |
 | Gemini      | the `gemini` command                           |
+| Antigravity | the `agy` command                              |
 | Qwen Code   | the `qwen` command, on a model in your Ollama  |
+| OpenCode    | the `opencode` command                         |
 | Local       | a model in your Ollama, as text only, no tools |
 
 A chat starts read only. No mode turns off an agent's own permission checks.
@@ -129,11 +155,9 @@ where the app keeps its state.
 
 ## The first version
 
-The Tauri and React prototype had two panes the native app does not have yet:
-
-- **Graph.** The questions, claims and evidence of a Discourse Graphs vault,
-  drawn as a graph.
-- **Projects.** Every krang project: what is active, ready, blocked and closed.
+The Tauri and React prototype had one pane the native app does not have yet:
+**Graph**, the questions, claims and evidence of a Discourse Graphs vault,
+drawn as a graph.
 
 Its code left the repo when the native app replaced it. This names the commit
 that removed it, and the commit before that one has the code:

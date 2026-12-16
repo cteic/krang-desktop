@@ -1,0 +1,12 @@
+# A phone beside the chat about it: taps go to the device.
+cut
+await "Live"
+wait 1500
+roll
+wait 900
+click @730,430
+wait 1500
+click @730,640
+wait 1500
+click "Ask about this screen"
+wait 2200

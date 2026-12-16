@@ -2,14 +2,29 @@
 # A stand-in for `adb`, with one made-up emulator. See `fake-xcrun`.
 #
 #   KRANG_ADB_BIN=scripts/fake-adb
+#
+# With FAKE_SCREEN_AT set to a file, a tap moves the made-up app on: a line
+# of its list opens, its button logs a swim, and anywhere else goes back.
 here=$(cd "$(dirname "$0")" && pwd)
 [ -z "${KRANG_FAKE_TOLD:-}" ] || echo "adb $*" >> "$KRANG_FAKE_TOLD"
+at=list
+[ -z "${FAKE_SCREEN_AT:-}" ] || [ ! -s "$FAKE_SCREEN_AT" ] || at=$(cat "$FAKE_SCREEN_AT")
 case "$*" in
   devices)
     echo "List of devices attached"
     [ "${KRANG_FAKE_DEVICES:-}" = none ] || printf 'emulator-5580\tdevice\n' ;;
   "-s emulator-5580 shell getprop "*) printf 'Demo_Phone\n15\n' ;;
-  "-s emulator-5580 exec-out screencap") python3 "$here/fake-screen.py" raw ;;
+  "-s emulator-5580 exec-out screencap") python3 "$here/fake-screen.py" raw "$at" ;;
+  "-s emulator-5580 shell input tap "*)
+    [ -n "${FAKE_SCREEN_AT:-}" ] || exit 0
+    told=$*
+    y=${told##* }
+    case $at in
+      list) if [ "$y" -gt 415 ] && [ "$y" -lt 760 ]; then at=swim; fi ;;
+      swim) if [ "$y" -gt 683 ] && [ "$y" -lt 737 ]; then at=logged; else at=list; fi ;;
+      *) at=list ;;
+    esac
+    echo "$at" > "$FAKE_SCREEN_AT" ;;
   "-s emulator-5580 shell input "*) ;;
   *) echo "fake-adb: not answered: $*" >&2; exit 2 ;;
 esac

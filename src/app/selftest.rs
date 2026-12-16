@@ -16,6 +16,7 @@
 //! | `tabs`              | Names a tab, moves it, saves it as a layout, prints the tabs |
 //! | `files`             | Opens `KRANG_SELFTEST_DIR` in a files pane and times it   |
 //! | `session`           | Sends one chat message and times the reply; run twice to see a resume |
+//! | `tour`              | Plays a script with a pointer, for recording: see `tour.rs` |
 //!
 //! `KRANG_SELFTEST_SHOT=<file.bmp>` writes what the window has drawn to a
 //! picture just before any scenario finishes. The app draws it itself, so
@@ -99,6 +100,8 @@
 //! `scripts/fake-agent` the times are the app's own overhead and the start
 //! of a shell script, not a provider.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -117,6 +120,7 @@ use super::projects::ProjectMessage;
 use super::scroll::{Locate, Place};
 use super::shortcuts::Action as Shortcut;
 use super::terminal::TerminalPane;
+use super::tour::{self, Director};
 use super::work::WorkMessage;
 use super::{App, Body, Message, Pane};
 use crate::shell::projects::name_of;
@@ -144,6 +148,7 @@ pub enum Plan {
     Files,
     Projects,
     Session,
+    Tour,
 }
 
 impl Plan {
@@ -162,6 +167,14 @@ impl Plan {
             "files" => Plan::Files,
             "projects" => Plan::Projects,
             "session" => Plan::Session,
+            "tour" => {
+                // Before the app starts, so nothing real is asked first.
+                if let Err(why) = tour::ready() {
+                    eprintln!("krang-desktop: no tour: {why}");
+                    std::process::exit(2);
+                }
+                Plan::Tour
+            }
             _ => return None,
         })
     }
@@ -176,6 +189,12 @@ pub enum Step {
     Show(u32),
     Measured(&'static str, Place),
     Shot(iced::window::Screenshot),
+    /// An event of a tour, for the window's own listeners.
+    Heard(iced::Event, iced::event::Status),
+    /// A tour answers the request on show.
+    Answer,
+    /// A tour puts the work timer on a break.
+    Break,
     Frame(u32),
     FrameShot(u32, iced::window::Screenshot),
     Finish,
@@ -252,6 +271,7 @@ pub struct SelfTest {
     shot_taken: bool,
     vault_ready: bool,
     web_started: Instant,
+    tour: Option<Rc<RefCell<Director>>>,
 }
 
 impl SelfTest {
@@ -275,12 +295,27 @@ impl SelfTest {
             shot_taken: false,
             vault_ready: false,
             web_started: Instant::now(),
+            tour: None,
         }
     }
 
     pub fn start(&mut self) -> Task<Message> {
+        if self.plan == Plan::Tour {
+            match Director::open() {
+                Ok(director) => self.tour = Some(director),
+                Err(why) => {
+                    eprintln!("krang-desktop: no tour: {why}");
+                    return iced::exit();
+                }
+            }
+        }
         // Give shells a moment to print their prompts.
         after(Duration::from_millis(1500), Step::Begin)
+    }
+
+    /// The tour that plays, which the window is drawn inside.
+    pub fn tour(&self) -> Option<&Rc<RefCell<Director>>> {
+        self.tour.as_ref()
     }
 
     /// Times a change the caller makes now: how long its view took to
@@ -410,6 +445,9 @@ pub fn step(app: &mut App, step: Step) -> Task<Message> {
     match step {
         Step::Frame(number) => return frame(app, number),
         Step::FrameShot(number, shot) => return frame_written(number, &shot),
+        Step::Heard(event, status) => return tour::heard(app, &event, status),
+        Step::Answer => return tour::answer(app),
+        Step::Break => return Task::done(Message::Break(super::breaks::BreakMessage::Show)),
         Step::Begin if frames_dir().is_some() => {
             return Task::batch([
                 run(app, Step::Begin),
@@ -902,6 +940,12 @@ fn scripted_permit(plan: Option<Plan>, answer: Option<&str>) -> Option<bool> {
     }
 }
 
+/// What this run was told to answer, if it is a self-test that was told.
+pub(super) fn told_permit() -> Option<bool> {
+    let told = std::env::var("KRANG_SELFTEST_PERMIT").ok();
+    scripted_permit(Plan::from_env(), told.as_deref())
+}
+
 /// Waits for a chat to show a permission request, then answers it if the
 /// self-test was told to, and waits for the next.
 fn permit(app: &App, number: u32) -> Task<Message> {
@@ -913,8 +957,7 @@ fn permit(app: &App, number: u32) -> Task<Message> {
     let Some((id, request)) = asked else {
         return again;
     };
-    let told = std::env::var("KRANG_SELFTEST_PERMIT").ok();
-    match scripted_permit(Plan::from_env(), told.as_deref()) {
+    match told_permit() {
         Some(allow) => {
             report("permit_answered", if allow { "allow" } else { "deny" });
             let answer = ChatMessage::Permit {
@@ -1481,6 +1524,9 @@ mod tests {
             include_str!("mod.rs"),
             include_str!("chat.rs"),
             include_str!("tool.rs"),
+            include_str!("running.rs"),
+            include_str!("tour/doors.rs"),
+            include_str!("tour/stage.rs"),
             include_str!("../chat/permit.rs"),
             include_str!("../kd/mcp.rs"),
             include_str!("../kd/server.rs"),
