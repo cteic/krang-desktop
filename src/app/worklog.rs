@@ -18,8 +18,6 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::projects::Projects;
-use crate::shell::worklog::agenda::MOST_A_DAY;
-use crate::shell::worklog::feeds::Gaps;
 use crate::shell::worklog::import;
 use crate::shell::worklog::session::{self, Request, Stored};
 use crate::shell::worklog::timer::{Mode, Phase};
@@ -29,9 +27,9 @@ use crate::shell::worklog::{Kind, Log, Record};
 use crate::style::{self, size, space};
 
 use super::Message;
-use calendars::{Ask, Calendars, Fetched};
+use calendars::{Ask, Calendars, Fetched, OnDay};
 use entries::{Field, Form};
-use timeline::{Item, What, minute};
+use timeline::{Item, minute};
 
 /// A fixed time for pictures and tests, in seconds since 1970.
 pub const ENV_NOW: &str = "KRANG_NOW";
@@ -120,11 +118,8 @@ pub struct WorklogPane {
     agents: Vec<AgentWork>,
     form: Option<Form>,
     calendars: Calendars,
-    /// The shown day's events with a time, and the titles of those without.
-    events: Vec<Item>,
-    all_day: Vec<String>,
-    /// The calendars with more on the shown day than is drawn.
-    crowded: Vec<String>,
+    /// What the calendars have on the shown day.
+    on_day: OnDay,
     /// The shown day's entries, as the timeline draws them.
     mine: Vec<Item>,
     whole: bool,
@@ -200,9 +195,7 @@ impl WorklogPane {
             agents: Vec::new(),
             form: None,
             calendars: Calendars::default(),
-            events: Vec::new(),
-            all_day: Vec::new(),
-            crowded: Vec::new(),
+            on_day: OnDay::default(),
             mine: Vec::new(),
             whole: false,
         };
@@ -288,35 +281,7 @@ impl WorklogPane {
 
     /// Works out what the calendars have on the shown day.
     fn agenda(&mut self) {
-        (self.events, self.all_day) = (Vec::new(), Vec::new());
-        self.crowded.clear();
-        for cached in &self.calendars.feeds {
-            let on_day = cached.feed.on_day(&self.zone, self.day);
-            if on_day.len() >= MOST_A_DAY {
-                self.crowded.push(cached.name.clone());
-            }
-            for shown in on_day {
-                if shown.all_day {
-                    self.all_day
-                        .push(format!("{} · {}", shown.title, cached.name));
-                    continue;
-                }
-                let (start, end) = (self.clock(shown.start), self.clock(shown.end));
-                // A zone that was not converted comes before the calendar's
-                // name, where a narrow block still shows it.
-                let zone = shown.unconverted.as_deref();
-                let zone = zone.map(|zone| format!(" {zone} time, not converted"));
-                let zone = zone.unwrap_or_default();
-                let note = format!("{start} to {end}{zone} · {}", cached.name);
-                self.events.push(Item {
-                    what: What::Event,
-                    title: shown.title,
-                    note,
-                    start: minute(&self.zone, self.day, shown.start),
-                    end: minute(&self.zone, self.day, shown.end),
-                });
-            }
-        }
+        self.on_day = self.calendars.on_day(&self.zone, self.day);
     }
 
     /// Reads the calendars again when that is due.
@@ -606,70 +571,6 @@ impl WorklogPane {
         iced::widget::Id::from(format!("worklog-{id}"))
     }
 
-    /// What is known about each calendar: when it was fetched, what
-    /// failed, and what the viewer does not read. It never shows a link.
-    fn calendar_notes(&self) -> Element<'_, Message> {
-        let mut notes = column![].spacing(space::XXS);
-        if let Some(refused) = &self.calendars.refused {
-            notes = notes.push(meta(format!("Calendars are off: {refused}.")));
-        } else if !self.calendars.any && !self.calendars.fetching {
-            let how = "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md.";
-            notes = notes.push(meta(how));
-        }
-        let mut fetched = Vec::new();
-        for cached in &self.calendars.feeds {
-            fetched.push(match cached.fetched.map(|at| at as i64) {
-                Some(at) if self.zone.day(at) == self.today() => {
-                    format!("{} fetched {}", cached.name, self.clock(at))
-                }
-                Some(at) => {
-                    let day = day_label(self.zone.day(at));
-                    format!("{} fetched {day} {}", cached.name, self.clock(at))
-                }
-                None => format!("{} not fetched yet", cached.name),
-            });
-        }
-        if self.calendars.fetching {
-            fetched.push(String::from("fetching now"));
-        }
-        if !fetched.is_empty() {
-            notes = notes.push(meta(format!("{}.", fetched.join(", "))));
-        }
-        if !self.calendars.failures.is_empty() {
-            let failed = self.calendars.failures.join(". ");
-            notes = notes.push(meta(format!(
-                "Not fetched: {failed}. The last good copy is shown."
-            )));
-        }
-        let Gaps {
-            rules,
-            zones,
-            starts,
-        } = self.calendars.gaps;
-        if rules > 0 {
-            notes = notes.push(meta(format!(
-                "Repeating events with a rule this app does not read: {rules}. Only the first time of each is shown."
-            )));
-        }
-        if zones > 0 {
-            notes = notes.push(meta(format!(
-                "Events in another time zone, not converted: {zones}. Each is drawn at its own clock time and names its zone."
-            )));
-        }
-        if !self.crowded.is_empty() {
-            let names = self.crowded.join(", ");
-            notes = notes.push(meta(format!(
-                "This day is full. At most {MOST_A_DAY} events of one calendar are drawn: {names}."
-            )));
-        }
-        if starts > 0 {
-            notes = notes.push(meta(format!(
-                "Events left out because their start could not be read: {starts}."
-            )));
-        }
-        notes.into()
-    }
-
     pub fn view(&self, id: u64) -> Element<'_, Message> {
         if self.output {
             return container(column![self.head(id), self.output_view(id)].spacing(space::XL))
@@ -695,8 +596,8 @@ impl WorklogPane {
             .height(Length::Fill);
         let today = self.day == self.today();
         let day = timeline::Day {
-            events: &self.events,
-            all_day: &self.all_day,
+            events: &self.on_day.events,
+            all_day: &self.on_day.all_day,
             mine: &self.mine,
             now: today.then(|| minute(&self.zone, self.day, self.now as i64)),
             whole: self.whole,
@@ -705,8 +606,9 @@ impl WorklogPane {
         let how = format!(
             "Click a free time under Your hours and plan to plan an hour of {project}. A planned block counts for nothing until it is done, and nothing is written to a calendar."
         );
-        let day =
-            column![timeline::view(id, &day), meta(how), self.calendar_notes()].spacing(space::M);
+        let notes = &self.calendars;
+        let notes = notes.notes(&self.zone, self.now, &self.on_day.crowded);
+        let day = column![timeline::view(id, &day), meta(how), notes].spacing(space::M);
         let columns = row![
             container(day).width(Length::FillPortion(5)),
             container(side).width(Length::FillPortion(4)),
@@ -1128,6 +1030,33 @@ END:VCALENDAR\n";
             "Calendars are off: settings.toml is not valid TOML near line 3."
         ));
         assert!(!shows(&pane, "Stand-up") && !pane.calendars.fetching);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_copy_another_pane_fetched_is_read_and_not_fetched_again() {
+        let mut first = pane("two-panes");
+        fetch(&mut first);
+        let due = |pane: &WorklogPane| pane.calendars.due(pane.dir.as_deref(), pane.now);
+        assert_eq!(due(&first), None, "its own copy is fresh");
+        let mut second = WorklogPane::open(
+            first.dir.clone(),
+            Zone::fixed("UTC", 0),
+            Some(MONDAY + 3600),
+        );
+        assert_eq!(due(&second), Some(Ask::Read), "the copies changed");
+        read(&mut second, false);
+        assert!(second.calendars.fetching, "an old copy is fetched at once");
+        read(&mut second, true);
+        first.fixed = Some(MONDAY + 3700);
+        let _ = first.update(PANE, WorklogMessage::Tick);
+        // The first pane asks for the old ones, and finds a new copy.
+        let dir = first.dir.clone().unwrap();
+        std::fs::remove_file(dir.join("made-up.ics")).unwrap();
+        let found = calendars::fetched(&dir, &first.zone, first.now, Ask::Old);
+        assert_eq!(found.failures, Some(Vec::new()), "nothing was fetched");
+        let _ = first.update(PANE, WorklogMessage::Fetched(Arc::new(found)));
+        assert!(shows(&first, "Work fetched 10:00."));
         let _ = std::fs::remove_dir_all(dir);
     }
 

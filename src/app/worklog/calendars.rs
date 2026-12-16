@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use iced::Task;
+use iced::widget::column;
+use iced::{Element, Task};
 
+use crate::shell::worklog::agenda::MOST_A_DAY;
 use crate::shell::worklog::feeds::{self, Cached, Gaps, Loaded};
-use crate::shell::worklog::zone::Zone;
+use crate::shell::worklog::zone::{Zone, clock_text, day_label};
+use crate::style::space;
 
-use super::Message;
+use super::timeline::{Item, What, minute};
+use super::{Message, meta};
 
 /// How old a calendar's copy may be before it is fetched again, in seconds.
 const FRESH: u64 = 15 * 60;
@@ -75,21 +79,32 @@ fn fresh(at: Option<u64>, now: u64) -> bool {
     at.is_some_and(|at| now.saturating_sub(at) < FRESH)
 }
 
+/// What the calendars have on one day.
+#[derive(Debug, Clone, Default)]
+pub struct OnDay {
+    /// The events with a time.
+    pub events: Vec<Item>,
+    /// The titles of the events that last the whole day.
+    pub all_day: Vec<String>,
+    /// The calendars with more on the day than is drawn.
+    pub crowded: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Calendars {
     /// Whether a calendar is named anywhere.
     pub any: bool,
     /// Why `settings.toml` was not used for calendars, when it was not.
-    pub refused: Option<String>,
+    refused: Option<String>,
     /// The last good copy of each calendar.
     pub feeds: Vec<Cached>,
     /// How many events of those copies the viewer does not read in full.
-    pub gaps: Gaps,
+    gaps: Gaps,
     pub fetching: bool,
     /// When a fetch was last started, so a failing one is not retried at
     /// every tick.
     attempted: Option<u64>,
-    pub failures: Vec<String>,
+    failures: Vec<String>,
     stamp: Stamp,
 }
 
@@ -152,5 +167,105 @@ impl Calendars {
         if let Some(failures) = read.failures {
             self.failures = failures;
         }
+    }
+
+    pub fn on_day(&self, zone: &Zone, day: i64) -> OnDay {
+        let mut found = OnDay::default();
+        for cached in &self.feeds {
+            let on_day = cached.feed.on_day(zone, day);
+            if on_day.len() >= MOST_A_DAY {
+                found.crowded.push(cached.name.clone());
+            }
+            for shown in on_day {
+                if shown.all_day {
+                    let title = format!("{} · {}", shown.title, cached.name);
+                    found.all_day.push(title);
+                    continue;
+                }
+                let clock = |moment| clock_text(zone.wall(moment));
+                let (start, end) = (clock(shown.start), clock(shown.end));
+                // A zone that was not converted comes before the calendar's
+                // name, where a narrow block still shows it.
+                let unconverted = shown.unconverted.as_deref();
+                let unconverted = unconverted.map(|zone| format!(" {zone} time, not converted"));
+                let unconverted = unconverted.unwrap_or_default();
+                found.events.push(Item {
+                    what: What::Event,
+                    title: shown.title,
+                    note: format!("{start} to {end}{unconverted} · {}", cached.name),
+                    start: minute(zone, day, shown.start),
+                    end: minute(zone, day, shown.end),
+                });
+            }
+        }
+        found
+    }
+
+    /// When a calendar's copy was fetched, in words.
+    pub fn fetched_words(cached: &Cached, zone: &Zone, now: u64) -> String {
+        let Some(at) = cached.fetched.map(|at| at as i64) else {
+            return String::from("not fetched yet");
+        };
+        let clock = clock_text(zone.wall(at));
+        if zone.day(at) == zone.day(now as i64) {
+            return format!("fetched {clock}");
+        }
+        format!("fetched {} {clock}", day_label(zone.day(at)))
+    }
+
+    /// What is known about each calendar: when it was fetched, what
+    /// failed, and what the viewer does not read. It never shows a link.
+    pub fn notes<'a>(&self, zone: &Zone, now: u64, crowded: &[String]) -> Element<'a, Message> {
+        let mut notes = column![].spacing(space::XXS);
+        if let Some(refused) = &self.refused {
+            notes = notes.push(meta(format!("Calendars are off: {refused}.")));
+        } else if !self.any && !self.fetching {
+            let how = "No calendar is set. Name one under [[calendars]] in settings.toml: see docs/worklog.md.";
+            notes = notes.push(meta(how));
+        }
+        let mut fetched: Vec<String> = Vec::new();
+        for cached in &self.feeds {
+            let words = Self::fetched_words(cached, zone, now);
+            fetched.push(format!("{} {words}", cached.name));
+        }
+        if self.fetching {
+            fetched.push(String::from("fetching now"));
+        }
+        if !fetched.is_empty() {
+            notes = notes.push(meta(format!("{}.", fetched.join(", "))));
+        }
+        if !self.failures.is_empty() {
+            let failed = self.failures.join(". ");
+            notes = notes.push(meta(format!(
+                "Not fetched: {failed}. The last good copy is shown."
+            )));
+        }
+        let Gaps {
+            rules,
+            zones,
+            starts,
+        } = self.gaps;
+        if rules > 0 {
+            notes = notes.push(meta(format!(
+                "Repeating events with a rule this app does not read: {rules}. Only the first time of each is shown."
+            )));
+        }
+        if zones > 0 {
+            notes = notes.push(meta(format!(
+                "Events in another time zone, not converted: {zones}. Each is drawn at its own clock time and names its zone."
+            )));
+        }
+        if !crowded.is_empty() {
+            let names = crowded.join(", ");
+            notes = notes.push(meta(format!(
+                "This day is full. At most {MOST_A_DAY} events of one calendar are drawn: {names}."
+            )));
+        }
+        if starts > 0 {
+            notes = notes.push(meta(format!(
+                "Events left out because their start could not be read: {starts}."
+            )));
+        }
+        notes.into()
     }
 }
