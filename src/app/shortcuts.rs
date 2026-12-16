@@ -30,6 +30,8 @@ pub enum Action {
     Palette,
     QuickSwitcher,
     VaultSearch,
+    /// Search every chat in the history by what was said.
+    SearchChats,
     Find,
     Save,
     TogglePreview,
@@ -73,6 +75,7 @@ pub fn action(key: &Key, modifiers: Modifiers) -> Option<Action> {
             ("j", false) => Action::UrgentChat,
             ("j", true) => Action::Sessions,
             ("f", true) => Action::VaultSearch,
+            ("y", false) => Action::SearchChats,
             ("f", false) => Action::Find,
             ("s", false) => Action::Save,
             ("e", false) => Action::TogglePreview,
@@ -146,6 +149,7 @@ mod tests {
         assert_eq!(press("3", cmd), Some(Action::GoToTab(2)));
         assert_eq!(press("j", cmd), Some(Action::UrgentChat));
         assert_eq!(press("J", cmd_shift), Some(Action::Sessions));
+        assert_eq!(press("y", cmd), Some(Action::SearchChats));
     }
 
     #[test]
