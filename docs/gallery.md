@@ -45,6 +45,12 @@ The agent asks in its own chat. Nothing runs until you answer, and no answer in 
 
 ![A terminal asks to run a command, Allow once is pressed, and a second terminal opens and runs the tests](images/demos/command.gif)
 
+## A terminal calls you
+
+A program in one terminal asks for you while you type in the other. Its edge and its marks show, the Dashboard row counts it, Cmd+J goes back there, and the first key clears it. See [alerts](alerts.md).
+
+![A build in the right terminal sends a notification, the pane gets a waiting edge and a ring in the rail, the Dashboard row counts it, Cmd+J goes back, and typing clears it](images/demos/alerts.gif)
+
 ## One question, two agents
 
 Pick who a chat goes to, then hand it to another agent. The brief is typed in, and you send it.
@@ -98,3 +104,15 @@ Krang, Midnight, Graphite and Clay, dark and light.
 Your login by default. A key exported before the app started is named, and chats ignore it. A made-up key typed for Claude Code shows only as dots.
 
 ![The Billing section: a warning names an exported key, Claude Code is switched to API key, a made-up key is typed as dots, then it goes back to the login](images/demos/billing.gif)
+
+## Search chats
+
+Two words typed, the results with the words marked, and the chat opened at the match. Up and Down move between the matches in it.
+
+![Search chats finds the chats that say blank date, opens one at the message, then steps between its matches](images/demos/search.gif)
+
+## Plugins
+
+What each agent has installed, one plugin opened, and one switched off after the question that shows the command.
+
+![The plugins page: rows by tokens each turn, release-notes opened with its hooks and grants, then Switch off asked and answered](images/demos/plugins.gif)

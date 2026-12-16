@@ -77,6 +77,12 @@ cat > "$work/state-projects/chats/demo-hours.json" <<JSON
 {"kind":"user","text":"Where are the hours rounded?"},
 {"kind":"assistant","text":"Only where they are printed, to one decimal place. The sum uses the hours as they were read, so a week never drifts from its days."}]}}
 JSON
+# Chats kept from earlier days, for Search chats.
+state search dashboard-dark "$api $tides $ledger" <<JSON
+$dashboard
+JSON
+python3 scripts/demos/chats.py "$work/state-search" "$(date +%s)" "$HOME"
+
 # The review was begun before the last push: the app marks what came since.
 mkdir -p "$work/state-reviews/reviews"
 python3 scripts/demos/begun.py scripts/fake-gh-data/41.diff src/import/rows.rs "$work/state-reviews/reviews"
@@ -107,6 +113,12 @@ chmod +x "$pnpm"
 echo "export PATH=\"$work/bin:\$PATH\"" >> "$HOME/.zshrc"
 state command - "$api" <<JSON
 $(tab "Tests" "$api" "{\"pane\":{\"type\":\"terminal\",\"directory\":\"$api\"}}"),$dashboard
+JSON
+
+# Two terminals side by side: one is asked to call, the other is typed in.
+term="{\"pane\":{\"type\":\"terminal\",\"directory\":\"$api\"}}"
+state alerts - "$api" <<JSON
+$(tab "Build" "$api" "$(beside 0.5 "$term" "$term")"),$dashboard
 JSON
 
 state permission - "$api" <<JSON
@@ -166,5 +178,10 @@ JSON
 # Only screens with no folder in them: the home folder of the usage demo is
 # the one with the made-up records of other apps.
 state usage usage-dark "" <<JSON
+$dashboard
+JSON
+
+# The plugins demo starts at Home, where the rail has the Plugins row.
+state plugins dashboard-dark "" <<JSON
 $dashboard
 JSON

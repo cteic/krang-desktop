@@ -4,6 +4,7 @@
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 
+use crate::shell::alerts::Choice;
 use crate::shell::prefs::{Look, Paint, Prefs, SCALES};
 use crate::style::{self, Icon, Mode, size, space};
 
@@ -17,6 +18,11 @@ pub enum SettingsMessage {
     Sensitive(bool),
     Outside(bool),
     MenuBar(bool),
+    Alert(Choice, bool),
+    /// Play the sound and post a banner, as an alert would.
+    TestAlert,
+    /// Copy the line of the guide for one agent, by its place in the list.
+    CopyGuide(usize),
     /// Show the state folder, where `settings.toml` is.
     Folder,
 }
@@ -203,6 +209,8 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
                 SettingsMessage::MenuBar,
             )],
         ),
+        section("Alerts", alert_rows(prefs)),
+        section("Let an agent in a terminal call you", guide_rows()),
         section("Agents", agents.collect()),
         section("Billing", super::billing::section(facts.billing)),
         section(
@@ -222,6 +230,148 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
 /// The panel's scroll, so a picture can show its lower sections.
 pub fn scroll_id() -> iced::widget::Id {
     iced::widget::Id::from(String::from("settings-scroll"))
+}
+
+/// A switch for one of the alert choices.
+fn alert<'a>(prefs: &Prefs, choice: Choice, name: &'a str, about: &'a str) -> Element<'a, Message> {
+    let on = prefs.alerts.get(choice);
+    let mark: Element<'a, Message> = match on {
+        true => style::icon(Icon::Check).into(),
+        false => Space::new().into(),
+    };
+    button(
+        row![
+            container(mark)
+                .center_x(space::XXL)
+                .center_y(space::XXL)
+                .style(style::check_box(on)),
+            column![
+                text(name)
+                    .size(size::BODY)
+                    .font(style::ui_medium())
+                    .style(style::inherit),
+                text(about).size(size::META).style(style::muted),
+            ]
+            .spacing(space::XXS),
+        ]
+        .spacing(space::L),
+    )
+    .width(Length::Fill)
+    .padding(space::XS)
+    .style(style::plain)
+    .on_press(Message::Settings(SettingsMessage::Alert(choice, !on)))
+    .into()
+}
+
+fn small_button<'a>(words: &'a str, message: SettingsMessage) -> Element<'a, Message> {
+    button(
+        text(words)
+            .size(size::LABEL)
+            .font(style::ui_medium())
+            .style(style::inherit),
+    )
+    .padding(Padding::from([space::XS, space::L]))
+    .style(style::secondary)
+    .on_press(Message::Settings(message))
+    .into()
+}
+
+fn alert_rows(prefs: &Prefs) -> Vec<Element<'static, Message>> {
+    let heading = |words: &'static str| -> Element<'static, Message> {
+        text(words)
+            .size(size::LABEL)
+            .font(style::ui_strong())
+            .into()
+    };
+    vec![
+        heading("When an agent or a terminal needs you"),
+        alert(
+            prefs,
+            Choice::NeedsBanner,
+            "Banner",
+            "Names the agent or says a terminal. Never what was said.",
+        ),
+        alert(
+            prefs,
+            Choice::NeedsSound,
+            "Sound",
+            "The Glass sound, at most once in five seconds.",
+        ),
+        alert(
+            prefs,
+            Choice::NeedsDock,
+            "Dock",
+            "Bounces once when the app is behind others, and shows how many wait. No bounce with Reduce Motion.",
+        ),
+        alert(
+            prefs,
+            Choice::BellBanner,
+            "Banner for a plain bell too",
+            "Off, because shells ring the bell for tab completion. A bell still marks the terminal.",
+        ),
+        heading("When a turn finishes"),
+        alert(
+            prefs,
+            Choice::FinishedBanner,
+            "Banner",
+            "After a turn of at least after_seconds in settings.toml.",
+        ),
+        alert(
+            prefs,
+            Choice::FinishedSound,
+            "Sound",
+            "The Tink sound, softer than the one for needs you.",
+        ),
+        heading("Quiet times"),
+        alert(
+            prefs,
+            Choice::QuietOnBreak,
+            "Quiet during a break",
+            "No sound, banner or bounce. The marks still show.",
+        ),
+        alert(
+            prefs,
+            Choice::QuietInFocus,
+            "Quiet during a focus block",
+            "A Pomodoro or deep work block in the worklog.",
+        ),
+        row![
+            small_button("Test", SettingsMessage::TestAlert),
+            text("[notifications] enabled = false in settings.toml turns every banner off.")
+                .size(size::META)
+                .style(style::muted),
+        ]
+        .spacing(space::L)
+        .align_y(Alignment::Center)
+        .into(),
+    ]
+}
+
+fn guide_rows() -> Vec<Element<'static, Message>> {
+    let mut rows: Vec<Element<'static, Message>> = vec![
+        text("Each line goes in that agent's own settings file. The app changes no agent's settings.")
+            .size(size::META)
+            .style(style::muted)
+            .into(),
+    ];
+    for (index, (agent, file, line)) in super::alerts::GUIDE.iter().enumerate() {
+        rows.push(
+            row![
+                column![
+                    text(*agent).size(size::BODY).font(style::ui_medium()),
+                    text(*file).size(size::META).style(style::muted),
+                    text(*line).size(size::META).font(style::mono()),
+                ]
+                .spacing(space::XXS)
+                .width(Length::Fill),
+                small_button("Copy", SettingsMessage::CopyGuide(index)),
+            ]
+            .spacing(space::L)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -246,6 +396,28 @@ mod tests {
                 Message::Settings(SettingsMessage::Scale(scale)),
                 Message::Settings(SettingsMessage::Sensitive(true)),
             ] if *scale == 1.25
+        ));
+    }
+
+    #[test]
+    fn the_alert_switches_ask_for_their_choice() {
+        let page = column(
+            alert_rows(&Prefs::default())
+                .into_iter()
+                .chain(guide_rows()),
+        );
+        let mut ui = iced_test::simulator(page);
+        assert!(ui.click("Banner for a plain bell too").is_ok());
+        assert!(ui.click("Quiet during a focus block").is_ok());
+        assert!(ui.click("Test").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [
+                Message::Settings(SettingsMessage::Alert(Choice::BellBanner, true)),
+                Message::Settings(SettingsMessage::Alert(Choice::QuietInFocus, true)),
+                Message::Settings(SettingsMessage::TestAlert),
+            ]
         ));
     }
 }

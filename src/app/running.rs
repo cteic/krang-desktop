@@ -14,6 +14,7 @@ use super::tool::ToolCall;
 use super::{App, Body, Message, PaneKind, PaneSpec};
 use crate::chat::permit::{self, Ask, Queue, Reply};
 use crate::kd::protocol::{Command, PERMIT_ANSWER_WITHIN, Response, Verdict};
+use crate::shell::alerts::{Source, What};
 use crate::shell::notify;
 use crate::style::{self, measure, size, space};
 
@@ -69,15 +70,16 @@ impl App {
             id: String::new(),
         };
         // The note leaves the command out: it may show on a locked screen.
+        let pane = call.request.pane;
         let refused = self.commands.push(ask, Held(call)).is_some();
-        let kind = notify::Kind::NeedsYou;
-        let settings = notify::settings();
-        if !refused && notify::should_notify(kind, self.window_focused, true, 0.0, &settings) {
-            let _ = notify::send(&notify::Note {
+        if !refused {
+            let note = notify::Note {
                 title: String::from("A command waits for you"),
                 body: String::from("Allow it or deny it in Krang Desktop."),
-                kind,
-            });
+                kind: notify::Kind::NeedsYou,
+            };
+            let (what, from) = (What::NeedsYou, Source::Chat);
+            self.raise(pane, what, from, Some(note), 0.0);
         }
     }
 

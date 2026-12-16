@@ -25,7 +25,10 @@ use super::{Message, scroll};
 
 mod asking;
 mod choosing;
+mod finding;
 mod noting;
+
+pub use finding::FindMessage;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -65,6 +68,8 @@ pub enum ChatMessage {
     NoteSend(u64),
     /// Dismiss on a note's card: drop it, and the agent never sees it.
     NoteDismiss(u64),
+    /// The find bar over the transcript.
+    Find(FindMessage),
 }
 
 struct Run {
@@ -124,6 +129,8 @@ pub struct ChatPane {
     pub(super) refuses_notes: bool,
     /// Who pays for the turn now running, or the last one. Not saved.
     billed: crate::chat::billing::Billing,
+    /// What the find bar looks for, while it is open. Not saved.
+    finding: Option<finding::Finding>,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -184,6 +191,7 @@ impl ChatPane {
             note_numbers: 0,
             refuses_notes: false,
             billed: crate::chat::billing::Billing::Login,
+            finding: None,
         };
         pane.refresh();
         pane
@@ -431,6 +439,7 @@ impl ChatPane {
                 *slot = Some((text.len(), markdown::Content::parse(text)));
             }
         }
+        self.refind();
     }
 
     /// Keeps the limits Claude Code prints after a reply, as printed.
@@ -1076,7 +1085,15 @@ impl ChatPane {
             items = items.push(self.welcome());
         }
         for (index, item) in self.transcript.items.iter().enumerate() {
-            items = items.push(self.item_view(index, item, settings, focused));
+            items = items.push(match self.marks_of(index) {
+                Some((marks, current)) => {
+                    container(self.found_view(item, marks, current, mode, focused))
+                        .id(Self::item_id(id, index))
+                        .width(Length::Fill)
+                        .into()
+                }
+                None => self.item_view(index, item, settings, focused),
+            });
         }
         if self.retryable().is_some() {
             let failure = self
@@ -1194,14 +1211,22 @@ impl ChatPane {
                 .height(Length::FillPortion(3))
                 .into()
         });
-        let page: Element<'_, ChatMessage> = column![
-            said,
-            container(foot.max_width(measure::READING))
+        let find = self.find_bar(id).map(|bar| {
+            container(container(bar).max_width(measure::READING))
                 .center_x(Length::Fill)
-                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
-        ]
-        .extend(below)
-        .into();
+                .padding(Padding::from([space::M, space::HUGE]).bottom(space::NONE))
+                .into()
+        });
+        let page: Element<'_, ChatMessage> = column![]
+            .extend(find)
+            .push(said)
+            .push(
+                container(foot.max_width(measure::READING))
+                    .center_x(Length::Fill)
+                    .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
+            )
+            .extend(below)
+            .into();
         page.map(move |message| Message::Chat(id, message))
     }
 }

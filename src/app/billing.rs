@@ -433,7 +433,7 @@ pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
     let offset: f32 = std::env::var("KRANG_SELFTEST_OFFSET")
         .ok()
         .and_then(|offset| offset.parse().ok())
-        .unwrap_or(760.0);
+        .unwrap_or(2005.0);
     let open = Task::done(Message::Shortcut(super::shortcuts::Action::Settings));
     let wait = Task::perform(
         tokio::time::sleep(std::time::Duration::from_millis(400)),

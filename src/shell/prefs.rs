@@ -50,6 +50,8 @@ pub struct Prefs {
     /// named here uses the person's own login. No key is ever kept here.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub billing: BTreeMap<String, crate::chat::billing::Choice>,
+    /// How the app calls the person: banners, sounds, the Dock.
+    pub alerts: super::alerts::Choices,
 }
 
 pub const RAIL: f32 = 248.0;
@@ -68,6 +70,7 @@ impl Default for Prefs {
             outside_usage: true,
             menu_bar: true,
             billing: BTreeMap::new(),
+            alerts: super::alerts::Choices::default(),
         }
     }
 }

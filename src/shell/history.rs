@@ -464,6 +464,12 @@ fn scan(dir: &Path) -> Vec<(String, u64, u64)> {
     found
 }
 
+/// Every conversation file in the folder: its id, size and the time it
+/// was written, in nanoseconds.
+pub fn files(dir: &Path) -> Vec<(String, u64, u64)> {
+    scan(dir)
+}
+
 /// The index brought into line with the files, and written back when it
 /// was missing, unreadable or out of date. Only files that are new or
 /// changed are read. The caller holds the lock.
@@ -504,18 +510,22 @@ fn refresh(dir: &Path) -> Vec<Row> {
 /// Every saved conversation, the most recently changed first. A file that
 /// cannot be read is left out and the rest are still listed.
 pub fn list(dir: &Path) -> Vec<Entry> {
+    list_checked(dir).0
+}
+
+/// [`list`], and how many files in the folder could not be read.
+pub fn list_checked(dir: &Path) -> (Vec<Entry>, usize) {
     let _guard = lock();
-    let mut entries: Vec<Entry> = refresh(dir)
-        .into_iter()
-        .filter_map(|row| row.entry)
-        .collect();
+    let rows = refresh(dir);
+    let damaged = rows.iter().filter(|row| row.entry.is_none()).count();
+    let mut entries: Vec<Entry> = rows.into_iter().filter_map(|row| row.entry).collect();
     entries.sort_by(|a, b| {
         b.updated
             .cmp(&a.updated)
             .then(b.created.cmp(&a.created))
             .then(a.id.cmp(&b.id))
     });
-    entries
+    (entries, damaged)
 }
 
 /// The conversations of one project, given as its folder or its name.
@@ -621,6 +631,7 @@ pub fn delete(dir: &Path, id: &str) -> std::io::Result<bool> {
     std::fs::create_dir_all(trash_dir(dir))?;
     std::fs::rename(file, trash_file(dir, id))?;
     refresh(dir);
+    super::chat_search::index::forget(dir, id);
     Ok(true)
 }
 

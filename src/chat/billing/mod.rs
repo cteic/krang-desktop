@@ -114,9 +114,7 @@ pub fn key_only(agent: Agent) -> bool {
 /// One line on who is billed for an agent's turns.
 pub fn explain(agent: Agent, billing: Billing) -> &'static str {
     match (agent, billing) {
-        (Agent::DeepSeek, _) => {
-            "DeepSeek bills your API key for each token. Sends your chat to DeepSeek's servers, in China."
-        }
+        (Agent::DeepSeek, _) => "DeepSeek bills your API key for each token.",
         (Agent::Qwen | Agent::OpenCode | Agent::Local, _) => {
             "Runs on your own models, so nobody bills these turns."
         }

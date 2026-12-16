@@ -1989,3 +1989,141 @@ dark and light.
 Not checked: a real key and a real turn. The Keychain test passed once, run
 by hand with the real home folder. Under an empty `HOME` the same test waited
 until stopped, so the demo types a key but never saves it.
+
+## 2026-12-16, evening: alerts, and terminals that can call you
+
+Pete asked for alerts "like warp terminal has": a noise, or a highlight on
+the tab and the terminal, when an agent waits for input. `docs/alerts.md`
+has the rules and the per-agent settings.
+
+### What was there, read from the code at `a6c374b`
+
+| Piece | State |
+| --- | --- |
+| Chat states and markers | Five states, on the rail, tabs, project tabs and dashboard |
+| Banner at a turn's end | Yes, through the notification centre or `osascript` |
+| Banner for a chat's permission request | None. Only a `kd term` command posted one |
+| Banner title of a local-only chat | Its title went into the banner. A defect: fixed, with a test |
+| A turn that ended on a question | Posted as "finished" |
+| Terminal BEL, OSC 9, OSC 777, OSC 99 | Dropped. `src/term/events.rs` ignored the bell and the parser drops the OSCs, so a terminal could never call |
+| Sound, Dock | None |
+
+### What was built
+
+- The pty is read through a scanner (`src/term/tap.rs`) that finds OSC 9,
+  OSC 777 `notify` and OSC 99 in the same bytes the parser gets, also when
+  a sequence is split across two reads. ConEmu's `9;4` progress and `9;9`
+  folder are not messages. The bell comes from the parser itself, so a BEL
+  that ends a title sequence does not count.
+- A terminal that asks needs you until you type, paste or click in it.
+  Showing its tab does not clear it. The terminal you type in is never
+  marked, so tab completion bells do nothing.
+- The waiting pane gets an edge in the waiting colour, "Needs you" in its
+  title bar and the ring wherever chats show one. Cmd+J and the dashboard
+  include terminals. Nothing moves; the Dock bounce is skipped with Reduce
+  Motion.
+- Sounds are macOS's Glass (needs you) and Tink (finished, off by
+  default), at most one in five seconds. A terminal may sound twice, then
+  once each 30 seconds. Calls fold in the reader thread, so a bell loop
+  sends one event at a time to the window.
+- Settings has an Alerts section with a Test button, and a list of each
+  agent's own setting with a Copy button. `[notifications] enabled =
+  false` still turns every banner off.
+
+### Measured
+
+`cargo run --release --example output_speed`, on this Mac with a load
+average near 650 from other agents' builds:
+
+| Output | Parser alone | Scanner and parser | Scanner alone |
+| --- | --- | --- | --- |
+| `seq`, 23 MB | 31 to 36 MB/s | 25 to 32 MB/s | 1305 to 1636 MB/s |
+| Coloured with links, 45 MB | 76 to 94 MB/s | 64 to 90 MB/s | 654 to 1272 MB/s |
+
+Three runs gave a cost of -2% to +35% for the same input, so the A/B
+difference is noise on this machine. The scanner alone runs 15 to 40
+times faster than the parser, which puts its share of the reader's work
+at a few per cent. Not measured: an idle machine, and `scripts/bench.sh`,
+which runs on Linux only.
+
+### Seen working
+
+- The GIF (`scripts/record-demos.sh alerts`) runs a real shell: `printf
+  '\e]9;Build finished, 3 tests failed\a'` after `sleep 3` in the right
+  terminal, while the left one is typed in. The frames show the edge, the
+  ring, "Needs you: the terminal says ..." in the title bar, the count on
+  the Dashboard row, Cmd+J going back, and the edge gone after `clear`.
+- Three new visual check scenes, dark and light: `alerts`, `alerts-list`
+  and `alerts-settings`. The first drafts showed this Mac's user and
+  machine name in the shell prompt. They were deleted, and the scenes now
+  set a plain prompt first.
+- Each of the nine commits passes `cargo fmt --check`, clippy with `-D
+  warnings` and the tests on its own. One full run on the last commit had
+  one failing test under the load, which passed in four reruns. Which test
+  it was is not known.
+
+### Not checked
+
+- A real banner, a real sound and a Dock bounce: every run here is quiet
+  by rule. The Test button was not pressed by a person.
+- The Alerts settings picture is cut off below "Quiet during a break": the
+  screen limits the window's height. Scrolling the panel from the
+  self-test did not work and was dropped.
+- Whether Claude Code's `terminal_bell` and Codex's `osc9` reach a Krang
+  Desktop pane when the agents run for real. The lines come from their
+  docs; no agent's settings were changed on this Mac.
+- Warp's page on agent notifications answered 404. Its Claude Code plugin
+  (MIT) was read and nothing was copied.
+
+## 2026-12-16, later: finding an old chat by what was said
+
+Pete wanted to find old chats by what was said in them. The history kept
+every chat, and a search function existed, but nothing called it.
+
+- **Cmd+Y, the rail and the palette open Search chats.** Words match in any
+  order, quotes keep a phrase, and case and accents do not matter. Filters:
+  this project or every project, the agent, and who said it.
+- **Enter opens the chat at the message**, with the words marked and a find
+  bar over it. Up and Down move between matches. An open chat is shown, not
+  opened twice. Cmd+F gives the same bar in any open chat.
+- **The window never waits.** The search runs on its own threads, a new key
+  stops the search before it, and a late answer is dropped. A plain read of
+  102 MB of made-up chats took 664 ms, over the 150 ms aim, so a word index
+  in `chats/search.idx` now picks the chats to read. Two rare words: 31 ms
+  for every result. Words in every chat: first result 37 ms, all 664 ms.
+  Peak memory 83 MB. The Mac was under heavy load from other work.
+- **Privacy.** Nothing leaves the Mac and no model is asked. A chat held to
+  local models shows as `Title hidden` until Show held chats is pressed.
+  `kd` has no command that reaches the history. The index has the chats'
+  file permissions, and deleting a chat takes it out at once.
+
+Not checked: that the "cold" run read from the disk, the index size for real
+chats, and the look of the GIF on GitHub. While a message is marked its
+Markdown is not drawn. The rail's Earlier list shows held chats' titles,
+which the search does not: that list predates this work and is unchanged.
+
+## 2026-12-16, evening: a page for the plugins in each agent
+
+Pete asked whether to remove every plugin he does not understand or use,
+since they cost tokens. Nothing showed what was installed where, or what it
+cost.
+
+- **What.** A Plugins page, from a quiet row under Home and the palette. A
+  row per plugin, joined across agents, with each agent's version, what it
+  adds, which tools its skills ask for, and what deserves a look: hooks, MCP
+  servers and grants with no limit. Your own plugins come first, picked by
+  `[plugins] own` in `settings.toml`. `docs/plugins.md` has the rules.
+- **Figures.** Only Claude Code gives a token figure (`claude plugin
+  details`). Every sum says it is Claude Code's. Codex, Antigravity and Qwen
+  Code say "not given". OpenCode has no list command.
+- **Actions** ask first with the exact command, then run it with a time
+  limit, show the CLI's own words when it fails, and read that agent again.
+- **Evidence.** Each CLI's list, details and help output was read on this
+  Mac. The actions ran for real only against throwaway config folders with a
+  made-up plugin: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HOME` for `agy` and
+  `qwen`. That found that `agy` and `qwen` read `--` as a name, so ids are
+  checked to start with a letter or digit instead, and that `claude plugin
+  details` exits 0 for a plugin it cannot find.
+
+Not checked: whether a plugin is used, which no CLI here says; Gemini's
+extensions; a real update that fetches a new version.
