@@ -1,25 +1,54 @@
 //! The Billing section of Settings: for each agent, whether its turns are
-//! paid by the person's own login or by an API key. See `docs/billing.md`.
+//! paid by the person's own login or by an API key, and the key itself.
+//!
+//! A pasted key goes to the Keychain at once and leaves this panel. Only
+//! its last four characters are ever drawn. See `docs/billing.md`.
+
+use std::sync::Arc;
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::chat::Agent;
-use crate::chat::billing::{self, Billing};
+use crate::chat::billing::{self, Billing, Secret};
+use crate::chat::keycheck;
+use crate::shell::keychain;
 use crate::style::{self, size, space};
 
 use super::Message;
 
+/// Text typed into a key field. It prints as hidden, so a message log
+/// never shows it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Typed(String);
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Typed(hidden)")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum BillingMessage {
     Choose(Agent, Billing),
+    Type(Agent, Typed),
+    Save(Agent),
+    Delete(Agent),
+    Check(Agent),
+    Checked(Agent, Arc<keycheck::Verdict>),
     TypeCap(String),
     SaveCap,
 }
 
-/// What the panel keeps between frames.
+/// What the panel keeps between frames. No saved key is ever held here.
 #[derive(Debug, Default)]
 pub struct Panel {
+    typed: Vec<(Agent, Typed)>,
+    /// The last four characters of each saved key, read from the Keychain.
+    endings: Vec<(Agent, String)>,
+    /// What the last press said, for each agent.
+    said: Vec<(Agent, String)>,
+    checking: Vec<Agent>,
     cap: String,
     /// The paid switches set in this app's environment, by name.
     exported: Vec<&'static str>,
@@ -30,6 +59,10 @@ pub struct Panel {
 pub struct Row {
     pub agent: Agent,
     pub billing: Billing,
+    pub ending: Option<String>,
+    pub typed: Typed,
+    pub said: Option<String>,
+    pub checking: bool,
 }
 
 /// Everything the Billing section draws.
@@ -41,13 +74,41 @@ pub struct Facts {
     pub cap_kept: Option<f64>,
 }
 
+fn find<T: Clone>(list: &[(Agent, T)], agent: Agent) -> Option<T> {
+    list.iter()
+        .find(|(known, _)| *known == agent)
+        .map(|(_, value)| value.clone())
+}
+
+fn put<T>(list: &mut Vec<(Agent, T)>, agent: Agent, value: T) {
+    list.retain(|(known, _)| *known != agent);
+    list.push((agent, value));
+}
+
 impl Panel {
+    /// Reads which keys are saved, without reading the keys.
     pub fn load(prefs: &crate::shell::prefs::Prefs) -> Self {
+        let service = keychain::service();
+        let endings = Agent::ALL
+            .into_iter()
+            .filter(|agent| billing::offers_key(*agent))
+            .filter_map(|agent| {
+                let ending = keychain::ending(&service, agent.name()).ok().flatten()?;
+                Some((agent, ending))
+            })
+            .collect();
         let cap = billing::choice(prefs, Agent::Claude).cap_usd;
         Self {
+            endings,
             cap: cap.map(|cap| format!("{cap:.2}")).unwrap_or_default(),
             exported: billing::exported_here(),
+            ..Self::default()
         }
+    }
+
+    /// A saved key, as a picture shows it. No Keychain is touched.
+    pub fn pose_saved(&mut self, agent: Agent, ending: &str) {
+        put(&mut self.endings, agent, String::from(ending));
     }
 
     pub fn facts(&self, prefs: &crate::shell::prefs::Prefs) -> Facts {
@@ -59,6 +120,10 @@ impl Panel {
                     true => Billing::Key,
                     false => billing::choice(prefs, agent).billing,
                 },
+                ending: find(&self.endings, agent),
+                typed: find(&self.typed, agent).unwrap_or_default(),
+                said: find(&self.said, agent),
+                checking: self.checking.contains(&agent),
             })
             .collect();
         Facts {
@@ -72,6 +137,7 @@ impl Panel {
 
 impl super::App {
     pub(super) fn billing_update(&mut self, message: BillingMessage) -> Task<Message> {
+        let service = keychain::service();
         let panel = &mut self.billing;
         match message {
             BillingMessage::Choose(agent, chosen) => {
@@ -84,6 +150,60 @@ impl super::App {
                             .billing = chosen;
                     });
                 }
+            }
+            BillingMessage::Type(agent, typed) => put(&mut panel.typed, agent, typed),
+            BillingMessage::Save(agent) => {
+                let typed = find(&panel.typed, agent).unwrap_or_default();
+                panel.typed.retain(|(known, _)| *known != agent);
+                let said = match Secret::new(&typed.0) {
+                    None => String::from("Paste a key first."),
+                    Some(key) => match keychain::save(&service, agent.name(), &key) {
+                        Ok(()) => {
+                            put(&mut panel.endings, agent, key.ending());
+                            String::from("Saved in the Keychain.")
+                        }
+                        Err(error) => format!("Not saved: {error}."),
+                    },
+                };
+                put(&mut panel.said, agent, said);
+            }
+            BillingMessage::Delete(agent) => {
+                let said = match keychain::delete(&service, agent.name()) {
+                    Ok(()) => {
+                        panel.endings.retain(|(known, _)| *known != agent);
+                        String::from("Deleted from the Keychain.")
+                    }
+                    Err(error) => format!("Not deleted: {error}."),
+                };
+                put(&mut panel.said, agent, said);
+            }
+            BillingMessage::Check(agent) => {
+                let Some(provider) = billing::provider(agent) else {
+                    return Task::none();
+                };
+                if panel.checking.contains(&agent) {
+                    return Task::none();
+                }
+                panel.checking.push(agent);
+                let ask = move || match keychain::load(&service, agent.name()) {
+                    Ok(Some(key)) => keycheck::check(provider, &key),
+                    Ok(None) => keycheck::Verdict::Unclear(String::from("no key is saved")),
+                    Err(error) => keycheck::Verdict::Unclear(error),
+                };
+                return Task::perform(
+                    async move {
+                        let asked = tokio::task::spawn_blocking(ask).await;
+                        asked.unwrap_or_else(|error| keycheck::Verdict::Unclear(error.to_string()))
+                    },
+                    move |verdict| {
+                        let said = BillingMessage::Checked(agent, Arc::new(verdict));
+                        Message::Billing(said)
+                    },
+                );
+            }
+            BillingMessage::Checked(agent, verdict) => {
+                panel.checking.retain(|known| *known != agent);
+                put(&mut panel.said, agent, verdict.words());
             }
             BillingMessage::TypeCap(typed) => panel.cap = typed,
             BillingMessage::SaveCap => {
@@ -155,6 +275,49 @@ fn modes(agent: Agent, chosen: Billing) -> Element<'static, Message> {
     .into()
 }
 
+/// The key's field and buttons, for an agent on a key.
+fn key_form(row: &Row) -> Element<'static, Message> {
+    let agent = row.agent;
+    let (state, hint) = match &row.ending {
+        Some(ending) => (
+            format!("Key saved in the Keychain, ends in {ending}."),
+            "Paste a new key to replace it",
+        ),
+        None => (String::from("No key saved yet."), "Paste your API key"),
+    };
+    let field = text_input(hint, &row.typed.0)
+        .secure(true)
+        .size(size::BODY)
+        .padding(Padding::from([space::XS, space::L]))
+        .style(style::input)
+        .on_input(move |typed| send(BillingMessage::Type(agent, Typed(typed))))
+        .on_submit(send(BillingMessage::Save(agent)));
+    let typed = !row.typed.0.trim().is_empty();
+    let saved = row.ending.is_some();
+    let save_words = if saved { "Replace" } else { "Save" };
+    let mut buttons = row![
+        container(field).width(Length::Fill),
+        small_button(save_words, typed.then_some(BillingMessage::Save(agent))),
+    ]
+    .spacing(space::M)
+    .align_y(Alignment::Center);
+    if saved {
+        let check = (!row.checking).then_some(BillingMessage::Check(agent));
+        buttons = buttons
+            .push(small_button("Check key", check))
+            .push(small_button("Delete", Some(BillingMessage::Delete(agent))));
+    }
+    let mut form = column![text(state).size(size::META), buttons].spacing(space::XS);
+    let said = match row.checking {
+        true => Some(String::from("Asking the provider...")),
+        false => row.said.clone(),
+    };
+    if let Some(said) = said {
+        form = form.push(meta(said));
+    }
+    form.into()
+}
+
 fn cap_form(facts: &Facts) -> Element<'static, Message> {
     let kept = match facts.cap_kept {
         Some(cap) => format!("Each turn stops at ${cap:.2}."),
@@ -209,8 +372,11 @@ fn agent_row(row: &Row, facts: &Facts) -> Element<'static, Message> {
     if let Some(caution) = agent.caution() {
         body = body.push(text(caution).size(size::META).style(style::wait));
     }
-    if row.billing == Billing::Key && agent == Agent::Claude {
-        body = body.push(cap_form(facts));
+    if row.billing == Billing::Key {
+        body = body.push(key_form(row));
+        if agent == Agent::Claude {
+            body = body.push(cap_form(facts));
+        }
     }
     body.into()
 }
@@ -251,11 +417,48 @@ pub fn section(facts: Facts) -> Vec<Element<'static, Message>> {
     rows
 }
 
+/// Opens Settings at the Billing section for a picture. `billing-key`
+/// also poses Claude Code on a key that ends in 0000, with a cap. Nothing
+/// is saved and the Keychain is not touched. `KRANG_SELFTEST_OFFSET` says
+/// how far down to scroll.
+pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
+    if show == "billing-key" {
+        let choice = app
+            .prefs
+            .billing
+            .entry(Agent::Claude.name().to_string())
+            .or_default();
+        choice.billing = Billing::Key;
+        choice.cap_usd = Some(1.5);
+        app.billing.cap = String::from("1.50");
+        app.billing.pose_saved(Agent::Claude, "0000");
+        app.billing.pose_saved(Agent::DeepSeek, "4242");
+    }
+    let offset: f32 = std::env::var("KRANG_SELFTEST_OFFSET")
+        .ok()
+        .and_then(|offset| offset.parse().ok())
+        .unwrap_or(760.0);
+    let open = Task::done(Message::Shortcut(super::shortcuts::Action::Settings));
+    let wait = Task::perform(
+        tokio::time::sleep(std::time::Duration::from_millis(400)),
+        |()| (),
+    );
+    open.chain(wait.then(move |()| {
+        iced::widget::operation::scroll_to(
+            super::settings::scroll_id(),
+            iced::widget::scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(offset),
+            },
+        )
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn facts(billing: Billing, exported: Vec<&'static str>) -> Facts {
+    fn facts(billing: Billing, ending: Option<&str>, exported: Vec<&'static str>) -> Facts {
         let rows = Agent::ALL
             .into_iter()
             .map(|agent| Row {
@@ -265,6 +468,10 @@ mod tests {
                 } else {
                     Billing::Login
                 },
+                ending: ending.filter(|_| agent == Agent::Claude).map(String::from),
+                typed: Typed::default(),
+                said: None,
+                checking: false,
             })
             .collect();
         Facts {
@@ -280,9 +487,26 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_key_shows_only_its_last_four_and_its_buttons() {
+        let mut ui = draw(facts(Billing::Key, Some("0000"), Vec::new()));
+        assert!(ui.find("Key saved in the Keychain, ends in 0000.").is_ok());
+        assert!(ui.click("Check key").is_ok());
+        assert!(ui.click("Delete").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent.as_slice(),
+            [
+                Message::Billing(BillingMessage::Check(Agent::Claude)),
+                Message::Billing(BillingMessage::Delete(Agent::Claude)),
+            ]
+        ));
+    }
+
+    #[test]
     fn the_login_is_the_default_and_a_press_chooses_a_key() {
-        let mut ui = draw(facts(Billing::Login, Vec::new()));
-        // DeepSeek has no login.
+        let mut ui = draw(facts(Billing::Login, None, Vec::new()));
+        assert!(ui.find("Paste your API key").is_err());
+        // DeepSeek has no login, so its key field is always there.
         assert!(ui.find("API key only").is_ok());
         assert!(ui.find(crate::chat::deepseek::CAUTION).is_ok());
         assert!(ui.click("API key").is_ok());
@@ -298,11 +522,17 @@ mod tests {
 
     #[test]
     fn an_exported_switch_is_named_and_its_value_never_drawn() {
-        let mut ui = draw(facts(Billing::Login, vec!["ANTHROPIC_API_KEY"]));
+        let mut ui = draw(facts(Billing::Login, None, vec!["ANTHROPIC_API_KEY"]));
         assert!(
             ui.find("ANTHROPIC_API_KEY is set where this app was started. Chats ignore it: each agent uses only what you choose here.")
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn typed_keys_never_print() {
+        let typed = BillingMessage::Type(Agent::Claude, Typed(String::from("sk-test-0000")));
+        assert!(!format!("{:?}", Message::Billing(typed)).contains("sk-test"));
     }
 
     #[test]
