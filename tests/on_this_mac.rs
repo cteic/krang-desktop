@@ -87,9 +87,8 @@ fn a_model_ollama_runs_itself_gets_the_message() {
 
 #[test]
 fn nothing_is_sent_when_the_model_is_not_shown_to_be_here() {
-    let closed = TcpListener::bind("127.0.0.1:0").expect("port");
-    let nobody = closed.local_addr().expect("address").to_string();
-    drop(closed);
+    // The system never hands out port 1, so no other test can answer there.
+    let nobody = "127.0.0.1:1".to_string();
     let settings = Some(".qwen/settings.json");
     for (name, host, agent, model, file, why) in [
         (

@@ -670,6 +670,15 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// A port that nothing answers on. One that a test gives back could go
+    /// to another test's server at once. The system never hands out port 1.
+    fn closed() -> Host {
+        Host {
+            host: "127.0.0.1".into(),
+            port: 1,
+        }
+    }
+
     #[test]
     fn an_offline_server_and_a_silent_one_both_end_with_a_reason() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -682,12 +691,8 @@ mod tests {
         let error = installed_models_within(&host, Duration::from_millis(200)).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(2), "{error}");
         assert!(error.contains("read Ollama's reply"), "{error}");
-        drop(listener);
-        // Another test running beside this one may take the freed port, so
-        // the refusal can also come from that stranger's reply.
-        let error = installed_models_within(&host, Duration::from_millis(200)).unwrap_err();
-        let reached = error.contains("Cannot reach Ollama");
-        assert!(reached || error.contains("Ollama"), "{error}");
+        let error = installed_models_within(&closed(), Duration::from_millis(200)).unwrap_err();
+        assert!(error.contains("Cannot reach Ollama"), "{error}");
     }
 
     #[test]
@@ -857,15 +862,6 @@ mod tests {
 
     #[test]
     fn a_closed_port_is_reported_as_not_running() {
-        let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
-            return;
-        };
-        let port = listener.local_addr().map_or(0, |address| address.port());
-        drop(listener);
-        let host = Host {
-            host: "127.0.0.1".into(),
-            port,
-        };
-        assert!(connect(&host).is_none());
+        assert!(connect(&closed()).is_none());
     }
 }
