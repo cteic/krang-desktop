@@ -77,6 +77,12 @@ cat > "$work/state-projects/chats/demo-hours.json" <<JSON
 {"kind":"user","text":"Where are the hours rounded?"},
 {"kind":"assistant","text":"Only where they are printed, to one decimal place. The sum uses the hours as they were read, so a week never drifts from its days."}]}}
 JSON
+# Chats kept from earlier days, for Search chats.
+state search dashboard-dark "$api $tides $ledger" <<JSON
+$dashboard
+JSON
+python3 scripts/demos/chats.py "$work/state-search" "$(date +%s)" "$HOME"
+
 # The review was begun before the last push: the app marks what came since.
 mkdir -p "$work/state-reviews/reviews"
 python3 scripts/demos/begun.py scripts/fake-gh-data/41.diff src/import/rows.rs "$work/state-reviews/reviews"

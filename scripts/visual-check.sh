@@ -171,6 +171,11 @@ scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
+# Search chats over made-up chats: results, none found, and one opened at
+# its match with the words marked.
+scene search chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search
+scene search-none chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-none
+scene search-open chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-open
 # A made-up app on a made-up simulator and emulator, then none running.
 # Metro answers in the first scene only.
 case "${KRANG_VISUAL_ONLY:-preview-ios}" in preview-ios)

@@ -17,6 +17,7 @@ demo usage dark usage $usage KRANG_NOW=1797336000
 demo preview dark preview KRANG_FAKE_DEVICES=android FAKE_SCREEN_AT="$work/screen"
 demo documents light documents $morning
 demo find dark find $morning
+demo search dark search $morning
 fake=$PWD/scripts/fake-plugins
 demo plugins dark plugins $morning KRANG_CLAUDE_BIN=$fake/fake-claude KRANG_CODEX_BIN=$fake/fake-codex \
   KRANG_ANTIGRAVITY_BIN=$fake/fake-agy KRANG_QWEN_BIN=$fake/fake-qwen

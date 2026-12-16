@@ -279,7 +279,7 @@ impl App {
             // Clipped by the row, not cut by a count of letters, so a
             // title uses the width the rail has.
             let line = container(
-                text(entry.title.as_str())
+                text(shown_title(entry))
                     .size(size::LABEL)
                     .style(style::inherit)
                     .wrapping(text::Wrapping::None),
@@ -310,6 +310,15 @@ impl App {
                 act(Action::NewTab)
             ),
         ]
+        .extend((!self.recent.is_empty()).then(|| {
+            self.rail_row(
+                Icon::Search,
+                "Search chats",
+                keys("Cmd+Y"),
+                false,
+                act(Action::SearchChats),
+            )
+        }))
         .extend(self.is_native().then(|| {
             self.rail_row(
                 Icon::Phone,
@@ -339,5 +348,16 @@ impl App {
             )
             .width(self.prefs.rail)
             .into()
+    }
+}
+
+/// What the rail's list of earlier chats calls a chat. A chat held to
+/// models on this Mac is listed without its title, as the sessions list
+/// does: the rail is on screen whatever pane is open.
+fn shown_title(entry: &crate::shell::history::Entry) -> &str {
+    if entry.local_only {
+        super::sessions::HIDDEN_TITLE
+    } else {
+        &entry.title
     }
 }

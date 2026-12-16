@@ -38,12 +38,15 @@ pub enum Command {
     /// The edits kept when a pane closed before they were saved.
     RescuedEdits,
     NewChat,
+    /// Find old chats by what was said in them.
+    SearchChats,
     /// Go to one of the tabs that are always in the rail.
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 50] = [
+pub const COMMANDS: [(Command, &str); 51] = [
     (Command::NewChat, "New chat"),
+    (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
@@ -272,6 +275,7 @@ pub fn keys(command: Command) -> Option<&'static str> {
         Command::ToggleHidden => Some("Cmd+Shift+."),
         Command::OpenProject => Some("Cmd+Shift+O"),
         Command::NewChat => Some("Cmd+N"),
+        Command::SearchChats => Some("Cmd+Y"),
         Command::OpenDocument => Some("Cmd+O"),
         _ => None,
     }
@@ -296,7 +300,8 @@ mod tests {
     fn nothing_typed_lists_the_everyday_commands_first() {
         let mut palette = Palette::new(&Agent::ALL);
         assert_eq!(palette.chosen(), Some(Command::NewChat));
-        assert_eq!(palette.matches[1], Command::OpenProject);
+        assert_eq!(palette.matches[1], Command::SearchChats);
+        assert_eq!(palette.matches[2], Command::OpenProject);
         let close = palette
             .matches
             .iter()
@@ -388,6 +393,8 @@ mod tests {
         assert_eq!(keys(Command::NewChat), Some("Cmd+N"));
         assert_eq!(pressed("o", false), Some(Action::QuickSwitcher));
         assert_eq!(keys(Command::OpenDocument), Some("Cmd+O"));
+        assert_eq!(pressed("y", false), Some(Action::SearchChats));
+        assert_eq!(keys(Command::SearchChats), Some("Cmd+Y"));
         assert_eq!(keys(Command::Add(NewPane::Web, false)), None);
     }
 }

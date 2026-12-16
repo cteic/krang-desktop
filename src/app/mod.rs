@@ -22,6 +22,9 @@ mod rail;
 mod reviews;
 mod running;
 mod scroll;
+mod search;
+mod search_scene;
+mod search_view;
 pub mod selftest;
 mod sessions;
 mod settings;
@@ -120,6 +123,8 @@ pub enum Message {
     ShowPreview,
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
+    /// The panel that searches the chat history.
+    Search(search::SearchMessage),
     /// The window came to the front, or left it.
     WindowFocus(bool),
     /// Show one of the tabs that are always on offer.
@@ -234,6 +239,8 @@ pub struct App {
     /// The projects the person has opened, and the list that opens one.
     projects: Projects,
     switcher: Option<Switcher>,
+    /// The panel that searches the chat history, while it is open.
+    search: Option<search::Search>,
     /// The chat history, newest first, read again after each save.
     recent: Vec<history::Entry>,
     /// Whether the window is in front, which decides if a turn's end is
@@ -453,6 +460,7 @@ impl App {
                 .map(Projects::load)
                 .unwrap_or_default(),
             switcher: None,
+            search: None,
             window_focused: true,
             live: sessions::Board::default(),
             note_draft: None,
@@ -1176,8 +1184,8 @@ impl App {
 
     fn sync_web(&mut self) {
         let drawer = self.bar.drawer.is_some() && self.width < measure::NARROW;
-        let covered =
-            self.palette.is_some() || self.switcher.is_some() || drawer || self.breaks.blocking();
+        let covered = self.palette.is_some() || self.switcher.is_some() || self.search.is_some();
+        let covered = covered || drawer || self.breaks.blocking();
         let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
@@ -2626,9 +2634,15 @@ impl App {
                 if self.renaming.take().is_some() {
                     return self.focus_task();
                 }
-                if self.palette.take().is_some() || self.switcher.take().is_some() {
+                if self.palette.take().is_some()
+                    || self.switcher.take().is_some()
+                    || self.search.take().is_some()
+                {
                     self.sync_web();
                     return self.focus_task();
+                }
+                if let Some(id) = self.finding_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Close));
                 }
                 return self.with_editor(|editor, _, _| {
                     editor.escape();
@@ -2645,6 +2659,7 @@ impl App {
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
             Action::Projects => return self.open_switcher(),
+            Action::SearchChats => return self.open_search(),
             Action::Sessions => return self.show_pinned(Pinned::Dashboard),
             Action::UrgentChat => {
                 return self.sessions_message(sessions::SessionsMessage::Urgent);
@@ -2714,7 +2729,12 @@ impl App {
             Action::Undo | Action::Redo => {
                 return self.with_editor(|editor, id, _| editor.undo(id, action == Action::Redo));
             }
-            Action::Find => return self.with_editor(|editor, id, _| editor.open_find(id)),
+            Action::Find => {
+                if let Some(id) = self.focused_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Open));
+                }
+                return self.with_editor(|editor, id, _| editor.open_find(id));
+            }
             Action::QuickSwitcher => {
                 let editing = self
                     .focused_id()
@@ -2959,6 +2979,7 @@ impl App {
             Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Preview(id, message) => return self.preview(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
+            Message::Search(message) => return self.search_update(message),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => {
                 self.window_focused = focused;
@@ -3157,6 +3178,7 @@ impl App {
                     Some(Command::SaveLayout) => self.save_layout(),
                     Some(Command::OpenProject) => self.open_switcher(),
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
+                    Some(Command::SearchChats) => self.open_search(),
                     Some(Command::Settings) => self.shortcut(Action::Settings),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
@@ -3165,6 +3187,12 @@ impl App {
                 };
             }
             Message::Step(by) => {
+                if let Some(search) = self.search.as_mut() {
+                    return search.step(by);
+                }
+                if let Some(id) = self.finding_chat() {
+                    return self.find_step(id, by);
+                }
                 if let Some(palette) = self.palette.as_mut() {
                     palette.step(by);
                 } else if let Some(switcher) = self.switcher.as_mut() {
@@ -3340,6 +3368,7 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
             }
             ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
+            ChatMessage::Find(find) => return chat.find(id, find),
             ChatMessage::Send | ChatMessage::Retry | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
@@ -4179,6 +4208,9 @@ impl App {
         }
         if let Some(switcher) = &self.switcher {
             layers = layers.push(self.switcher_view(switcher));
+        }
+        if let Some(search) = &self.search {
+            layers = layers.push(self.search_view(search));
         }
         let states: Vec<crate::chat::state::State> =
             self.live.rows.iter().map(|row| row.state).collect();
