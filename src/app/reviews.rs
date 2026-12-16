@@ -11,6 +11,7 @@ use crate::chat::Agent;
 use crate::review::checks::Outcome;
 use crate::review::gh::Listing;
 use crate::review::local::{Branch, Commit};
+use crate::review::marks::{Record, Subject};
 use crate::review::rabbit::{self, Stored};
 use crate::review::repo::{Repo, Source};
 use crate::review::rules::{self, Filter};
@@ -21,6 +22,8 @@ use super::Message;
 
 mod github;
 mod local_view;
+#[allow(dead_code)]
+mod queue;
 mod read;
 // Nothing opens the screen yet.
 #[allow(dead_code, unused_imports)]
@@ -31,7 +34,8 @@ mod window;
 #[cfg(test)]
 mod tests;
 
-use read::read_local;
+use queue::Progress;
+use read::{read_local, read_marks};
 
 /// The row whose details are open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +93,8 @@ pub enum ReviewsMessage {
     Ask(Agent),
     /// For the screen with this number, while it is the one on show.
     Screen(u64, screen::ScreenMessage),
+    /// How far each review was read, from the state folder.
+    Marks(Arc<Vec<Record>>),
 }
 
 /// One project in the pane.
@@ -131,6 +137,8 @@ pub struct ReviewsPane {
     pub(super) agreed: Vec<String>,
     /// Why the window refused to start a review, when it did.
     pub(super) refused: Option<String>,
+    /// How far each review that was begun is read.
+    marks: std::collections::HashMap<Subject, Progress>,
     /// Where reviews are kept between runs. None keeps nothing.
     state: Option<std::path::PathBuf>,
 }
@@ -179,7 +187,8 @@ impl ReviewsPane {
             state,
             ..Self::default()
         };
-        (pane, read_local(id, folders))
+        let marks = read_marks(id, pane.state.clone());
+        (pane, Task::batch([read_local(id, folders), marks]))
     }
 
     pub fn project(&self, folder: &str) -> Option<&Project> {

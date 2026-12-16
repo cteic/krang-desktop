@@ -9,6 +9,7 @@ use crate::review::local::{self, Branch};
 use crate::review::rabbit::{self, Finding, Stored};
 use crate::shell::layout::expand_home;
 
+use super::queue::Progress;
 use super::read::{read_detail, read_diff, read_github, read_local, read_usage};
 use super::{Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, clock};
 
@@ -183,6 +184,12 @@ impl ReviewsPane {
                 }
             }
             ReviewsMessage::Usage(usage) => self.usage = Some(((*usage).clone(), clock())),
+            ReviewsMessage::Marks(records) => {
+                let begun = records
+                    .iter()
+                    .map(|record| (record.subject.clone(), Progress::of(record)));
+                self.marks.extend(begun);
+            }
             // The window does these, see `App::reviews`.
             ReviewsMessage::Open(_)
             | ReviewsMessage::Copy(_)

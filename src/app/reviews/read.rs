@@ -47,6 +47,14 @@ pub(super) fn read_local(id: u64, folders: Vec<String>) -> Task<Message> {
     })
 }
 
+/// Reads how far each review that was begun is read.
+pub(super) fn read_marks(id: u64, state: Option<std::path::PathBuf>) -> Task<Message> {
+    let read = move || state.map_or_else(Vec::new, |dir| crate::review::marks::all(&dir));
+    Task::perform(blocking(read, |_| Vec::new()), move |records| {
+        Message::Reviews(id, ReviewsMessage::Marks(Arc::new(records)))
+    })
+}
+
 /// The `gh` program, when there is one, and the search path it runs with.
 pub(super) fn gh_program() -> (Option<std::path::PathBuf>, String) {
     let path = crate::chat::runner::agent_path(
