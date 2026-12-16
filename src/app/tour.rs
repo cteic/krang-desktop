@@ -31,6 +31,7 @@ use script::{Cue, Place};
 
 mod doors;
 mod hand;
+mod pointer;
 mod script;
 #[cfg(test)]
 mod tests;
