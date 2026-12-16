@@ -1,0 +1,206 @@
+#!/bin/sh
+# A stand-in for `krang issue ls --json`, `krang issue set` and `krang
+# briefing`, for showing the work pane and the dashboard without a tracker. Every issue and every
+# word of the briefing here is made up. Point the app at it:
+#
+#   KRANG_WORK_BIN=scripts/fake-krang
+#
+# FAKE_KRANG_BRIEFING=fail makes `briefing` fail as a missing store does.
+# `issue ls --json --status done` prints finished issues with the size that
+# was predicted and what each run logged, for the planner. Made up too.
+#
+# FAKE_KRANG_DIR=<folder> keeps a copy of the open issues there, which
+# `issue set <id> --status <status>` then changes. Without it `issue set`
+# fails. As in the real tracker, leaving in_progress or in_review ends the
+# claim. FAKE_KRANG_SET=fail makes every `issue set` fail, naming the title.
+# FAKE_KRANG_LIST=long adds enough issues for a long, partly old list.
+case " $* " in
+*" issue ls "*" --status done "*)
+  cat <<'JSON'
+[
+  {"id":"DEMO-1","title":"Read the header row","status":"done","project":"demo-api","labels":["import"],
+   "estimate_agent_hours":2,"estimate_tokens":300000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":310000,"tokens_out":110000,"agent_minutes":168,"cost_usd":1.9}]},
+  {"id":"DEMO-2","title":"Trim cells on import","status":"done","project":"demo-api","labels":["import"],
+   "estimate_agent_hours":1,"estimate_tokens":150000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":150000,"tokens_out":60000,"agent_minutes":96}]},
+  {"id":"DEMO-3","title":"Export as CSV","status":"done","project":"demo-api","labels":["export"],
+   "estimate_agent_hours":3,"estimate_tokens":500000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":600000,"tokens_out":250000,"agent_minutes":200},
+           {"actor":"claude-code","model":"made-up-large","tokens_in":140000,"tokens_out":60000,"agent_minutes":178}]},
+  {"id":"DEMO-4","title":"Report skipped rows","status":"done","project":"demo-api","labels":["import"],
+   "estimate_agent_hours":2,"estimate_tokens":300000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":280000,"tokens_out":80000,"agent_minutes":180}]},
+  {"id":"DEMO-5","title":"Page the export","status":"done","project":"demo-api","labels":["export"],
+   "estimate_agent_hours":4,"estimate_tokens":600000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":700000,"tokens_out":260000,"agent_minutes":432}]},
+  {"id":"DEMO-6","title":"Name the import errors","status":"done","project":"demo-api","labels":["import"],
+   "estimate_agent_hours":1,"estimate_tokens":150000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":120000,"tokens_out":40000,"agent_minutes":66}]},
+  {"id":"DEMO-8","title":"Accept semicolons on import","status":"done","project":"demo-api","labels":["import"],
+   "estimate_agent_hours":2,"estimate_tokens":300000,
+   "runs":[{"actor":"claude-code","model":"made-up-large","tokens_in":420000,"tokens_out":150000,"agent_minutes":264}]},
+  {"id":"DEMO-10","title":"Sort the export by date","status":"done","project":"demo-api","labels":["export"],
+   "estimate_agent_hours":1,"estimate_tokens":200000,
+   "runs":[{"actor":"codex","model":"made-up-code","tokens_in":150000,"tokens_out":30000,"agent_minutes":50}]},
+  {"id":"DEMO-11","title":"Quote commas on export","status":"done","project":"demo-api","labels":["export"],
+   "estimate_agent_hours":2,
+   "runs":[{"actor":"codex","model":"made-up-code","agent_minutes":150}]},
+  {"id":"TIDE-1","title":"Draw the tide curve","status":"done","project":"tide-times","labels":["ui"],
+   "runs":[{"actor":"qwen-code","model":"made-up-local","tokens_in":90000,"tokens_out":20000,"agent_minutes":75}]}
+]
+JSON
+  exit 0
+  ;;
+esac
+if [ "${1:-}" = "briefing" ]; then
+  if [ "${FAKE_KRANG_BRIEFING:-}" = "fail" ]; then
+    echo "not_found: no work directory at /Users/demo/.krang/work; run krang work init" >&2
+    exit 1
+  fi
+  cat <<'TEXT'
+The import fix is the one thing to land today. The streaming writer can wait
+for it, and the upload retry waits on the writer.
+
+One result is ready for you to read: the notes on the import format. It is
+short, and accepting it frees the next piece of work.
+
+Nothing is due this week outside the demo. Keep the afternoon clear for the
+tide screen if the morning goes well.
+
+- Land the blank date fix
+- Read the import format notes
+- Decide on the column diff idea
+TEXT
+  exit 0
+fi
+issues() {
+  cat <<'JSON'
+  {"id":"DEMO-12","title":"Keep rows with a blank date on import","status":"todo","project":"demo-api",
+   "created":"2026-02-20T09:00:00.000Z","updated":"2026-02-27T16:30:00.000Z",
+   "priority":"high","sensitivity":"normal","approved":true,
+   "labels":["import"],"estimate_agent_hours":2,"estimate_tokens":300000,"appetite_days":1,
+   "description":"The CSV import drops every row whose date is blank. Keep the row and leave its date empty.",
+   "acceptance_criteria":["A row with a blank date is imported","The import report counts it as kept"]},
+  {"id":"DEMO-9","title":"Move the export to a streaming writer","status":"in_progress","project":"demo-api",
+   "created":"2026-02-16T09:00:00.000Z","updated":"2026-03-01T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true,"claimed_by":"codex"},
+  {"id":"DEMO-7","title":"Document the import format","status":"in_review","project":"demo-api",
+   "created":"2026-02-10T09:00:00.000Z","updated":"2026-03-01T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":true,"claimed_by":"claude-code",
+   "prs":["https://example.org/demo-api/pull/31"],
+   "log":[{"kind":"evidence","text":"pnpm test: 48 passed"},{"kind":"handoff","text":"Check the wording of the date section."}]},
+  {"id":"DEMO-14","title":"Reconcile the March payroll export","status":"todo","project":"demo-api",
+   "created":"2026-02-26T09:00:00.000Z","updated":"2026-02-26T16:30:00.000Z",
+   "priority":"urgent","sensitivity":"sensitive","approved":true,"labels":["export"]},
+  {"id":"DEMO-15","title":"Retry the upload on a timeout","status":"todo","project":"demo-api",
+   "created":"2026-02-18T09:00:00.000Z","updated":"2026-02-24T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true,"blocked_by":["DEMO-9"]},
+  {"id":"DEMO-16","title":"Try a column-level diff view","status":"backlog","project":"demo-api",
+   "created":"2025-11-12T09:00:00.000Z","updated":"2025-11-20T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":false},
+  {"id":"TIDE-3","title":"Show the next low tide on the home screen","status":"todo","project":"tide-times",
+   "created":"2026-02-02T09:00:00.000Z","updated":"2026-02-12T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true,"labels":["ui"],"estimate_agent_hours":1}
+JSON
+  [ "${FAKE_KRANG_LIST:-}" = "long" ] || return 0
+  cat <<'JSON'
+,
+  {"id":"DEMO-17","title":"Name the columns in the export report","status":"in_review","project":"demo-api",
+   "created":"2026-02-20T09:00:00.000Z","updated":"2026-03-01T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true,"claimed_by":"claude-code"},
+  {"id":"TIDE-8","title":"Check the spring tide heights","status":"in_review","project":"tide-times",
+   "created":"2026-02-21T09:00:00.000Z","updated":"2026-02-28T16:30:00.000Z",
+   "priority":"high","sensitivity":"normal","approved":true,"claimed_by":"qwen-code"},
+  {"id":"LEDGER-4","title":"Letter to the accountant about March","status":"backlog","project":"ledger-app",
+   "created":"2026-02-25T09:00:00.000Z","updated":"2026-02-25T16:30:00.000Z",
+   "priority":"high","sensitivity":"sensitive","approved":false},
+  {"id":"TIDE-9","title":"Say when the gauge is silent","status":"backlog","project":"tide-times",
+   "created":"2026-02-22T09:00:00.000Z","updated":"2026-02-22T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":false},
+  {"id":"DEMO-3","title":"Import from a spreadsheet link","status":"backlog","project":"demo-api",
+   "created":"2025-09-04T09:00:00.000Z","updated":"2025-09-18T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":false},
+  {"id":"DEMO-5","title":"Warn before a large export","status":"backlog","project":"demo-api",
+   "created":"2025-10-02T09:00:00.000Z","updated":"2025-10-09T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":false},
+  {"id":"DEMO-6","title":"Try the old parser on new files","status":"backlog","project":"demo-api",
+   "created":"2025-08-11T09:00:00.000Z","updated":"2025-08-11T16:30:00.000Z",
+   "priority":"none","sensitivity":"normal","approved":false},
+  {"id":"TIDE-1","title":"Pick colours for the tide curve","status":"backlog","project":"tide-times",
+   "created":"2025-10-20T09:00:00.000Z","updated":"2025-11-02T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":false},
+  {"id":"TIDE-2","title":"Print a tide table on one page","status":"backlog","project":"tide-times",
+   "created":"2025-09-28T09:00:00.000Z","updated":"2025-12-01T16:30:00.000Z",
+   "priority":"none","sensitivity":"normal","approved":false},
+  {"id":"HARBOUR-1","title":"List the boats due today","status":"backlog","project":"harbour-log",
+   "created":"2025-11-15T09:00:00.000Z","updated":"2025-12-14T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":false},
+  {"id":"HARBOUR-2","title":"Keep the readings for a year","status":"todo","project":"harbour-log",
+   "created":"2025-12-01T09:00:00.000Z","updated":"2026-01-08T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true},
+  {"id":"HARBOUR-5","title":"Sort the log by berth","status":"todo","project":"harbour-log",
+   "created":"2026-02-11T09:00:00.000Z","updated":"2026-02-19T16:30:00.000Z",
+   "priority":"low","sensitivity":"normal","approved":true},
+  {"id":"TIDE-6","title":"Round the heights to one place","status":"todo","project":"tide-times",
+   "created":"2026-02-14T09:00:00.000Z","updated":"2026-02-26T16:30:00.000Z",
+   "priority":"high","sensitivity":"normal","approved":true},
+  {"id":"DEMO-18","title":"Read the date format from the file","status":"in_progress","project":"demo-api",
+   "created":"2026-02-23T09:00:00.000Z","updated":"2026-03-02T16:30:00.000Z",
+   "priority":"high","sensitivity":"normal","approved":true,"claimed_by":"claude-code"},
+  {"id":"TIDE-7","title":"Draw the curve behind the hours","status":"todo","project":"tide-times",
+   "created":"2026-02-14T09:00:00.000Z","updated":"2026-02-20T16:30:00.000Z",
+   "priority":"medium","sensitivity":"normal","approved":true,"blocked_by":["TIDE-6"]}
+JSON
+}
+# Each issue starts a line with `  {"id":` and has its status on that line.
+kept="${FAKE_KRANG_DIR:+$FAKE_KRANG_DIR/issues.json}"
+if [ -n "$kept" ] && [ ! -f "$kept" ]; then
+  # Moved into place whole: two of these may start at once.
+  mkdir -p "$FAKE_KRANG_DIR"
+  issues | sed -e '/^,$/d' -e 's/},$/}/' > "$kept.first.$$" && mv "$kept.first.$$" "$kept"
+fi
+if [ "${1:-} ${2:-}" = "issue set" ]; then
+  id=${3:-} status=${5:-}
+  if [ -z "$kept" ]; then
+    echo "read_only: set FAKE_KRANG_DIR to change the made-up issues" >&2
+    exit 1
+  fi
+  title=$(sed -n "s/^  {\"id\":\"$id\",\"title\":\"\([^\"]*\)\".*/\1/p" "$kept")
+  if [ "$#" -ne 5 ] || [ "$4" != "--status" ] || [ -z "$title" ]; then
+    echo "not_found: no issue $id" >&2
+    exit 1
+  fi
+  if [ "${FAKE_KRANG_SET:-}" = "fail" ]; then
+    echo "conflict: $id $title was changed elsewhere" >&2
+    exit 1
+  fi
+  awk -v id="$id" -v status="$status" '
+    /^  \{"id":/ {
+      mine = index($0, "{\"id\":\"" id "\",") > 0
+      if (mine) {
+        ends = $0 ~ /"status":"in_(progress|review)"/
+        sub(/"status":"[a-z_]*"/, "\"status\":\"" status "\"")
+      }
+    }
+    mine && ends { sub(/,"claimed_by":"[^"]*"/, "") }
+    { print }
+  ' "$kept" > "$kept.next.$$" && mv "$kept.next.$$" "$kept"
+  echo "$id $status"
+  exit 0
+fi
+echo "["
+if [ -n "$kept" ]; then
+  # The open ones, with the commas between them put back.
+  awk '
+    /^  \{"id":/ {
+      shown = $0 !~ /"status":"(done|cancelled)"/
+      if (shown && some) print ","
+      if (shown) some = 1
+    }
+    shown { print }
+  ' "$kept"
+else
+  issues
+fi
+echo "]"

@@ -1,7 +1,0 @@
-{
-  "extends": "@krang-desktop/tsconfig-config/base",
-  "compilerOptions": {
-    "types": ["node"]
-  },
-  "include": ["src", "tsdown.config.ts"]
-}

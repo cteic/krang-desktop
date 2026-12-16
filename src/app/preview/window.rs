@@ -1,0 +1,179 @@
+//! What the window does for a preview pane: run its live picture while it
+//! can be seen, and open a web pane or a chat beside it.
+
+use std::path::{Path, PathBuf};
+
+use iced::{Subscription, Task};
+
+use crate::chat::{Agent, Mode, attach};
+use crate::preview::picture::{self, Picture};
+use crate::preview::watch;
+use crate::shell::layout::{self, PaneKind, PaneSpec};
+
+use super::super::{App, Body, Message, NewPane};
+use super::{PreviewMessage, PreviewPane};
+
+/// Keeps the picture on show for a chat, and returns how the message
+/// mentions it. It has a folder to itself, because an agent may be let
+/// into the whole folder an attached file is in.
+fn keep(state_dir: &Path, picture: &Picture) -> Result<String, String> {
+    let name = format!("{}/screen-{:016x}", attach::ATTACHMENTS_DIR, picture.name());
+    let folder = state_dir.join(&name);
+    picture.save(&folder.join("screen.png"))?;
+    Ok(format!("{name}/screen.png"))
+}
+
+/// What the chat opens with, for the person to finish and send.
+fn draft(mention: &str, device: &str) -> String {
+    format!("@{mention}\nThis is the app on {device}. ")
+}
+
+impl App {
+    /// Reads the shown project's `package.json` once, when it comes on show.
+    pub(in crate::app) fn note_native(&mut self) {
+        let place = self.place();
+        if self.native.as_ref().map(|(path, _)| path.as_str()) == place {
+            return;
+        }
+        self.native = place.map(|path| {
+            let native = crate::preview::project::of(&layout::expand_home(path)).is_some();
+            (path.to_string(), native)
+        });
+    }
+
+    /// Whether the project on show is an Expo or a React Native one.
+    pub(in crate::app) fn is_native(&self) -> bool {
+        self.native.as_ref().is_some_and(|(_, native)| *native)
+    }
+
+    /// Goes to the project's preview, or opens one beside the pane in use.
+    pub(in crate::app) fn show_preview(&mut self) -> Task<Message> {
+        let place = self.place().map(String::from);
+        let open = self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let mut ids = tab.grid.iter().map(|(_, id)| *id);
+            let shown = |id: &u64| {
+                matches!(
+                    self.panes.get(id).map(|pane| &pane.body),
+                    Some(Body::Preview(_))
+                )
+            };
+            let id = ids.find(shown).filter(|_| tab.project == place)?;
+            Some((index, id))
+        });
+        let Some((index, id)) = open else {
+            return self.split(NewPane::Preview, false);
+        };
+        self.active = index;
+        Task::batch([self.focus_id(id), self.show_tab()])
+    }
+
+    fn preview_pane(&mut self, id: u64) -> Option<&mut PreviewPane> {
+        match self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+            Some(Body::Preview(preview)) => Some(preview),
+            _ => None,
+        }
+    }
+
+    fn preview_dir(&self) -> PathBuf {
+        self.state_dir.clone().unwrap_or_else(std::env::temp_dir)
+    }
+
+    /// A new preview pane. The first one clears away any picture a run that
+    /// was cut off left behind.
+    pub(in crate::app) fn new_preview(
+        &self,
+        id: u64,
+        directory: Option<String>,
+    ) -> (Body, Task<Message>) {
+        let open = |pane: &super::super::Pane| matches!(pane.body, Body::Preview(_));
+        if !self.panes.values().any(open) {
+            picture::sweep(&self.preview_dir());
+        }
+        let (pane, task) = PreviewPane::new(id, directory);
+        (Body::Preview(Box::new(pane)), task)
+    }
+
+    /// The live picture of each preview pane that can be seen now. Leaving
+    /// one out of this list is what stops it.
+    pub(in crate::app) fn previews(&self) -> Subscription<Message> {
+        let dir = self.preview_dir();
+        Subscription::batch(self.panes.iter().filter_map(|(id, pane)| {
+            let Body::Preview(preview) = &pane.body else {
+                return None;
+            };
+            let seen = self.is_visible(*id) && !self.breaks.blocking();
+            let watch = preview
+                .watch(*id, self.window_focused, &dir)
+                .filter(|_| seen)?;
+            let from = (*id, watch.device.id.clone());
+            Some(Subscription::run_with(watch, watch::stream).with(from).map(
+                |((id, device), seen)| Message::Preview(id, PreviewMessage::Seen(device, seen)),
+            ))
+        }))
+    }
+
+    pub(in crate::app) fn preview(&mut self, id: u64, message: PreviewMessage) -> Task<Message> {
+        let dir = self.preview_dir();
+        let Some(pane) = self.preview_pane(id) else {
+            return Task::none();
+        };
+        match message {
+            PreviewMessage::Web => {
+                let Some(url) = pane.web_address() else {
+                    return Task::none();
+                };
+                let spec = PaneSpec {
+                    title: None,
+                    kind: PaneKind::Web { url },
+                };
+                self.split_beside(id, spec, false, true)
+            }
+            PreviewMessage::Ask(agent) => {
+                let Some(picture) = pane.picture().cloned() else {
+                    return Task::none();
+                };
+                let kept = move || keep(&dir, &picture);
+                Task::perform(
+                    async move {
+                        let kept = tokio::task::spawn_blocking(kept).await;
+                        kept.unwrap_or_else(|error| Err(error.to_string()))
+                    },
+                    move |kept| Message::Preview(id, PreviewMessage::Kept(agent, kept)),
+                )
+            }
+            PreviewMessage::Kept(_, Err(why)) => {
+                self.say(format!("The picture was not attached: {why}"))
+            }
+            PreviewMessage::Kept(agent, Ok(mention)) => {
+                let (device, folder) = (pane.context(), pane.folder());
+                self.ask_about(id, agent, draft(&mention, &device), folder)
+            }
+            message => pane.update(id, message),
+        }
+    }
+
+    /// Opens a read-only chat beside the pane with the words typed in and
+    /// not sent.
+    fn ask_about(
+        &mut self,
+        id: u64,
+        agent: Agent,
+        draft: String,
+        folder: Option<PathBuf>,
+    ) -> Task<Message> {
+        let spec = PaneSpec {
+            title: None,
+            kind: PaneKind::Chat {
+                agent,
+                directory: self.chat_folder(folder),
+                mode: Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+                local_only: Some(false),
+                draft,
+            },
+        };
+        self.split_beside(id, spec, false, true)
+    }
+}

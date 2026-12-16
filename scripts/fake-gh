@@ -1,0 +1,134 @@
+#!/bin/sh
+# A stand-in for `gh api graphql`, for showing the reviews pane without
+# GitHub. Every repository, pull request, check and review thread here is
+# made up. Point the app at it:
+#
+#   KRANG_GH_BIN=scripts/fake-gh
+#
+# It answers what the app asks: a page of a repository's open pull requests,
+# named by `-f owner=`, `-f name=` and `-f after=`; one pull request, with
+# `-F number=` as well; the diff of pull request 41 and a whole file of it;
+# and the one write the app has, a review. A review goes nowhere: the body is
+# added to the file KRANG_FAKE_GH_LOG names, when it names one. A repository
+# it does not know fails as a missing one does on GitHub.
+data=$(dirname "$0")/fake-gh-data
+owner="" name="" after="" number=""
+refuse() { echo "gh: $1" >&2; exit 1; }
+if [ "${1:-} ${2:-}" = "api -H" ]; then
+  # A commit's name is its pull request's number, in 40 digits.
+  case "$4" in
+    repos/cteic/demo-api/compare/*...0000000000000000000000000000000000000041) cat "$data/41.diff" ;;
+    repos/cteic/demo-api/contents/src/import/rows.rs*) cat "$data/rows.rs" ;;
+    *) refuse "Not Found (HTTP 404)" ;;
+  esac
+  exit 0
+fi
+if [ "${1:-} ${2:-} ${3:-}" = "api --method POST" ]; then
+  [ "$5 $6" = "--input -" ] || { echo "fake-gh: the body must come on standard input" >&2; exit 2; }
+  body=$(cat)
+  number=${4#repos/cteic/demo-api/pulls/} number=${number%/reviews}
+  [ -z "${KRANG_FAKE_GH_LOG:-}" ] || printf '%s %s\n' "$4" "$body" >> "$KRANG_FAKE_GH_LOG"
+  case "$number:$body" in
+    46:*) echo '{"message":"Unprocessable Entity","errors":["Line could not be resolved"]}'; refuse "Unprocessable Entity (HTTP 422)" ;;
+    *) echo "{\"id\":1,\"html_url\":\"https://github.com/cteic/demo-api/pull/$number#pullrequestreview-1\"}" ;;
+  esac
+  exit 0
+fi
+[ "${1:-} ${2:-}" = "api graphql" ] || { echo "fake-gh: '$*' is not answered" >&2; exit 2; }
+for argument in "$@"; do
+  case "$argument" in
+    owner=*) owner=${argument#owner=} ;;
+    name=*) name=${argument#name=} ;;
+    after=*) after=${argument#after=} ;;
+    number=*) number=${argument#number=} ;;
+    query=*mutation*) echo "fake-gh: the app must never send a mutation" >&2; exit 2 ;;
+  esac
+done
+
+if [ -n "$number" ]; then
+  # One pull request, as it is now: 42 has a newer commit than the list
+  # says, 44 is closed, and 45 and 46 were opened by someone else.
+  head=$number author=demo-owner state=OPEN
+  case $number in 42) head=99 ;; 44) state=CLOSED ;; 45|46) author=demo-helper ;; esac
+  printf '{"data":{"viewer":{"login":"demo-owner"},"repository":{"pullRequest":{"title":"Pull request %s","url":"https://github.com/%s/pull/%s","state":"%s","author":{"login":"%s"},"headRefOid":"%040d"}}}}\n' \
+    "$number" "$owner/$name" "$number" "$state" "$author" "$head"
+  exit 0
+fi
+
+# pull <number> <title> <draft> <base> <head> <added> <deleted> <mergeable>
+#      <merge state> <decision> <committed> <checks> <reviews> <threads>
+pull() {
+  author=demo-owner files=3 body=""
+  case $1 in 45|46) author=demo-helper ;; esac
+  [ "$owner/$1" != cteic/41 ] || { files=8 body="A row with a blank start or end date was skipped. It is now kept.\n\n- Dates in a row may be blank\n- The report and the export show a dash\n- Checked by hand with **three** real files"; }
+  cat <<JSON
+{"number":$1,"title":"$2","body":"$body","author":{"login":"$author"},"changedFiles":$files,
+ "headRefOid":"$(printf %040d "$1")","baseRefOid":"$(printf %040d 0)","url":"https://github.com/$owner/$name/pull/$1","isDraft":$3,
+ "baseRefName":"$4","headRefName":"$5","additions":$6,"deletions":$7,"mergeable":"$8",
+ "mergeStateStatus":"$9","reviewDecision":${10},"updatedAt":"${11}",
+ "commits":{"nodes":[{"commit":{"committedDate":"${11}","statusCheckRollup":{"contexts":{"nodes":[${12}]}}}}]},
+ "reviews":{"nodes":[${13}]},
+ "reviewThreads":{"totalCount":0,"nodes":[${14}]}}
+JSON
+}
+run() { printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":%s}' "$1" "$2" "$3"; }
+passed() { run "$1" COMPLETED '"SUCCESS"'; }
+failed() { run "$1" COMPLETED '"FAILURE"'; }
+running() { run "$1" IN_PROGRESS null; }
+review() { printf '{"author":{"login":"%s"},"submittedAt":"%s"}' "$1" "$2"; }
+# thread <resolved> <path> <line> <login> <body>
+thread() {
+  printf '{"isResolved":%s,"path":"%s","line":%s,"comments":{"nodes":[{"author":{"login":"%s"},"body":"%s"}]}}' "$@"
+}
+page() {
+  printf '{"data":{"viewer":{"login":"demo-owner"},"repository":{"pullRequests":{"totalCount":%s,"pageInfo":{"hasNextPage":%s,"endCursor":%s},"nodes":[' "$1" "$2" "$3"
+}
+green="$(passed build),$(passed lint),$(passed 'unit tests')"
+rabbit=coderabbitai
+
+case "$owner/$name:$after" in
+  cteic/demo-api:)
+    page 6 true '"page-2"'
+    pull 41 "Keep rows with a blank date on import" false trunk fix/blank-dates 64 16 MERGEABLE CLEAN \
+      '"CHANGES_REQUESTED"' 2026-03-01T16:10:00Z "$green" \
+      "$(review $rabbit 2026-03-01T16:30:00Z),$(review demo-reviewer 2026-03-01T18:00:00Z)" \
+      "$(thread false src/import/rows.rs 76 $rabbit '_Potential issue_ | _Major_\n\n**A blank date still reaches the range check.** Return before it.'),\
+$(thread false src/import/rows.rs 146 $rabbit '_Suggestion_\n\nName the two date formats once and use the names in both places.'),\
+$(thread false src/import/report.rs 23 $rabbit '_Nitpick_\n\nThe report says kept for a row that was skipped.'),\
+$(thread true src/import/rows.rs 12 $rabbit '_Nitpick_\n\nThis import is unused.'),\
+$(thread false docs/import-format.md 23 demo-reviewer 'Say what happens to a row with a blank date here too.')"
+    echo ,
+    pull 42 "Count kept rows in the import report" true fix/blank-dates feat/import-report 140 22 MERGEABLE UNSTABLE \
+      null 2026-03-01T17:05:00Z "$(passed build),$(failed lint),$(failed 'unit tests')" "" ""
+    echo ,
+    pull 43 "Move the export to a streaming writer" true feat/import-report feat/stream-export 540 72 MERGEABLE UNSTABLE \
+      null 2026-03-01T19:40:00Z "$(passed build),$(passed lint),$(running 'unit tests')" "" ""
+    echo ,
+    pull 44 "Retry the upload on a timeout" true feat/stream-export feat/upload-retry 88 9 MERGEABLE BEHIND \
+      null 2026-03-01T20:15:00Z "$green" "" ""
+    echo ']}}}}' ;;
+  cteic/demo-api:page-2)
+    page 6 false null
+    pull 45 "Document the import format" false trunk docs/import-format 61 0 MERGEABLE CLEAN \
+      '"REVIEW_REQUIRED"' 2026-03-02T07:50:00Z "$green" "" ""
+    echo ,
+    pull 46 "Show a column-level diff" false trunk feat/column-diff 210 35 CONFLICTING DIRTY \
+      '"REVIEW_REQUIRED"' 2026-03-02T08:20:00Z "$green" "$(review $rabbit 2026-03-01T11:00:00Z)" \
+      "$(thread true src/diff/columns.rs 19 $rabbit '_Suggestion_\n\nCompare the trimmed values.')"
+    echo ']}}}}' ;;
+  pete-watters/tide-times:)
+    page 2 false null
+    pull 7 "Show the next low tide on the home screen" false main feat/next-low-tide 74 8 MERGEABLE CLEAN \
+      '"APPROVED"' 2026-02-28T10:00:00Z "$(passed build),$(passed test)" "$(review demo-reviewer 2026-02-28T12:00:00Z)" ""
+    echo ,
+    pull 8 "Cache the tide table for a day" true main feat/cache-tides 33 4 MERGEABLE CLEAN \
+      null 2026-03-01T09:00:00Z "" "" ""
+    echo ']}}}}' ;;
+  cteic/*|pete-watters/*)
+    echo '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository with the name '"'$owner/$name'"'."}]}'
+    echo "gh: Could not resolve to a Repository with the name '$owner/$name'." >&2
+    exit 1 ;;
+  *)
+    echo "fake-gh: $owner/$name is outside the two namespaces: the app must not ask" >&2
+    exit 3 ;;
+esac

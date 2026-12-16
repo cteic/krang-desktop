@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Writes made-up session records of other coding apps, for pictures only.
+
+    scripts/fake-records <home> [now]
+
+Every number here is invented, and no word of a message is in it. The same
+arguments write the same files: 30 days of turns in the shapes Claude Code,
+Codex, Qwen Code and Antigravity keep under a home folder. `now` is seconds
+since 1970 and defaults to noon UTC on 15 December 2026, as in fake-ledger.
+"""
+import json
+import os
+import sys
+import time
+
+NOW = 1797336000
+DAY = 86400
+
+
+def stamp(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at))
+
+
+def write(home, path, lines):
+    path = os.path.join(home, path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        for line in lines:
+            file.write(json.dumps(line, separators=(",", ":")) + "\n")
+
+
+def claude(session, app, at, turns, size):
+    for turn in range(turns):
+        yield {"type": "user", "promptId": f"{session}-p{turn}", "sessionId": session}
+        for reply in range(3):
+            usage = {"input_tokens": 12 + turn, "cache_read_input_tokens": size * 30 + reply * 900,
+                     "cache_creation_input_tokens": size * 2, "output_tokens": size // 4 + turn * 31}
+            yield {"type": "assistant", "timestamp": stamp(at + turn * 600 + reply * 60),
+                   "sessionId": session, "entrypoint": app,
+                   "message": {"id": f"{session}-m{turn}-{reply}", "usage": usage}}
+
+
+def codex(session, at, turns, size, used, now):
+    yield {"type": "session_meta", "payload": {"id": session, "session_id": session,
+                                               "originator": "Codex Desktop", "source": "vscode"}}
+    total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0}
+    for turn in range(turns):
+        yield {"type": "event_msg", "payload": {"type": "task_started", "turn_id": f"{session}-u{turn}"}}
+        last = {"input_tokens": size * 9, "cached_input_tokens": size * 7, "output_tokens": size // 5}
+        total = {key: total[key] + last[key] for key in total}
+        limits = {"limit_id": "codex", "secondary": None, "primary": {
+            "used_percent": used, "window_minutes": 10080, "resets_at": now + 3 * DAY}}
+        yield {"type": "event_msg", "timestamp": stamp(at + turn * 900), "payload": {
+            "type": "token_count", "rate_limits": limits,
+            "info": {"total_token_usage": total, "last_token_usage": last}}}
+
+
+def qwen(session, at, turns, size):
+    for turn in range(turns):
+        yield {"type": "user", "promptId": f"{session}-p{turn}", "sessionId": session}
+        usage = {"promptTokenCount": size * 4, "cachedContentTokenCount": 0, "candidatesTokenCount": size // 6}
+        yield {"type": "assistant", "uuid": f"{session}-a{turn}", "sessionId": session,
+               "timestamp": stamp(at + turn * 300), "usageMetadata": usage}
+
+
+def antigravity(at, turns, size):
+    for turn in range(turns):
+        yield {"step_index": turn * 2, "type": "USER_INPUT", "created_at": stamp(at + turn * 700)}
+        yield {"step_index": turn * 2 + 1, "type": "GENERIC", "created_at": stamp(at + turn * 700 + 40),
+               "input_tokens": size * 2, "cache_read_tokens": size * 11, "output_tokens": size // 7}
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    home = sys.argv[1]
+    now = int(sys.argv[2]) if len(sys.argv) > 2 else NOW
+    for ago in range(30):
+        at = now - ago * DAY - 3 * 3600
+        size = 900 + (ago * 7919) % 2300
+        if (ago + 5) % 7 < 2:
+            continue
+        write(home, f".claude/projects/demo/desk-{ago}.jsonl",
+              claude(f"desk-{ago}", "claude-desktop", at, 4 + ago % 5, size))
+        if ago % 2 == 0:
+            write(home, f".claude/projects/demo/term-{ago}.jsonl",
+                  claude(f"term-{ago}", "cli", at + 1800, 2 + ago % 3, size // 2))
+        if ago % 3 != 2:
+            write(home, f".codex/sessions/demo/codex-{ago}.jsonl",
+                  codex(f"codex-{ago}", at, 2 + ago % 4, size, 37.0, now))
+        if ago % 4 == 0:
+            write(home, f".qwen/projects/demo/chats/qwen-{ago}.jsonl", qwen(f"qwen-{ago}", at, 3, size // 2))
+        if ago % 3 == 0:
+            logs = f".gemini/antigravity/brain/agy-{ago}/.system_generated/logs"
+            write(home, f"{logs}/transcript.jsonl", antigravity(at, 2 + ago % 2, size))
+
+
+main()
