@@ -156,9 +156,9 @@ mod tests {
         assert_eq!(said(1)[0], ("let", Part::Keyword, false));
         assert!(said(1).contains(&("kept", Part::Plain, true)));
         assert!(said(2).contains(&("total", Part::Plain, true)));
-        for at in 0..4 {
+        for (at, line) in sheet.lines.iter().enumerate().take(4) {
             let whole: String = said(at).iter().map(|piece| piece.0).collect();
-            assert_eq!(whole, sheet.lines[at].text);
+            assert_eq!(whole, line.text);
         }
     }
 
