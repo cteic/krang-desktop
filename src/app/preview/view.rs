@@ -2,10 +2,11 @@
 //! done with this device and this project.
 
 use iced::widget::{
-    Column, button, column, container, image, responsive, row, scrollable, stack, text,
+    Column, button, column, container, image, responsive, row, scrollable, stack, text, text_input,
 };
 use iced::{ContentFit, Element, Length, Padding};
 
+use crate::preview::touch::{self, Act, Key};
 use crate::preview::{Device, Platform, Power};
 use crate::style::{self, measure, size, space};
 
@@ -127,12 +128,18 @@ impl PreviewPane {
             ]
             .into();
         };
+        let mut touches = TouchArea::new(picture.screen, height);
+        if touch::works_on(device.platform) {
+            touches = touches.on_touch(move |gesture| {
+                Message::Preview(id, PreviewMessage::Act(Act::Gesture(gesture)))
+            });
+        }
         stack![
             image(picture.handle.clone())
                 .content_fit(ContentFit::Contain)
                 .width(Length::Fill)
                 .height(Length::Fill),
-            TouchArea::new(picture.screen, height),
+            touches,
         ]
         .into()
     }
@@ -207,9 +214,32 @@ impl PreviewPane {
                         "Show its window",
                         Some(Message::Preview(id, PreviewMessage::Window)),
                     )),
-                Platform::Android => section("Touch").push(quiet("The picture here is to look at.")),
+                Platform::Android => self.keys(id),
             });
         }
         side.into()
+    }
+
+    /// The emulator's keys, and a box for words.
+    fn keys(&self, id: u64) -> Column<'_, Message> {
+        let act = move |act| Message::Preview(id, PreviewMessage::Act(act));
+        let keys = [
+            ("Back", Key::Back),
+            ("Home", Key::Home),
+            ("Enter", Key::Enter),
+            ("Delete", Key::Delete),
+        ]
+        .map(|(name, key)| press(name, Some(act(Act::Key(key)))));
+        section("Touch")
+            .push(quiet("Press, drag and scroll on the picture."))
+            .push(
+                text_input("Type here, then Return", &self.typing)
+                    .size(size::LABEL)
+                    .padding(Padding::from([space::S, space::L]))
+                    .style(style::input)
+                    .on_input(move |words| Message::Preview(id, PreviewMessage::Typing(words)))
+                    .on_submit(Message::Preview(id, PreviewMessage::Type)),
+            )
+            .push(row(keys).spacing(space::S).wrap())
     }
 }

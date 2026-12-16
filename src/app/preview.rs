@@ -10,6 +10,7 @@ mod touch_area;
 mod view;
 mod window;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use tokio::sync::Notify;
 use crate::preview::devices::{self, Found};
 use crate::preview::picture::Picture;
 use crate::preview::tools::Tools;
+use crate::preview::touch::{self, Act};
 use crate::preview::watch::{Seen, Watch};
 use crate::preview::{Device, Power};
 
@@ -28,6 +30,9 @@ use super::Message;
 /// How often to look while a device starts, and for how long.
 const STARTING_LOOK: Duration = Duration::from_secs(3);
 const STARTING_LOOKS: u32 = 60;
+/// The touches that may wait for the one being sent. A person who turns the
+/// wheel faster than the device follows loses the extra turns.
+const WAITING: usize = 4;
 
 #[derive(Debug, Clone)]
 pub enum PreviewMessage {
@@ -44,6 +49,11 @@ pub enum PreviewMessage {
     Seen(String, Seen),
     /// How many points high the picture is drawn.
     Height(f32),
+    Act(Act),
+    Acted(Result<(), String>),
+    Typing(String),
+    /// Send what is in the box to the device.
+    Type,
     /// Ask the device that stopped answering again.
     Again,
     /// Bring the simulator's own window to the front.
@@ -68,6 +78,9 @@ pub struct PreviewPane {
     more: bool,
     /// The device being started, and how many more times to look for it.
     starting: Option<(Device, u32)>,
+    typing: String,
+    waiting: VecDeque<Act>,
+    sending: bool,
     /// What the last press could not do.
     problem: Option<String>,
 }
@@ -101,6 +114,9 @@ impl PreviewPane {
             poke: Arc::default(),
             more: false,
             starting: None,
+            typing: String::new(),
+            waiting: VecDeque::new(),
+            sending: false,
             problem: None,
         };
         (pane, look(id, None))
@@ -139,6 +155,7 @@ impl PreviewPane {
     fn show(&mut self, id: Option<String>) {
         if self.watched != id {
             (self.picture, self.lost, self.problem) = (None, None, None);
+            self.waiting.clear();
             self.watched = id;
         }
     }
@@ -175,6 +192,28 @@ impl PreviewPane {
             self.show(running.first().map(|up| up.id.clone()));
         }
         Task::none()
+    }
+
+    /// Sends the next waiting touch, one at a time and in order.
+    fn send(&mut self, id: u64) -> Task<Message> {
+        if self.sending {
+            return Task::none();
+        }
+        let (Some(tools), Some(device), Some(picture)) =
+            (&self.tools, self.device(), &self.picture)
+        else {
+            self.waiting.clear();
+            return Task::none();
+        };
+        let (tools, device, screen) = (tools.clone(), device.clone(), picture.screen);
+        let Some(act) = self.waiting.pop_front() else {
+            return Task::none();
+        };
+        self.sending = true;
+        Task::perform(
+            async move { touch::send(&tools, &device, &act, screen).await },
+            move |done| Message::Preview(id, PreviewMessage::Acted(done)),
+        )
     }
 
     pub fn update(&mut self, id: u64, message: PreviewMessage) -> Task<Message> {
@@ -219,6 +258,26 @@ impl PreviewPane {
                 // Two pixels a point, in steps, so dragging a divider does
                 // not start the stream again at each point.
                 self.tall = ((points / 100.0).ceil() as u32 * 200).clamp(200, 1600);
+            }
+            PreviewMessage::Act(act) => {
+                self.problem = None;
+                if self.waiting.len() < WAITING {
+                    self.waiting.push_back(act);
+                }
+                return self.send(id);
+            }
+            PreviewMessage::Acted(done) => {
+                self.sending = false;
+                self.poke.notify_one();
+                if let Err(why) = done {
+                    self.problem = Some(why);
+                }
+                return self.send(id);
+            }
+            PreviewMessage::Typing(words) => self.typing = words,
+            PreviewMessage::Type => {
+                let words = std::mem::take(&mut self.typing);
+                return self.update(id, PreviewMessage::Act(Act::Text(words)));
             }
             PreviewMessage::Again => {
                 self.lost = None;

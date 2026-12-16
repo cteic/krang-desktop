@@ -1,5 +1,6 @@
 use super::*;
 use crate::preview::Platform;
+use crate::preview::touch::{Gesture, Key};
 
 fn device(platform: Platform, id: &str, power: Power) -> Device {
     Device {
@@ -136,6 +137,54 @@ fn a_lost_picture_stops_until_the_person_asks_again() {
     );
     let _ = pane.update(1, PreviewMessage::Again);
     assert_eq!(watching(&pane).as_deref(), Some("A"));
+}
+
+#[test]
+fn touches_go_one_at_a_time_and_the_wheel_cannot_pile_them_up() {
+    let mut pane = pane(vec![device(Platform::Android, "emulator-1", Power::On)]);
+    let from = String::from("emulator-1");
+    let _ = pane.update(1, PreviewMessage::Seen(from, Seen::Picture(picture())));
+    let tap = || PreviewMessage::Act(Act::Gesture(Gesture::Tap((0.5, 0.5))));
+    for _ in 0..20 {
+        let _ = pane.update(1, tap());
+    }
+    assert!(pane.sending);
+    assert_eq!(pane.waiting.len(), WAITING);
+    let _ = pane.update(
+        1,
+        PreviewMessage::Acted(Err(String::from("device offline"))),
+    );
+    assert_eq!(pane.waiting.len(), WAITING - 1);
+    assert_eq!(pane.problem.as_deref(), Some("device offline"));
+}
+
+#[test]
+fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
+    let mut ios = pane(vec![device(Platform::Ios, "A", Power::On)]);
+    let _ = ios.update(
+        1,
+        PreviewMessage::Seen(String::from("A"), Seen::Picture(picture())),
+    );
+    let mut ui = iced_test::simulator(ios.view(1));
+    assert!(ui.find("Show its window").is_ok());
+    assert!(ui.find("Back").is_err());
+
+    let mut android = pane(vec![device(Platform::Android, "B", Power::On)]);
+    let _ = android.update(
+        1,
+        PreviewMessage::Seen(String::from("B"), Seen::Picture(picture())),
+    );
+    let mut ui = iced_test::simulator(android.view(1));
+    assert!(ui.click("Back").is_ok());
+    let sent: Vec<Message> = ui.into_messages().collect();
+    let asked = |wanted: fn(&PreviewMessage) -> bool| {
+        sent.iter()
+            .any(|sent| matches!(sent, Message::Preview(1, message) if wanted(message)))
+    };
+    assert!(asked(|sent| matches!(
+        sent,
+        PreviewMessage::Act(Act::Key(Key::Back))
+    )));
 }
 
 #[test]
