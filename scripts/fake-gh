@@ -5,11 +5,23 @@
 #
 #   KRANG_GH_BIN=scripts/fake-gh
 #
-# It answers the one request the app makes: a page of a repository's open
-# pull requests, named by `-f owner=`, `-f name=` and `-f after=`. A
-# repository it does not know fails as a missing one does on GitHub.
+# It answers what the app asks: a page of a repository's open pull requests,
+# named by `-f owner=`, `-f name=` and `-f after=`; and the diff of pull
+# request 41 and a whole file of it. A repository it does not know fails as a
+# missing one does on GitHub.
+data=$(dirname "$0")/fake-gh-data
 owner="" name="" after=""
-[ "${1:-} ${2:-}" = "api graphql" ] || { echo "fake-gh: only 'api graphql' is answered" >&2; exit 2; }
+refuse() { echo "gh: $1" >&2; exit 1; }
+if [ "${1:-} ${2:-}" = "api -H" ]; then
+  # A commit's name is its pull request's number, in 40 digits.
+  case "$4" in
+    repos/cteic/demo-api/compare/*...0000000000000000000000000000000000000041) cat "$data/41.diff" ;;
+    repos/cteic/demo-api/contents/src/import/rows.rs*) cat "$data/rows.rs" ;;
+    *) refuse "Not Found (HTTP 404)" ;;
+  esac
+  exit 0
+fi
+[ "${1:-} ${2:-}" = "api graphql" ] || { echo "fake-gh: '$*' is not answered" >&2; exit 2; }
 for argument in "$@"; do
   case "$argument" in
     owner=*) owner=${argument#owner=} ;;
