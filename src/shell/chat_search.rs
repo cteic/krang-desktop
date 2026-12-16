@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+pub mod scan;
+
 /// The fewest letters a query must have before it is searched for.
 pub const LEAST: usize = 2;
 
@@ -350,4 +352,112 @@ pub fn snippet(text: &str, query: &Query) -> Marked {
         }
     }
     marked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terms(typed: &str) -> Vec<(String, bool)> {
+        let query = Query::parse(typed).unwrap_or_default();
+        query
+            .terms
+            .into_iter()
+            .map(|t| (t.text, t.phrase))
+            .collect()
+    }
+
+    #[test]
+    fn case_accents_and_spaces_do_not_matter() {
+        assert_eq!(fold("Café CRÈME"), "cafe creme");
+        assert_eq!(fold("Łódź  na\n\tdworcu"), "lodz na dworcu");
+        // A letter written as a base and a combining accent.
+        assert_eq!(fold("Cafe\u{301}"), "cafe");
+        assert_eq!(fold("PLAIN text"), "plain text");
+        let text = "Der CAFÉ, then  the café";
+        let query = Query::parse("cafe").unwrap_or_default();
+        let marks = query.marks(text);
+        let found: Vec<&str> = marks.iter().map(|mark| &text[mark.clone()]).collect();
+        assert_eq!(found, ["CAFÉ", "café"]);
+    }
+
+    #[test]
+    fn a_folded_range_maps_back_onto_the_original() {
+        let text = "İİ x ÉCOLE\n\nnext";
+        let folded = Folded::new(text);
+        let at = folded.text.find("ecole").unwrap_or_default();
+        let back = folded.origin(text, at..at + "ecole".len());
+        assert_eq!(&text[back], "ÉCOLE");
+        // Plain text with runs of spaces and line breaks maps back too.
+        let text = "One\n\n  THE\tledger";
+        let folded = Folded::new(text);
+        assert_eq!(folded.text, "one the ledger");
+        let back = folded.origin(text, 4..14);
+        assert_eq!(&text[back], "THE\tledger");
+        let mut plain = Folded::default();
+        plain.fill_plain(text);
+        assert_eq!(plain.text, folded.text);
+    }
+
+    #[test]
+    fn words_in_any_order_quotes_for_a_phrase() {
+        assert_eq!(
+            terms("Ledger  IMPORT"),
+            [("ledger".into(), false), ("import".into(), false)]
+        );
+        assert_eq!(
+            terms("\"blank  Date\" rows"),
+            [("blank date".into(), true), ("rows".into(), false)]
+        );
+        assert_eq!(terms("“nightly run”"), [("nightly run".into(), true)]);
+        // A quoted single word is a word. A word given twice counts once.
+        assert_eq!(terms("\"rows\" rows"), [("rows".into(), false)]);
+        // One-letter words beside longer ones are left out.
+        assert_eq!(terms("a bug"), [("bug".into(), false)]);
+        // An open quote runs to the end.
+        assert_eq!(terms("\"open quote"), [("open quote".into(), true)]);
+    }
+
+    #[test]
+    fn a_short_or_empty_query_is_not_searched() {
+        assert_eq!(Query::parse("   "), Err(Unread::Empty));
+        assert_eq!(Query::parse("\"\""), Err(Unread::Empty));
+        assert_eq!(Query::parse("x"), Err(Unread::TooShort));
+        assert_eq!(Query::parse("a b"), Err(Unread::TooShort));
+        assert!(Query::parse("ok").is_ok());
+        assert!(Query::parse("é1").is_ok());
+    }
+
+    #[test]
+    fn marks_join_where_terms_overlap() {
+        let query = Query::parse("import importer").unwrap_or_default();
+        let text = "The Importer imports";
+        let marked = Marked::new(text, &query.marks(text));
+        assert_eq!(marked.marked(), ["Importer", "import"]);
+        assert_eq!(marked.plain(), text);
+        let phrase = Query::parse("\"blank date\"").unwrap_or_default();
+        let text = "rows with a BLANK\n  date are dropped, a blank is not";
+        let marked = Marked::new(text, &phrase.marks(text));
+        assert_eq!(marked.marked(), ["BLANK\n  date"]);
+    }
+
+    #[test]
+    fn a_snippet_is_one_line_around_the_first_match() {
+        let query = Query::parse("ledger").unwrap_or_default();
+        let text = format!(
+            "{}\nThe LEDGER table\nhas no index. {}",
+            "word ".repeat(30),
+            "tail ".repeat(60)
+        );
+        let line = snippet(&text, &query);
+        let plain = line.plain();
+        assert!(plain.starts_with('…') && plain.ends_with('…'), "{plain}");
+        assert!(plain.starts_with("…word "), "{plain}");
+        assert!(!plain.contains('\n') && !plain.contains("  "));
+        assert_eq!(line.marked(), ["LEDGER"]);
+        assert!(plain.chars().count() <= LINE + 2);
+        let short = snippet("Fix the ledger", &query);
+        assert_eq!(short.plain(), "Fix the ledger");
+        assert_eq!(short.parts.last(), Some(&("ledger".into(), true)));
+    }
 }

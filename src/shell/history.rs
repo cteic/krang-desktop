@@ -504,18 +504,22 @@ fn refresh(dir: &Path) -> Vec<Row> {
 /// Every saved conversation, the most recently changed first. A file that
 /// cannot be read is left out and the rest are still listed.
 pub fn list(dir: &Path) -> Vec<Entry> {
+    list_checked(dir).0
+}
+
+/// [`list`], and how many files in the folder could not be read.
+pub fn list_checked(dir: &Path) -> (Vec<Entry>, usize) {
     let _guard = lock();
-    let mut entries: Vec<Entry> = refresh(dir)
-        .into_iter()
-        .filter_map(|row| row.entry)
-        .collect();
+    let rows = refresh(dir);
+    let damaged = rows.iter().filter(|row| row.entry.is_none()).count();
+    let mut entries: Vec<Entry> = rows.into_iter().filter_map(|row| row.entry).collect();
     entries.sort_by(|a, b| {
         b.updated
             .cmp(&a.updated)
             .then(b.created.cmp(&a.created))
             .then(a.id.cmp(&b.id))
     });
-    entries
+    (entries, damaged)
 }
 
 /// The conversations of one project, given as its folder or its name.
