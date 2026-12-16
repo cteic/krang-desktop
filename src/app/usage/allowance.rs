@@ -40,6 +40,9 @@ fn unread(agent: Agent) -> &'static str {
         Agent::Claude => {
             "Claude Code prints its limits inside a turn's stream. No reading is kept yet."
         }
+        Agent::Codex => {
+            "Codex writes its limits in its own session records. No reading from the last 30 days, or the records are not read: see Outside Krang Desktop."
+        }
         _ => "This CLI prints no allowance, so none is shown.",
     }
 }
@@ -54,8 +57,22 @@ fn fact<'a>(name: &'a str, value: String, source: &'a str) -> Element<'a, Messag
     .into()
 }
 
+/// When a Codex limit resets. A reading is only as new as Codex's last
+/// turn, so one from before the reset says so.
+fn codex_reset(at: i64, clock: Clock) -> String {
+    let Ok(reset) = u64::try_from(at) else {
+        return String::from("no reset time printed");
+    };
+    let when = moment(reset, clock);
+    if reset > clock.now {
+        format!("resets {when}")
+    } else {
+        format!("reset {when}, after this reading, which no longer holds")
+    }
+}
+
 /// One limit, with every figure as the CLI printed it.
-fn meter<'a>(series: Series, meter: &'a Meter) -> Element<'a, Message> {
+fn meter<'a>(series: Series, meter: &'a Meter, clock: Clock) -> Element<'a, Message> {
     let names = [
         meter.group.as_str(),
         meter.name.as_str(),
@@ -83,7 +100,11 @@ fn meter<'a>(series: Series, meter: &'a Meter) -> Element<'a, Message> {
     if let Some(used) = meter.utilization {
         said.push(format!("utilization {used}, unit not stated by the CLI"));
     }
+    if let Some(used) = meter.used_percent {
+        said.push(format!("{used}% used"));
+    }
     match (&meter.reset_time, meter.resets_at) {
+        (None, Some(reset)) if meter.used_percent.is_some() => said.push(codex_reset(reset, clock)),
         (Some(reset), _) => said.push(format!("resets {reset}")),
         (None, Some(reset)) => said.push(format!("resetsAt {reset}, which is {}", utc(reset))),
         (None, None) => said.push(String::from("no reset time printed")),
@@ -179,13 +200,14 @@ fn card<'a>(
 
     match reading {
         Some(reading) => {
-            let read = format!(
-                "Allowance, printed by the CLI, read {}",
-                moment(reading.at, clock)
-            );
+            let source = match agent {
+                Agent::Codex => "from Codex's own session record, written",
+                _ => "printed by the CLI, read",
+            };
+            let read = format!("Allowance, {source} {}", moment(reading.at, clock));
             body = body.push(Space::new().height(space::XS)).push(meta(read));
             for limit in &reading.meters {
-                body = body.push(meter(series, limit));
+                body = body.push(meter(series, limit, clock));
             }
         }
         None => body = body.push(fact("Allowance", String::from(unread(agent)), "")),
@@ -257,8 +279,19 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_reading_from_before_its_reset_says_so() {
+        let clock = Clock {
+            now: 1_797_336_000,
+            offset: 0,
+        };
+        assert_eq!(codex_reset(1_797_339_600, clock), "resets 15 Dec 13:00");
+        let past = codex_reset(1_797_332_400, clock);
+        assert!(past.starts_with("reset 15 Dec 11:00, after this reading"));
+    }
+
+    #[test]
     fn a_cli_with_no_allowance_says_so() {
-        assert!(unread(Agent::Codex).contains("prints no allowance"));
+        assert!(unread(Agent::Codex).contains("its own session records"));
         assert!(unread(Agent::Gemini).contains("prints no allowance"));
         assert!(unread(Agent::Antigravity).contains("agy usage --json"));
         assert!(unread(Agent::Claude).contains("turn's stream"));
