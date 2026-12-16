@@ -184,7 +184,10 @@ impl ReviewsPane {
             }
             ReviewsMessage::Usage(usage) => self.usage = Some(((*usage).clone(), clock())),
             // The window does these, see `App::reviews`.
-            ReviewsMessage::Open(_) | ReviewsMessage::Copy(_) | ReviewsMessage::Start(_) => {}
+            ReviewsMessage::Open(_)
+            | ReviewsMessage::Copy(_)
+            | ReviewsMessage::Start(_)
+            | ReviewsMessage::Screen(..) => {}
         }
         Task::none()
     }

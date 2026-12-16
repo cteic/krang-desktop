@@ -85,6 +85,8 @@ pub enum ReviewsMessage {
     Stop,
     Reviewed(Selected, String, Arc<Result<Vec<rabbit::Finding>, String>>),
     Usage(Arc<Result<String, String>>),
+    /// For the screen with this number, while it is the one on show.
+    Screen(u64, screen::ScreenMessage),
 }
 
 /// One project in the pane.
