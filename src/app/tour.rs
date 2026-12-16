@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 
 use iced::advanced::mouse;
 use iced::keyboard::{Key, Modifiers, key};
-use iced::{Event, Point, Size};
+use iced::{Element, Event, Point, Size};
 
+use super::Message;
 use super::selftest::{Step, told_permit};
 pub use doors::{answer, heard, ready};
 use hand::{Label, eased, found, pressed};
@@ -33,6 +34,7 @@ mod doors;
 mod hand;
 mod pointer;
 mod script;
+mod stage;
 #[cfg(test)]
 mod tests;
 
@@ -380,4 +382,11 @@ impl Director {
             }
         }
     }
+}
+
+pub fn around<'a>(
+    window: Element<'a, Message>,
+    director: &Rc<RefCell<Director>>,
+) -> Element<'a, Message> {
+    stage::stage(window, director.clone())
 }

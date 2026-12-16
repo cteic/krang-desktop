@@ -28,7 +28,6 @@ mod shortcuts;
 mod terminal;
 mod tool;
 mod topbar;
-#[expect(dead_code, reason = "nothing plays a tour yet")]
 mod tour;
 mod usage;
 mod web;
@@ -4161,7 +4160,10 @@ impl App {
         if let Some(cover) = self.breaks.overlay(&states) {
             layers = layers.push(cover);
         }
-        layers.into()
+        match self.selftest.as_ref().and_then(selftest::SelfTest::tour) {
+            Some(director) => tour::around(layers.into(), director),
+            None => layers.into(),
+        }
     }
 }
 
