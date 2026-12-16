@@ -70,6 +70,10 @@ pub struct UsagePane {
 #[derive(Default)]
 struct Figures {
     total: Tally,
+    /// The turns billed to the person's own login, and those billed to an
+    /// API key. Their costs are never added together.
+    login: Tally,
+    keyed: Tally,
     agents: Vec<Line>,
     models: Vec<Line>,
     projects: Vec<Line>,
@@ -168,23 +172,25 @@ impl UsagePane {
 
     fn recount(&mut self) {
         let chosen = spend::within(&self.entries, self.span, self.clock);
+        let keyed = |entry: &&Entry| !entry.billing.is_login();
+        // A subscription's allowance is measured on its own turns only.
+        let login: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.billing.is_login())
+            .cloned()
+            .collect();
         // A card for each hosted agent the app knows something about.
         let known = |agent: &Agent| {
             let plan = self.plans.iter().find(|(known, _)| known == agent);
             let used = self.entries.iter().any(|entry| entry.agent == *agent);
             let read = history::latest(&self.readings, *agent).is_some();
-            (plan.is_some() || ((used || read) && !agent.runs_locally())).then(|| {
-                plans::report(
-                    *agent,
-                    plan.map(|(_, plan)| plan),
-                    &self.entries,
-                    self.clock,
-                )
-            })
+            (plan.is_some() || ((used || read) && !agent.runs_locally()))
+                .then(|| plans::report(*agent, plan.map(|(_, plan)| plan), &login, self.clock))
         };
         let reports: Vec<Report> = Agent::ALL.iter().filter_map(known).collect();
         let advice = advice::all(
-            &self.entries,
+            &login,
             &reports,
             &self.readings,
             &self.hits,
@@ -195,6 +201,8 @@ impl UsagePane {
             reports,
             advice,
             total: Tally::of(chosen.iter().copied()),
+            login: Tally::of(chosen.iter().copied().filter(|entry| !keyed(entry))),
+            keyed: Tally::of(chosen.iter().copied().filter(keyed)),
             agents: spend::by_agent(&chosen),
             models: spend::by_model(&chosen),
             projects: spend::by_project(&chosen, &self.projects),
@@ -274,10 +282,11 @@ impl UsagePane {
     fn tiles(&self) -> Element<'_, Message> {
         let figures = &self.figures;
         let total = figures.total;
-        let cost = match total.cost {
+        let login = figures.login;
+        let cost = match login.cost {
             Some(cost) => (
                 money(Some(cost)),
-                format!("printed for {} of {} turns", total.priced, total.turns),
+                format!("printed for {} of {} turns", login.priced, login.turns),
             ),
             None => (String::from("none"), String::from("no CLI printed a cost")),
         };
@@ -303,6 +312,19 @@ impl UsagePane {
             ),
         ]
         .spacing(space::M);
+        let keyed = figures.keyed;
+        let tiles = match keyed.turns {
+            0 => tiles,
+            turns => tiles.push(tile(
+                "Billed to API keys",
+                money(keyed.cost),
+                format!(
+                    "{}, {}",
+                    crate::chat::billing::KEY_LABEL,
+                    count(turns, "turn")
+                ),
+            )),
+        };
         let busiest = figures.hours.iter().take(3);
         let busiest: Vec<String> = busiest
             .map(|(hour, turns)| format!("{hour:02}:00 ({})", count(*turns, "turn")))
