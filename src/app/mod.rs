@@ -12,6 +12,8 @@ mod files;
 #[cfg(test)]
 mod keeping_tests;
 mod palette;
+#[cfg(test)]
+mod places_tests;
 mod probe;
 mod projects;
 mod rail;

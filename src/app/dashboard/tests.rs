@@ -14,7 +14,7 @@ const NOW: u64 = 1_772_442_000;
 
 pub(super) const LISTING: &str = r#"[
   {"id":"DEMO-12","title":"Keep rows with a blank date","status":"todo","project":"demo-api",
-   "priority":"high","sensitivity":"normal","approved":true,"updated_at":"2026-02-27T09:00:00.000Z"},
+   "priority":"high","sensitivity":"normal","approved":true,"updated":"2026-02-27T09:00:00.000Z"},
   {"id":"DEMO-9","title":"Stream the export","status":"in_progress","project":"demo-api",
    "priority":"medium","sensitivity":"normal","approved":true,"claimed_by":"codex"},
   {"id":"DEMO-7","title":"Document the import format","status":"in_review","project":"demo-api",
@@ -22,7 +22,7 @@ pub(super) const LISTING: &str = r#"[
   {"id":"DEMO-14","title":"Reconcile the payroll export","status":"todo","project":"demo-api",
    "priority":"urgent","sensitivity":"sensitive","approved":true},
   {"id":"DEMO-16","title":"Try a column diff view","status":"backlog","project":"demo-api",
-   "priority":"low","sensitivity":"normal","approved":false,"updated_at":"2025-11-20T09:00:00.000Z"},
+   "priority":"low","sensitivity":"normal","approved":false,"updated":"2025-11-20T09:00:00.000Z"},
   {"id":"TIDE-3","title":"Show the next low tide","status":"todo","project":"tide-times",
    "priority":"medium","sensitivity":"normal","approved":true}
 ]"#;
@@ -105,7 +105,7 @@ fn what_needs_the_owner_is_shown_first_and_a_filter_shows_the_rest() {
 
 #[test]
 fn there_is_no_stale_filter_when_the_tracker_dates_nothing() {
-    let bare = LISTING.replace("updated_at", "other");
+    let bare = LISTING.replace("updated", "other");
     let pane = pane_of(work::parse(&bare).unwrap_or_default(), None);
     assert!(shows(&pane, "Ready"));
     assert!(!shows(&pane, "Stale"));

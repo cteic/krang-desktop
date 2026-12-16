@@ -63,7 +63,7 @@ impl Age {
     /// From the dates the tracker gave. None when it gave none that reads.
     fn of(issue: &Issue, today: i64) -> Option<Self> {
         let read = |date: &Option<String>| date.as_deref().and_then(day_number);
-        let (day, changed) = match (read(&issue.updated_at), read(&issue.created_at)) {
+        let (day, changed) = match (read(&issue.updated), read(&issue.created)) {
             (Some(day), _) => (day, true),
             (None, Some(day)) => (day, false),
             (None, None) => return None,
@@ -256,13 +256,13 @@ mod tests {
 
     const LISTING: &str = r#"[
       {"id":"DEMO-1","status":"todo","project":"demo-api","priority":"low","approved":true,
-       "created_at":"2025-01-01T09:00:00.000Z","updated_at":"2026-03-01T09:00:00.000Z"},
+       "created":"2025-01-01T09:00:00.000Z","updated":"2026-03-01T09:00:00.000Z"},
       {"id":"DEMO-2","status":"todo","project":"demo-api","priority":"urgent","approved":true,
-       "created_at":"2026-01-05T09:00:00+01:00"},
+       "created":"2026-01-05T09:00:00+01:00"},
       {"id":"DEMO-3","status":"in_progress","project":"demo-api","approved":true,"claimed_by":"codex",
-       "updated_at":"last week"},
+       "updated":"last week"},
       {"id":"DEMO-4","status":"backlog","project":"tide-times","approved":false,
-       "updated_at":"2025-11-20T09:00:00.000Z"},
+       "updated":"2025-11-20T09:00:00.000Z"},
       {"id":"DEMO-5","status":"in_review","project":"demo-api","priority":"low","approved":true},
       {"id":"DEMO-6","status":"todo","priority":"high","approved":true,"blocked_by":["DEMO-3"]},
       {"id":"DEMO-7","status":"in_review","project":"demo-api","priority":"high","approved":true}

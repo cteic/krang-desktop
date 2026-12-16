@@ -146,6 +146,7 @@ impl CalendarPane {
             .spacing(space::HUGE)
             .max_width(measure::READING);
         scrollable(container(page).padding(Padding::default().right(space::XL)))
+            .direction(style::scroll_direction())
             .style(style::scrollbar)
             .width(Length::Fill)
             .height(Length::Fill)

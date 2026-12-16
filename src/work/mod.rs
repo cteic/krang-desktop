@@ -95,8 +95,8 @@ pub struct Issue {
     pub runs: Vec<Run>,
     /// When the issue was made and last changed, as the tracker wrote it.
     /// None when the listing does not say.
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
+    pub created: Option<String>,
+    pub updated: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -184,9 +184,9 @@ struct Raw {
     #[serde(default)]
     runs: Vec<RawRun>,
     #[serde(default)]
-    created_at: Option<String>,
+    created: Option<String>,
     #[serde(default)]
-    updated_at: Option<String>,
+    updated: Option<String>,
 }
 
 impl From<Raw> for Issue {
@@ -217,8 +217,8 @@ impl From<Raw> for Issue {
             estimate_tokens: raw.estimate_tokens.filter(|tokens| *tokens > 0),
             appetite_days: raw.appetite_days,
             runs: raw.runs.into_iter().map(Run::from).collect(),
-            created_at: raw.created_at,
-            updated_at: raw.updated_at,
+            created: raw.created,
+            updated: raw.updated,
         }
     }
 }

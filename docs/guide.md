@@ -650,7 +650,7 @@ second column. A narrower one has two choices at the top: **Issues**, and
 | Stale | Issues with no change for 30 days, the oldest first |
 | All | Every open issue |
 
-- Stale goes by the tracker's own `updated_at`, or `created_at` when there
+- Stale goes by the tracker's own `updated`, or `created` when there
   is no other. An issue with neither is never called stale. When no issue
   has a date, there is no Stale filter.
 - A group shows its first eight issues and a button for the rest.

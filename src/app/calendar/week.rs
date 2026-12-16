@@ -91,6 +91,7 @@ pub fn view<'a>(
     let beside = Padding::default().right(space::XL);
     let tracks = scrollable(container(tracks).padding(beside))
         .id(timeline::scroll_id(id))
+        .direction(style::scroll_direction())
         .style(style::scrollbar)
         .height(Length::Fill);
     column![container(heads).padding(beside), tracks]
