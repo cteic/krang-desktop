@@ -45,6 +45,8 @@ pub struct Prefs {
     pub outside_usage: bool,
     /// Keep an icon in the menu bar.
     pub menu_bar: bool,
+    /// How the app calls the person: banners, sounds, the Dock.
+    pub alerts: super::alerts::Choices,
 }
 
 pub const RAIL: f32 = 248.0;
@@ -62,6 +64,7 @@ impl Default for Prefs {
             show_sensitive: false,
             outside_usage: true,
             menu_bar: true,
+            alerts: super::alerts::Choices::default(),
         }
     }
 }
