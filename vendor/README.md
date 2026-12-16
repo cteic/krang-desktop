@@ -55,3 +55,16 @@ every line of a new text before the first frame: 2.67 s for a 50,000-line
 note on the test machine. With a height of zero only the first line is
 shaped, and the widget sets the real size before it draws, so only the lines
 on screen are shaped: 19.6 ms (`cargo run --release --example open_note`).
+
+## iced_graphics 0.14.0 (MIT): draw glyphs without hinting
+
+In `src/text.rs`, in `to_attributes`:
+
+```rust
+.cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
+```
+
+The bundled fonts carry grid-fitting programs, and cosmic-text runs them. At
+13 pixels on a screen with one pixel a point that made every letter taller
+and narrower than it was drawn. The flag turns it off for all text. macOS
+draws its own text without hinting.

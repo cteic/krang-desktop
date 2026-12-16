@@ -257,7 +257,11 @@ pub fn align(
 
 /// Returns the attributes of the given [`Font`].
 pub fn to_attributes(font: Font) -> cosmic_text::Attrs<'static> {
+    // Krang patch: draw glyphs as designed. With hinting on, the font's
+    // grid-fitting program makes letters taller and narrower at small sizes
+    // on a screen with one pixel a point. macOS does not hint either.
     cosmic_text::Attrs::new()
+        .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
         .family(to_family(font.family))
         .weight(to_weight(font.weight))
         .stretch(to_stretch(font.stretch))

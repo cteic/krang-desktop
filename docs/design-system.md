@@ -16,6 +16,10 @@ The files and both licence texts are in `assets/fonts`. `style::installed`
 loads them into the font database before the first frame. They add 2.0 MB to
 the release binary.
 
+Glyphs are drawn without hinting, the way macOS draws them: see
+`vendor/README.md`. With it, 13 pixel letters came out taller and narrower
+than designed on a screen with one pixel a point.
+
 Three rules follow from how the text stack (cosmic-text 0.15) picks a face:
 
 1. **Every weight asked for must be a face in the family.** A weight with no
