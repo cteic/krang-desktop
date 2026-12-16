@@ -2618,6 +2618,9 @@ impl App {
                     self.sync_web();
                     return self.focus_task();
                 }
+                if let Some(id) = self.finding_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Close));
+                }
                 return self.with_editor(|editor, _, _| {
                     editor.escape();
                     Task::none()
@@ -2702,7 +2705,12 @@ impl App {
             Action::Undo | Action::Redo => {
                 return self.with_editor(|editor, id, _| editor.undo(id, action == Action::Redo));
             }
-            Action::Find => return self.with_editor(|editor, id, _| editor.open_find(id)),
+            Action::Find => {
+                if let Some(id) = self.focused_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Open));
+                }
+                return self.with_editor(|editor, id, _| editor.open_find(id));
+            }
             Action::QuickSwitcher => {
                 let editing = self
                     .focused_id()
@@ -3146,6 +3154,9 @@ impl App {
                 };
             }
             Message::Step(by) => {
+                if let Some(id) = self.finding_chat() {
+                    return self.find_step(id, by);
+                }
                 if let Some(palette) = self.palette.as_mut() {
                     palette.step(by);
                 } else if let Some(switcher) = self.switcher.as_mut() {

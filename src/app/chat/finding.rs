@@ -16,7 +16,7 @@ use crate::chat::transcript::Item;
 use crate::shell::chat_search::{Query, Unread};
 use crate::style::{self, Icon, size, space};
 
-use super::super::Message;
+use super::super::{App, Body, Message};
 use super::{ChatMessage, ChatPane};
 
 /// What is being found in a chat, and where.
@@ -51,6 +51,10 @@ impl ChatPane {
 
     pub fn item_id(id: u64, index: usize) -> Id {
         Id::from(format!("chat-item-{id}-{index}"))
+    }
+
+    pub fn finding(&self) -> Option<&Finding> {
+        self.finding.as_ref()
     }
 
     /// Opens the find bar. `typed` replaces what is in it. `at` is the
@@ -203,6 +207,40 @@ impl ChatPane {
     }
 }
 
+impl App {
+    /// The focused pane, when it is a chat.
+    pub(in crate::app) fn focused_chat(&self) -> Option<u64> {
+        let id = self.focused_id()?;
+        let chat = matches!(
+            self.panes.get(&id).map(|pane| &pane.body),
+            Some(Body::Chat(_))
+        );
+        chat.then_some(id)
+    }
+
+    /// The focused chat, when its find bar is open.
+    pub(in crate::app) fn finding_chat(&self) -> Option<u64> {
+        let id = self.focused_chat()?;
+        match self.panes.get(&id).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) if chat.finding().is_some() => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Up or Down in a chat with its find bar open: to the match before or
+    /// the next, while the bar has the keyboard. In the message box the
+    /// keys move the cursor as before.
+    pub(in crate::app) fn find_step(&self, id: u64, by: i32) -> Task<Message> {
+        let bar = ChatPane::find_input_id(id);
+        iced::advanced::widget::operate(operation::focusable::is_focused(bar)).then(
+            move |focused| match focused {
+                true => Task::done(Message::Chat(id, ChatMessage::Find(FindMessage::Step(by)))),
+                false => Task::none(),
+            },
+        )
+    }
+}
+
 /// `text` drawn with its `marks` picked out. The match on show is marked
 /// more strongly than the others.
 pub(super) fn marked<'a>(
@@ -332,5 +370,163 @@ impl ChatPane {
             Item::Assistant { text: said, .. } => marked(said, marks, current, mode, size::PROSE),
             _ => iced::widget::Space::new().into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced_test::simulator;
+
+    use super::super::super::{App, Body, Message, Options, shortcuts::Action};
+    use super::*;
+    use crate::chat::event::AgentEvent;
+    use crate::chat::transcript::Transcript;
+    use crate::shell::layout::{PaneKind, PaneSpec, TabSpec, Tree};
+
+    /// A chat in which tides come up twelve times, then the ledger once.
+    fn transcript() -> Transcript {
+        let mut transcript = Transcript::default();
+        for (said, reply) in [("Tell me about TIDES", "They are long."); 12]
+            .into_iter()
+            .chain([("Why is the ledger slow?", "The tides of the ledger.")])
+        {
+            transcript.send(String::from(said));
+            transcript.apply(AgentEvent::Text(String::from(reply)));
+            transcript.exit(Some(0), "");
+        }
+        transcript
+    }
+
+    fn shows(app: &App, words: &str) -> bool {
+        simulator(app.view()).find(words).is_ok()
+    }
+
+    fn pane(app: &App, id: u64) -> &ChatPane {
+        match app.panes.get(&id).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) => chat,
+            _ => panic!("pane {id} is not a chat"),
+        }
+    }
+
+    #[test]
+    fn cmd_f_finds_in_the_open_chat_and_steps_through_the_matches() {
+        let dir = std::env::temp_dir().join(format!("krang-find-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (mut app, _unrun) = App::boot(Options {
+            state_dir: Some(dir.clone()),
+            ..Options::default()
+        });
+        app.persist = false;
+        let (tab, _unrun) = app.build_tab(TabSpec {
+            title: String::from("chat"),
+            named: false,
+            tree: Tree::Pane(PaneSpec {
+                title: None,
+                kind: PaneKind::Chat {
+                    agent: crate::chat::Agent::Claude,
+                    directory: Some(String::from("/tmp")),
+                    mode: crate::chat::Mode::ReadOnly,
+                    trusted: true,
+                    transcript: transcript(),
+                    model: None,
+                    local_only: Some(false),
+                    draft: String::new(),
+                },
+            }),
+            focus: Some(0),
+            maximized: false,
+            project: None,
+        });
+        app.tabs.push(tab);
+        app.active = app.tabs.len() - 1;
+        let Some(id) = app.focused_chat() else {
+            panic!("no chat has the keyboard");
+        };
+        let _ = app.update(Message::Shortcut(Action::Find));
+        assert!(pane(&app, id).finding().is_some());
+        assert!(shows(&app, "Previous") && shows(&app, "Next"));
+        let say = |find| Message::Chat(id, ChatMessage::Find(find));
+        let _ = app.update(say(FindMessage::Typed(String::from("tides"))));
+        let count = |app: &App| {
+            pane(app, id)
+                .finding()
+                .map(|f| (f.current, f.matches.len()))
+        };
+        // Thirteen messages say tides. The newest match is shown first.
+        assert_eq!(count(&app), Some((12, 13)));
+        assert!(shows(&app, "13 of 13"));
+        let _ = app.update(say(FindMessage::Step(1)));
+        assert_eq!(count(&app), Some((0, 13)));
+        let _ = app.update(say(FindMessage::Step(-1)));
+        assert_eq!(count(&app), Some((12, 13)));
+        // The words are marked where they are, whatever their case.
+        let chat = pane(&app, id);
+        let first = chat.finding().map(|f| f.matches[0].clone());
+        let Some((item, marks)) = first else {
+            panic!("no match");
+        };
+        let Some(Item::User { text }) = chat.transcript.items.get(item) else {
+            panic!("the first match is not what was said");
+        };
+        let marked: Vec<&str> = marks.iter().map(|mark| &text[mark.clone()]).collect();
+        assert_eq!(marked, ["TIDES"]);
+        // Each marked message has an id the scroll looks for.
+        assert!(
+            simulator(app.view())
+                .find(ChatPane::item_id(id, item))
+                .is_ok()
+        );
+        let _ = app.update(say(FindMessage::Typed(String::from("t"))));
+        assert!(shows(&app, "Type 2 letters or more"));
+        let _ = app.update(say(FindMessage::Typed(String::from("nowhere"))));
+        assert!(shows(&app, "Not in this chat"));
+        let _ = app.update(Message::Shortcut(Action::Escape));
+        assert!(pane(&app, id).finding().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The scroll lands with the message a little below the view's top.
+    #[test]
+    fn reveal_brings_a_message_near_the_top_of_an_anchored_transcript() {
+        use iced::advanced::Widget;
+        use iced::advanced::layout::{Layout, Limits};
+        use iced::advanced::widget::Tree as State;
+        use iced::widget::{Space, column};
+        use iced::{Size, Theme};
+
+        use super::super::super::scroll::{self, Locate};
+
+        let id = Id::new("transcript");
+        let items = (0..20).map(|n| {
+            container(Space::new().height(100.0))
+                .id(Id::from(format!("item-{n}")))
+                .into()
+        });
+        let mut widget: iced::widget::Scrollable<'static, (), Theme, ()> =
+            scroll::anchored(column(items), id.clone());
+        let mut state = State::new(&widget as &dyn Widget<(), Theme, ()>);
+        let mut run = |operation: &mut dyn Operation<()>| {
+            let limits = Limits::new(Size::ZERO, Size::new(400.0, 500.0));
+            let node = widget.layout(&mut state, &(), &limits);
+            widget.operate(&mut state, Layout::new(&node), &(), operation);
+        };
+        let mut reveal = Reveal::new(id.clone(), Id::from("item-5"));
+        run(&mut reveal);
+        let Outcome::Chain(mut scroll) = Operation::<()>::finish(&reveal) else {
+            panic!("the message was not found");
+        };
+        run(scroll.as_mut());
+        let mut locate = Locate::new(id);
+        run(&mut operation::black_box(&mut locate));
+        let place = Operation::finish(&locate);
+        // 2,000 high in a view of 500. The message starts at 500.
+        let Outcome::Some(place) = place else {
+            panic!("no place");
+        };
+        assert_eq!(place.hidden - place.below, 500.0 - ABOVE);
+        // A message that is not there scrolls nothing.
+        let mut missing = Reveal::new(Id::new("transcript"), Id::from("item-99"));
+        run(&mut missing);
+        assert!(matches!(Operation::<()>::finish(&missing), Outcome::None));
     }
 }
