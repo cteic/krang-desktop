@@ -1955,3 +1955,29 @@ look on GitHub itself.
 
 Twenty older evidence pictures showed a real user name, machine name or home
 path. Those parts are covered with a grey box. Nothing else in them changed.
+
+## 2026-12-16, evening: a page for the plugins in each agent
+
+Pete asked whether to remove every plugin he does not understand or use,
+since they cost tokens. Nothing showed what was installed where, or what it
+cost.
+
+- **What.** A Plugins page, from a quiet row under Home and the palette. A
+  row per plugin, joined across agents, with each agent's version, what it
+  adds, which tools its skills ask for, and what deserves a look: hooks, MCP
+  servers and grants with no limit. Your own plugins come first, picked by
+  `[plugins] own` in `settings.toml`. `docs/plugins.md` has the rules.
+- **Figures.** Only Claude Code gives a token figure (`claude plugin
+  details`). Every sum says it is Claude Code's. Codex, Antigravity and Qwen
+  Code say "not given". OpenCode has no list command.
+- **Actions** ask first with the exact command, then run it with a time
+  limit, show the CLI's own words when it fails, and read that agent again.
+- **Evidence.** Each CLI's list, details and help output was read on this
+  Mac. The actions ran for real only against throwaway config folders with a
+  made-up plugin: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HOME` for `agy` and
+  `qwen`. That found that `agy` and `qwen` read `--` as a name, so ids are
+  checked to start with a letter or digit instead, and that `claude plugin
+  details` exits 0 for a plugin it cannot find.
+
+Not checked: whether a plugin is used, which no CLI here says; Gemini's
+extensions; a real update that fetches a new version.
