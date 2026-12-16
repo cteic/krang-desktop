@@ -19,7 +19,7 @@ use crate::style::{self, Step, Tone, size, space};
 use super::github::MAX_ROWS;
 use super::{
     Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press,
-    project_line, quiet, starts, well,
+    project_line, quiet, read_button, starts, well,
 };
 
 /// The most lines of a diff that are drawn.
@@ -80,12 +80,16 @@ fn row_of<'a>(
     for (note, tone) in notes(branch).into_iter().chain(progress) {
         line = line.push(text(note).size(size::META).style(style::toned(tone)));
     }
-    let select = ReviewsMessage::Select(Selected::Branch(folder.to_string(), branch.name.clone()));
-    button(line)
+    let this = Selected::Branch(folder.to_string(), branch.name.clone());
+    let select = ReviewsMessage::Select(this.clone());
+    let open = button(line)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))
         .style(style::list_row(selected))
-        .on_press(Message::Reviews(id, select))
+        .on_press(Message::Reviews(id, select));
+    row![open, read_button(id, this)]
+        .spacing(space::S)
+        .align_y(iced::Alignment::Center)
         .into()
 }
 

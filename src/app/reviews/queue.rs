@@ -121,6 +121,15 @@ impl ReviewsPane {
         order.len() - read.count()
     }
 
+    /// The row that is being read.
+    pub(super) fn reading(&self) -> Option<Selected> {
+        let target = &self.screen.as_ref()?.target;
+        Some(match &target.subject {
+            Subject::Pull(slug, number) => Selected::Pull(slug.clone(), *number),
+            Subject::Branch(folder, name) => Selected::Branch(folder.clone(), name.clone()),
+        })
+    }
+
     /// All that the review screen needs to know about a row.
     pub(super) fn target(&self, row: &Selected) -> Option<Target> {
         let branch = |folder: &str, name: &str| {

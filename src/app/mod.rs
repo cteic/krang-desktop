@@ -3589,6 +3589,7 @@ impl App {
         let a_minute = std::time::Duration::from_secs(60);
         subscriptions
             .push(iced::time::every(a_minute).map(|_| Message::Bar(topbar::BarMessage::Look)));
+        subscriptions.extend(self.review_keys());
         if self.rail_state.held {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
                 use iced::mouse::{Button, Event};
@@ -4039,8 +4040,8 @@ impl App {
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
-                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Preview(preview)) => preview.view(id, &self.available),
+                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available, self.mode),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }

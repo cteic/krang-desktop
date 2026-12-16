@@ -76,13 +76,15 @@ fn pane() -> ReviewsPane {
 }
 
 fn shows(pane: &ReviewsPane, words: &str) -> bool {
-    simulator(pane.view(PANE, &AGENTS)).find(words).is_ok()
+    simulator(pane.view(PANE, &AGENTS, style::Mode::Dark))
+        .find(words)
+        .is_ok()
 }
 
 /// Clicks the text that reads `words`, gives the pane every message the
 /// click sent, and returns them.
 fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
-    let mut ui = simulator(pane.view(PANE, &AGENTS));
+    let mut ui = simulator(pane.view(PANE, &AGENTS, style::Mode::Dark));
     let clicked = ui.click(words);
     assert!(clicked.is_ok(), "nothing to click reads {words:?}");
     let sent: Vec<ReviewsMessage> = ui

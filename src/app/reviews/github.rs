@@ -14,7 +14,7 @@ use crate::style::{self, Step, Tone, measure, size, space};
 
 use super::{
     Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press, project_line,
-    quiet, starts, well,
+    quiet, read_button, starts, well,
 };
 
 /// The most rows listed for one repository. The pane says when it stops.
@@ -104,12 +104,16 @@ fn row_of<'a>(
     for (note, tone) in notes(pull).into_iter().chain(progress) {
         line = line.push(text(note).size(size::META).style(style::toned(tone)));
     }
-    let select = ReviewsMessage::Select(Selected::Pull(slug.to_string(), pull.number));
-    button(line)
+    let this = Selected::Pull(slug.to_string(), pull.number);
+    let select = ReviewsMessage::Select(this.clone());
+    let open = button(line)
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::M]))
         .style(style::list_row(selected))
-        .on_press(Message::Reviews(id, select))
+        .on_press(Message::Reviews(id, select));
+    row![open, read_button(id, this)]
+        .spacing(space::S)
+        .align_y(iced::Alignment::Center)
         .into()
 }
 

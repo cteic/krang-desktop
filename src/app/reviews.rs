@@ -1,6 +1,7 @@
 //! The reviews pane: local work that has no pull request yet, then each
-//! project's open pull requests. It reads git and `gh` and writes to
-//! neither: nothing here pushes, opens, replies, resolves or merges.
+//! project's open pull requests. It reads git and `gh`. The
+//! one thing it can write is a review that the person posts from
+//! `screen/posting.rs`: nothing pushes, opens, replies, resolves or merges.
 
 use std::sync::Arc;
 
@@ -22,11 +23,8 @@ use super::Message;
 
 mod github;
 mod local_view;
-#[allow(dead_code)]
 mod queue;
 mod read;
-// Nothing opens the screen yet.
-#[allow(dead_code, unused_imports)]
 pub(super) mod screen;
 mod update;
 mod window;
@@ -36,6 +34,7 @@ mod tests;
 
 use queue::Progress;
 use read::{read_local, read_marks};
+use screen::Screen;
 
 /// The row whose details are open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +88,10 @@ pub enum ReviewsMessage {
     Stop,
     Reviewed(Selected, String, Arc<Result<Vec<rabbit::Finding>, String>>),
     Usage(Arc<Result<String, String>>),
+    /// Read a row's diff on a screen of its own.
+    Read(Selected),
+    /// Read the next review that is not read, from the base of its stack.
+    ReadNext,
     /// For the window: ask an agent about the part of the diff on show.
     Ask(Agent),
     /// For the screen with this number, while it is the one on show.
@@ -137,6 +140,10 @@ pub struct ReviewsPane {
     pub(super) agreed: Vec<String>,
     /// Why the window refused to start a review, when it did.
     pub(super) refused: Option<String>,
+    /// The review that is being read, over the queue.
+    pub(super) screen: Option<Box<Screen>>,
+    /// How many screens were opened, which numbers the next one.
+    screens: u64,
     /// How far each review that was begun is read.
     marks: std::collections::HashMap<Subject, Progress>,
     /// Where reviews are kept between runs. None keeps nothing.
@@ -266,7 +273,10 @@ impl ReviewsPane {
         format!("{needs} need you")
     }
 
-    pub fn view(&self, id: u64, available: &[Agent]) -> Element<'_, Message> {
+    pub fn view(&self, id: u64, available: &[Agent], mode: style::Mode) -> Element<'_, Message> {
+        if let Some(screen) = &self.screen {
+            return screen.view(id, available, mode);
+        }
         let mut head = row![].spacing(space::M).align_y(iced::Alignment::Center);
         for filter in Filter::ALL {
             let count = self.pulls().filter(|pull| filter.keeps(pull)).count();
@@ -275,6 +285,19 @@ impl ReviewsPane {
                     .padding(Padding::from([space::XXS, space::L]))
                     .style(style::toggle(self.filter == filter))
                     .on_press(Message::Reviews(id, ReviewsMessage::Filter(filter))),
+            );
+        }
+        if let Some(next) = self.unread(None, 1) {
+            let left = self.left();
+            let words = match next {
+                Selected::Pull(_, number) => format!("Read #{number}, {left} left"),
+                Selected::Branch(_, name) => format!("Read {name}, {left} left"),
+            };
+            head = head.push(
+                button(label(words).style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::primary)
+                    .on_press(Message::Reviews(id, ReviewsMessage::ReadNext)),
             );
         }
         let read = match (&self.read, self.loading) {
@@ -310,6 +333,15 @@ impl ReviewsPane {
         .height(Length::Fill)
         .into()
     }
+}
+
+/// The button at a row's end that opens its diff.
+fn read_button<'a>(id: u64, row: Selected) -> Element<'a, Message> {
+    button(label("Read").style(style::inherit))
+        .padding(Padding::from([space::XXS, space::L]))
+        .style(style::secondary)
+        .on_press(Message::Reviews(id, ReviewsMessage::Read(row)))
+        .into()
 }
 
 /// A section's heading.
