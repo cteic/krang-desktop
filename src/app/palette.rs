@@ -40,7 +40,7 @@ pub enum Command {
     Show(Pinned),
 }
 
-pub const COMMANDS: [(Command, &str); 46] = [
+pub const COMMANDS: [(Command, &str); 47] = [
     (Command::NewChat, "New chat"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
@@ -48,6 +48,7 @@ pub const COMMANDS: [(Command, &str); 46] = [
     (Command::Show(Pinned::Usage), "Go to usage"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
+    (Command::Show(Pinned::Settings), "Open the settings"),
     (
         Command::NewTab(NewPane::Terminal),
         "New tab with a terminal",

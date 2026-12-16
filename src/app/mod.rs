@@ -13,10 +13,12 @@ mod keeping_tests;
 mod palette;
 mod probe;
 mod projects;
+mod rail;
 mod reviews;
 mod scroll;
 pub mod selftest;
 mod sessions;
+mod settings;
 mod shortcuts;
 mod terminal;
 mod tool;
@@ -48,6 +50,7 @@ use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
     self, Axis, EditorMode, PaneKind, PaneSpec, TabSpec, Tree, WORKSPACE_VERSION, Workspace,
 };
+use crate::shell::prefs::{Look, Prefs};
 use crate::shell::projects::{self as registry, Projects};
 use crate::shell::saver::Saver;
 use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
@@ -146,6 +149,9 @@ pub enum Message {
     PaletteQuery(String),
     PaletteRun(Option<Command>),
     Project(ProjectMessage),
+    /// The rail's switch and its edge.
+    Rail(rail::RailMessage),
+    Settings(settings::SettingsMessage),
     /// Show the documents of the tab's project.
     Documents,
     /// Up or down in whichever list is open: the palette or the quick switcher.
@@ -165,6 +171,7 @@ enum Body {
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
+    Settings,
 }
 
 struct Pane {
@@ -224,6 +231,9 @@ pub struct App {
     mode: Mode,
     theme_setting: Option<Mode>,
     theme: Theme,
+    /// What the person chose in the app, as it is kept.
+    prefs: Prefs,
+    rail_state: rail::Rail,
     /// The window's width, which decides where the tabs go.
     width: f32,
     /// The tab whose name is being typed, and the name so far.
@@ -270,7 +280,10 @@ pub fn run(options: Options) -> iced::Result {
             }
         })
         .default_font(style::ui())
-        .scale_factor(|_| style::scale(std::env::var("KRANG_SCALE").ok().as_deref()))
+        .scale_factor(|app: &App| match std::env::var("KRANG_SCALE") {
+            Ok(set) => style::scale(Some(&set)),
+            Err(_) => app.prefs.scale,
+        })
         .settings(iced::Settings {
             default_text_size: style::default_text_size(),
             ..iced::Settings::default()
@@ -295,6 +308,16 @@ fn axis(axis: Axis) -> pane_grid::Axis {
         Axis::Vertical => pane_grid::Axis::Vertical,
         Axis::Horizontal => pane_grid::Axis::Horizontal,
     }
+}
+
+/// Light or dark when something fixes it: `KRANG_THEME`, or else the
+/// person's choice. None follows the system.
+fn settled_mode(prefs: &Prefs) -> Option<Mode> {
+    Mode::from_env().or(match prefs.look {
+        Look::System => None,
+        Look::Dark => Some(Mode::Dark),
+        Look::Light => Some(Mode::Light),
+    })
 }
 
 impl App {
@@ -355,7 +378,13 @@ impl App {
             home.as_deref(),
             obsidian_list.as_deref(),
         );
-        let theme_setting = Mode::from_env();
+        let prefs = state_dir
+            .as_deref()
+            .filter(|_| persist)
+            .map(Prefs::load)
+            .unwrap_or_default();
+        style::set_paint(prefs.paint);
+        let theme_setting = settled_mode(&prefs);
         let mut app = Self {
             window: None,
             tabs: Vec::new(),
@@ -393,6 +422,8 @@ impl App {
             mode: Mode::choose(theme_setting, iced::theme::Mode::None),
             theme_setting,
             theme: Mode::choose(theme_setting, iced::theme::Mode::None).theme(),
+            prefs,
+            rail_state: rail::Rail::default(),
             width: window_size().0,
             renaming: None,
             tab_drag: None,
@@ -559,7 +590,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) => None,
+            Body::Reviews(_) | Body::Settings => None,
         }
     }
 
@@ -632,6 +663,7 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
                 Body::Chat(chat)
             }
+            PaneKind::Settings => Body::Settings,
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
             PaneKind::Worklog => {
                 let (pane, load) = worklog::WorklogPane::new(id);
@@ -795,6 +827,7 @@ impl App {
             Body::Worklog(_) => PaneKind::Worklog,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
+            Body::Settings => PaneKind::Settings,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -916,6 +949,12 @@ impl App {
             return;
         }
         self.mode = mode;
+        self.repaint();
+    }
+
+    /// Draws with the colours as they are now set.
+    fn repaint(&mut self) {
+        let mode = self.mode;
         self.theme = mode.theme();
         let scheme = Scheme::of(mode);
         for pane in self.panes.values_mut() {
@@ -927,6 +966,62 @@ impl App {
                 session.set_scheme(scheme);
             }
         }
+    }
+
+    fn settings_facts(&self) -> settings::Facts {
+        settings::Facts {
+            look_fixed: Mode::from_env().is_some(),
+            agents: crate::chat::Agent::ALL
+                .iter()
+                .map(|agent| (agent.label(), self.available.contains(agent)))
+                .collect(),
+            folder: self
+                .state_dir
+                .as_deref()
+                .map(|dir| style::tilde(dir).to_string()),
+        }
+    }
+
+    fn settings(&mut self, message: settings::SettingsMessage) -> Task<Message> {
+        use settings::SettingsMessage as Set;
+        match message {
+            Set::Look(look) => {
+                self.choose(|prefs| prefs.look = look);
+                self.theme_setting = settled_mode(&self.prefs);
+                return match self.theme_setting {
+                    Some(mode) => {
+                        self.set_mode(mode);
+                        Task::none()
+                    }
+                    None => iced::system::theme().map(Message::SystemTheme),
+                };
+            }
+            Set::Paint(paint) => {
+                self.choose(|prefs| prefs.paint = paint);
+                style::set_paint(paint);
+                self.repaint();
+            }
+            Set::Scale(scale) => self.choose(|prefs| prefs.scale = scale),
+            Set::Sensitive(show) => {
+                self.choose(|prefs| prefs.show_sensitive = show);
+                let open: Vec<u64> = self
+                    .panes
+                    .iter()
+                    .filter(|(_, pane)| matches!(pane.body, Body::Dashboard(_)))
+                    .map(|(id, _)| *id)
+                    .collect();
+                let tell = |id| Message::Dashboard(id, DashboardMessage::Sensitive(show));
+                return Task::batch(open.into_iter().map(|id| Task::done(tell(id))));
+            }
+            Set::Outside(count) => self.choose(|prefs| prefs.outside_usage = count),
+            Set::MenuBar(on) => self.choose(|prefs| prefs.menu_bar = on),
+            Set::Folder => {
+                if let Some(dir) = &self.state_dir {
+                    reveal(&dir.join(crate::chat::harness::SETTINGS_FILE));
+                }
+            }
+        }
+        Task::none()
     }
 
     fn tab(&self) -> &Tab {
@@ -970,6 +1065,7 @@ impl App {
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
+            Body::Settings => String::from("settings"),
         })
     }
 
@@ -1000,6 +1096,7 @@ impl App {
     /// Brings the shown tab's terminals up to date and gives the focused
     /// pane the keyboard.
     fn show_tab(&mut self) -> Task<Message> {
+        self.follow_side();
         let ids: Vec<u64> = self.tab().grid.iter().map(|(_, id)| *id).collect();
         for id in ids {
             if let Some(Pane {
@@ -1514,7 +1611,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) => {}
+                Body::Reviews(_) | Body::Settings => {}
             }
         }
     }
@@ -1549,6 +1646,7 @@ impl App {
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
+                            Body::Settings => "settings",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -1922,6 +2020,7 @@ impl App {
             Some(Body::Usage(_)) => Some(Pinned::Usage),
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
+            Some(Body::Settings) => Some(Pinned::Settings),
             _ => None,
         }
     }
@@ -2425,10 +2524,8 @@ impl App {
                 return self.sessions_message(sessions::SessionsMessage::Urgent);
             }
             Action::NewTab => return self.new_tab(NewPane::Terminal),
-            Action::NewChat => {
-                let agent = crate::chat::harness::preferred(&self.available);
-                return self.new_tab(NewPane::Chat(agent));
-            }
+            Action::NewChat => return self.new_chat(),
+            Action::Settings => return self.show_pinned(Pinned::Settings),
             Action::SplitRight => return self.split(NewPane::Terminal, false),
             Action::SplitDown => return self.split(NewPane::Terminal, true),
             Action::Magnify => {
@@ -2929,6 +3026,8 @@ impl App {
                 }
             }
             Message::Project(message) => return self.project(message),
+            Message::Rail(message) => return self.rail_update(message),
+            Message::Settings(message) => return self.settings(message),
             Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
@@ -3348,6 +3447,19 @@ impl App {
         if self.theme_setting.is_none() {
             subscriptions.push(iced::system::theme_changes().map(Message::SystemTheme));
         }
+        if self.rail_state.held {
+            subscriptions.push(iced::event::listen_with(|event, _status, _window| {
+                use iced::mouse::{Button, Event};
+                use rail::RailMessage;
+                Some(Message::Rail(match event {
+                    iced::Event::Mouse(Event::CursorMoved { position }) => {
+                        RailMessage::To(position.x)
+                    }
+                    iced::Event::Mouse(Event::ButtonReleased(Button::Left)) => RailMessage::Drop,
+                    _ => return None,
+                }))
+            }));
+        }
         if self.tab_drag.is_some() {
             // The pointer may come up anywhere, so the window listens for
             // it, and only while a tab is held.
@@ -3461,6 +3573,7 @@ impl App {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
+            Body::Settings => ("Settings", String::new(), String::new()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -3575,7 +3688,12 @@ impl App {
 
     fn tab_button(&self, index: usize, tab: &Tab, fill: bool) -> Element<'_, Message> {
         let selected = index == self.active;
-        let label = text(self.tab_label(tab))
+        // In the rail the row's width cuts a long name, not a count of letters.
+        let name = match fill {
+            true => self.tab_name(tab),
+            false => self.tab_label(tab),
+        };
+        let label = text(name)
             .size(size::BODY)
             .font(if selected {
                 style::ui_strong()
@@ -3615,12 +3733,11 @@ impl App {
                     container(label)
                         .padding(Padding::from([space::S, space::L]))
                         .width(if fill { Length::Fill } else { Length::Shrink })
+                        .clip(fill)
                         .style(style::tab_surface(selected, state)),
                 )
                 .on_press(Message::TabPressed(index))
                 .on_double_click(Message::RenameTab(index))
-                .on_enter(Message::TabEntered(index))
-                .on_exit(Message::TabExited(index))
                 .into()
             }
         };
@@ -3640,12 +3757,22 @@ impl App {
                 .padding(Padding::from([space::NONE, space::S]))
                 .into()
         });
-        row![select]
-            .extend(busy)
-            .push(close)
-            .spacing(space::XXS)
-            .align_y(iced::Alignment::Center)
-            .into()
+        // The close mark shows on the row the pointer is on and the one that
+        // is open. Its place is kept, so nothing moves under the pointer.
+        let close: Element<'_, Message> = match !fill || selected || self.tab_hover == Some(index) {
+            true => close.into(),
+            false => Space::new().width(measure::CONTROL).into(),
+        };
+        mouse_area(
+            row![select]
+                .extend(busy)
+                .push(close)
+                .spacing(space::XXS)
+                .align_y(iced::Alignment::Center),
+        )
+        .on_enter(Message::TabEntered(index))
+        .on_exit(Message::TabExited(index))
+        .into()
     }
 
     fn add_pane_button(&self, with_keys: bool) -> Element<'_, Message> {
@@ -3666,208 +3793,6 @@ impl App {
             .style(style::secondary)
             .on_press(Message::Shortcut(Action::Palette))
             .into()
-    }
-
-    /// A project's heading in the rail: its name, which goes to it, and a
-    /// star that keeps it listed.
-    fn project_heading(&self, path: &str) -> Element<'_, Message> {
-        let current = self.tab().project.as_deref() == Some(path);
-        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
-        let name = text(style::clip_end(
-            &registry::name_of(path),
-            measure::TAB_TITLE_CHARS,
-        ))
-        .size(size::LABEL)
-        .font(style::ui_strong())
-        .style(style::inherit)
-        .wrapping(text::Wrapping::None);
-        let star = text(if favourite { "★" } else { "☆" })
-            .size(size::LABEL)
-            .style(style::inherit);
-        row![
-            button(name)
-                .width(Length::Fill)
-                .padding(Padding::from([space::S, space::L]))
-                .style(style::tab(current))
-                .on_press(Message::Project(ProjectMessage::Open(path.to_string()))),
-            button(
-                container(star)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
-            )
-            .width(measure::CONTROL)
-            .height(measure::CONTROL)
-            .padding(space::NONE)
-            .style(style::quiet)
-            .on_press(Message::Project(ProjectMessage::Favourite(
-                path.to_string()
-            ))),
-        ]
-        .spacing(space::XXS)
-        .align_y(iced::Alignment::Center)
-        .into()
-    }
-
-    /// The rail down the left of a wide window: each project with its tabs
-    /// under it, then the tabs that belong to no project. The shown tab
-    /// lists its panes.
-    fn rail(&self) -> Element<'_, Message> {
-        let of: Vec<Option<&str>> = self.tabs.iter().map(|tab| tab.project.as_deref()).collect();
-        let groups = projects::groups(&self.projects, &of);
-        let grouped = groups.iter().any(|group| group.project.is_some());
-        let mut tabs = column![].spacing(space::XXS);
-        // The always-on tabs come first and are never in the list below.
-        let shown = self.pinned_of(self.tab());
-        for pinned in Pinned::ALL {
-            let selected = shown == Some(pinned);
-            let label = text(pinned.label())
-                .size(size::BODY)
-                .font(if selected {
-                    style::ui_strong()
-                } else {
-                    style::ui()
-                })
-                .style(style::inherit);
-            // The dashboard's row says when a chat has something to
-            // report: the most urgent state, and how many chats are in it.
-            let urgent = self
-                .live
-                .headline()
-                .filter(|_| pinned == Pinned::Dashboard)
-                .and_then(|(state, count)| Some((chat::marker(state)?, count)));
-            let mut label = row![label]
-                .spacing(space::S)
-                .align_y(iced::Alignment::Center);
-            if let Some((marker, count)) = urgent {
-                label = label
-                    .push(Space::new().width(Length::Fill))
-                    .push(style::dot(marker))
-                    .push(
-                        text(count.to_string())
-                            .size(size::META)
-                            .style(style::inherit),
-                    );
-            }
-            tabs = tabs.push(
-                button(label)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::tab(selected))
-                    .on_press(Message::Pinned(pinned)),
-            );
-        }
-        for mut group in groups {
-            group
-                .tabs
-                .retain(|index| self.pinned_of(&self.tabs[*index]).is_none());
-            if group.tabs.is_empty() && group.project.is_none() {
-                continue;
-            }
-            match group.project {
-                Some(path) => {
-                    tabs = tabs.push(self.project_heading(path));
-                    if self.tab().project.as_deref() == Some(path) {
-                        let label = text("Documents").size(size::LABEL).style(style::inherit);
-                        let row = button(label)
-                            .width(Length::Fill)
-                            .padding(Padding::from([space::XS, space::L]))
-                            .style(style::outline_item(false))
-                            .on_press(Message::Documents);
-                        tabs = tabs.push(container(row).padding(Padding::default().left(space::L)));
-                    }
-                }
-                None if grouped => {
-                    tabs = tabs.push(
-                        container(text("No project").size(size::META).style(style::muted))
-                            .padding(Padding::from([space::S, space::L]).top(space::L)),
-                    );
-                }
-                None => {}
-            }
-            let indent = if grouped { space::L } else { space::NONE };
-            for index in group.tabs {
-                let mut under = column![self.tab_button(index, &self.tabs[index], true)];
-                if index == self.active {
-                    under = under.push(self.outline());
-                }
-                tabs = tabs.push(container(under).padding(Padding::default().left(indent)));
-            }
-        }
-        let recent = self.recent_chats();
-        if !recent.is_empty() {
-            tabs = tabs.push(
-                container(text("Recent chats").size(size::META).style(style::muted))
-                    .padding(Padding::from([space::S, space::L]).top(space::L)),
-            );
-        }
-        for entry in recent {
-            // Clipped by the row, not cut by a count of letters, so a
-            // title uses the width the rail has.
-            let line = container(
-                text(entry.title.as_str())
-                    .size(size::LABEL)
-                    .style(style::inherit)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(Length::Fill)
-            .clip(true);
-            tabs = tabs.push(
-                button(line)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::XS, space::L]))
-                    .style(style::outline_item(false))
-                    .on_press(Message::Reopen(entry.id.clone())),
-            );
-        }
-        for (label, keys, action) in [
-            ("New chat", "Cmd+N", Action::NewChat),
-            ("New terminal", "Cmd+T", Action::NewTab),
-        ] {
-            let label = row![
-                text(label).size(size::BODY).style(style::inherit),
-                Space::new().width(Length::Fill),
-                style::keys(keys),
-            ]
-            .align_y(iced::Alignment::Center);
-            tabs = tabs.push(
-                button(label)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::tab(false))
-                    .on_press(Message::Shortcut(action)),
-            );
-        }
-        let open = button(
-            row![
-                text("Open project")
-                    .size(size::BODY)
-                    .font(style::ui_strong())
-                    .style(style::inherit),
-                Space::new().width(Length::Fill),
-                style::keys("Cmd+Shift+O"),
-            ]
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding::from([space::M, space::L]))
-        .style(style::secondary)
-        .on_press(Message::Shortcut(Action::Projects));
-        column![
-            scrollable(tabs)
-                .direction(style::scroll_direction())
-                .style(style::scrollbar)
-                .height(Length::Fill),
-            self.notice_line(),
-            container(open).width(Length::Fill),
-            container(self.add_pane_button(true)).width(Length::Fill),
-        ]
-        .spacing(space::L)
-        .padding(
-            Padding::from([space::XL, space::L])
-                .bottom(space::L)
-                .right(space::L),
-        )
-        .width(measure::RAIL)
-        .into()
     }
 
     fn switcher_view<'a>(&'a self, switcher: &'a Switcher) -> Element<'a, Message> {
@@ -3971,6 +3896,7 @@ impl App {
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
+                Some(Body::Settings) => settings::view(&self.prefs, self.settings_facts()),
                 None => Space::new().into(),
             };
             let (kind, context, note) = self.pane_status(id);
@@ -4097,7 +4023,7 @@ impl App {
             ]
             .into()
         } else {
-            row![self.rail(), grid].into()
+            row![self.rail(), self.rail_grip(), grid].into()
         };
         let mut layers = stack![
             container(body)
@@ -4145,6 +4071,8 @@ pub enum Pinned {
     Usage,
     Worklog,
     Reviews,
+    /// At the foot of the rail, not among the others.
+    Settings,
 }
 
 impl Pinned {
@@ -4161,6 +4089,7 @@ impl Pinned {
             Pinned::Usage => "Usage",
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
+            Pinned::Settings => "Settings",
         }
     }
 
@@ -4170,6 +4099,7 @@ impl Pinned {
             Pinned::Usage => PaneKind::Usage,
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
+            Pinned::Settings => PaneKind::Settings,
         }
     }
 }

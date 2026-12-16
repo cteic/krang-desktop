@@ -130,6 +130,34 @@ JSON
   done
 done
 
+# The rail, with as many tabs as a working day leaves: each side of its
+# switch, and the settings.
+for scene in rail-code rail-chat settings; do
+  case $scene in rail-chat) active=8 ;; *) active=1 ;; esac
+  for theme in dark light; do
+    state="$work/state-$scene-$theme"
+    mkdir -p "$state"
+    api="$HOME/src/demo-api" tides="$HOME/src/tide-times"
+    cat > "$state/workspace.json" <<JSON
+{"version":1,"active":$active,"tabs":[
+{"title":"Dashboard","named":true,"tree":{"pane":{"type":"dashboard"}}},
+{"title":"What is going on with the import this week","named":true,"project":"$api","tree":{"split":{"axis":"vertical","ratio":0.45,"a":{"pane":{"type":"chat","agent":"qwen","directory":"$api"}},"b":{"pane":{"type":"files","directory":"$api"}}}}},
+{"title":"Explain the export","named":true,"project":"$api","tree":{"pane":{"type":"chat","agent":"claude","directory":"$api"}}},
+{"title":"Draw the tide curve","named":true,"project":"$tides","tree":{"pane":{"type":"chat","agent":"codex","directory":"$tides"}}},
+{"title":"Notes","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files one","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files two","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Files three","named":true,"tree":{"pane":{"type":"files","directory":"$HOME/src"}}},
+{"title":"Plan a weekend on the coast with two children","named":true,"tree":{"pane":{"type":"chat","agent":"claude"}}},
+{"title":"Compare three kettles","named":true,"tree":{"pane":{"type":"chat","agent":"qwen"}}}
+]}
+JSON
+    cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$api","favourite":true,"opened":3},{"path":"$tides","favourite":false,"opened":2},{"path":"$HOME/src/ledger-app","favourite":false,"opened":1}]}
+JSON
+  done
+done
+
 cat > "$work/usage.toml" <<TOML
 title = "Usage"
 [[panes]]
@@ -423,6 +451,9 @@ scene break chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=break KRANG_NO
 scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output KRANG_NOW=$worklog_now TZ=UTC
 # A project's documents by group, with its plan rendered beside a chat. Then
 # the same plan edited in the pane and changed on disk.
+scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene rail-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 exit $failed

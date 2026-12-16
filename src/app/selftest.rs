@@ -786,6 +786,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             });
             let again = after(Duration::from_millis(200), Step::Show(number));
             match found {
+                None if show == "settings" => Task::done(Message::Pinned(super::Pinned::Settings)),
                 None if show == "reviews" => Task::done(Message::Pinned(super::Pinned::Reviews)),
                 None => Task::batch([Task::done(Message::Pinned(super::Pinned::Reviews)), again]),
                 Some(_) if show == "reviews" => Task::none(),
@@ -906,6 +907,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
+            Body::Settings => String::from("settings"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(
