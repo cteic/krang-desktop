@@ -1,6 +1,6 @@
 //! The list of issues: the filters over it, and a row for each issue.
 
-use iced::widget::{button, column, container, pick_list, row, scrollable, text};
+use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::projects::Projects;
@@ -10,6 +10,7 @@ use crate::work::briefing;
 use crate::work::triage::{self, Filter, Group, Row};
 
 use super::super::Message;
+use super::desk::{self, DeskMessage, Verdict};
 use super::{DashboardMessage, DashboardPane, label, quiet};
 
 /// How many rows a group shows before it says how many more there are.
@@ -21,6 +22,10 @@ fn act<'a>(words: &'a str, message: Message) -> button::Button<'a, Message> {
         .padding(Padding::from([space::XXS, space::M]))
         .style(style::quiet)
         .on_press(message)
+}
+
+fn to_desk(id: u64, message: DeskMessage) -> Message {
+    Message::Dashboard(id, DashboardMessage::Desk(message))
 }
 
 /// Asks the window for the work pane of an issue's project.
@@ -35,6 +40,41 @@ fn open_work(id: u64, issue: &Issue, projects: &Projects) -> Message {
         project: slug,
     };
     Message::Dashboard(id, open)
+}
+
+/// A line of words in a well at the foot of the list.
+fn foot<'a>(
+    line: Element<'a, Message>,
+    look: fn(&iced::Theme) -> container::Style,
+) -> Element<'a, Message> {
+    container(line)
+        .padding(Padding::from([space::S, space::L]))
+        .width(Length::Fill)
+        .style(look)
+        .into()
+}
+
+/// Under an issue an agent has: what ticking it off ends, and the second
+/// press that does it.
+fn ask_again<'a>(id: u64, issue: &Issue, verdict: Verdict) -> Element<'a, Message> {
+    let why = match &issue.claimed_by {
+        Some(worker) => format!("{worker} has claimed this. Undo will not bring the claim back."),
+        None => String::from("This is in progress. Undo will not bring a claim back."),
+    };
+    let sure = button(quiet(format!("Mark {}", verdict.words())).style(style::inherit))
+        .padding(Padding::from([space::XXS, space::L]))
+        .style(style::secondary)
+        .on_press(to_desk(id, DeskMessage::Sure));
+    let line = row![
+        quiet(why).style(style::wait),
+        sure,
+        act("Keep", to_desk(id, DeskMessage::Keep)),
+    ]
+    .spacing(space::M)
+    .align_y(Alignment::Center);
+    container(line.wrap().vertical_spacing(space::XS))
+        .padding(Padding::from([space::XS, space::NONE]).left(measure::TICK + space::XL))
+        .into()
 }
 
 impl DashboardPane {
@@ -65,6 +105,7 @@ impl DashboardPane {
         }
         if self.issues.value.is_some() {
             page = page.push(self.list(id, rows, projects));
+            page = page.push(self.notice(id));
         }
         page.into()
     }
@@ -170,15 +211,30 @@ impl DashboardPane {
     ) -> Element<'a, Message> {
         let issue = row.issue;
         let hidden = issue.sensitive && !self.reveal;
+        let writing = self.desk.verdict_on(&issue.id);
+        let pale = hidden || writing.is_some();
         let title = label(briefing::title(issue, self.reveal))
-            .style(if hidden { style::muted } else { style::inherit })
+            .style(if pale { style::muted } else { style::inherit })
             .width(Length::Fill)
             .wrapping(text::Wrapping::None);
         let said = container(column![title, self.facts(row)].spacing(space::XXS))
             .width(Length::Fill)
             .clip(true)
             .padding(Padding::from([space::XS, space::M]));
-        let mut line = row![said].spacing(space::XS).align_y(Alignment::Center);
+        let asking = self
+            .desk
+            .asking()
+            .filter(|(ids, _)| *ids == [issue.id.clone()]);
+        let free = writing.is_none() && asking.is_none();
+        let close = |verdict| to_desk(id, DeskMessage::Close(vec![issue.id.clone()], verdict));
+        let done = close(Verdict::Done);
+        let tick = checkbox(writing == Some(Verdict::Done))
+            .size(measure::TICK)
+            .style(style::tick)
+            .on_toggle_maybe(free.then_some(move |_| done.clone()));
+        let mut line = row![tick, said]
+            .spacing(space::XS)
+            .align_y(Alignment::Center);
         if let Some(command) = row.group.command(&issue.id) {
             let words = match row.group {
                 Group::Review => "Copy review command",
@@ -190,7 +246,52 @@ impl DashboardPane {
         if row.group == Group::Ready {
             line = line.push(act("Open work", open_work(id, issue, projects)).style(style::link));
         }
-        line.into()
+        if free {
+            line = line.push(act("Not doing", close(Verdict::NotDoing)));
+        }
+        match asking {
+            Some((_, verdict)) => column![line, ask_again(id, issue, verdict)].into(),
+            None => line.into(),
+        }
+    }
+
+    /// The line at the foot of the list: what the tracker would not do, or
+    /// the last change with a way back.
+    fn notice<'a>(&'a self, id: u64) -> Element<'a, Message> {
+        let issues = self.issues.value.as_deref().unwrap_or_default();
+        let dismiss = || act("Dismiss", to_desk(id, DeskMessage::Dismiss));
+        let mut lines = column![].spacing(space::S);
+        if let Some(failure) = self.desk.failure(issues, self.reveal) {
+            let mut line = row![label(failure).width(Length::Fill)]
+                .spacing(space::M)
+                .align_y(Alignment::Center);
+            if self.desk.last().is_none() {
+                line = line.push(dismiss());
+            }
+            lines = lines.push(foot(line.into(), style::well_bad));
+        }
+        if let Some(change) = self.desk.last() {
+            let what = match change.issues.as_slice() {
+                [issue] => desk::named(issue, self.reveal),
+                issues => format!("{} issues", issues.len()),
+            };
+            let claims = match change.claims().join(", ") {
+                claims if claims.is_empty() => claims,
+                claims => format!(" Undo does not bring back the claim of {claims}."),
+            };
+            let words = format!("{what}: marked {}.{claims}", change.verdict.words());
+            let undo = button(quiet("Undo").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::secondary)
+                .on_press(to_desk(id, DeskMessage::Undo));
+            let line = row![label(words).width(Length::Fill), undo, dismiss()]
+                .spacing(space::M)
+                .align_y(Alignment::Center);
+            lines = lines.push(foot(line.into(), style::notice));
+        }
+        container(lines)
+            .padding(Padding::default().bottom(space::L))
+            .into()
     }
 
     /// The quiet line under a title.
@@ -201,6 +302,10 @@ impl DashboardPane {
             .font(style::mono())
             .style(style::muted);
         let mut line = row![id].spacing(space::L).align_y(Alignment::Center);
+        if let Some(verdict) = self.desk.verdict_on(&issue.id) {
+            let words = format!("Marking {}...", verdict.words());
+            return line.push(quiet(words)).into();
+        }
         if issue.sensitive {
             line = line.push(quiet("sensitive").style(style::wait));
         }

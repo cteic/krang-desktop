@@ -31,7 +31,7 @@ pub(super) const LISTING: &str = r#"[
 pub(super) fn pane_of(issues: Vec<Issue>, state_dir: Option<PathBuf>) -> DashboardPane {
     let mut pane = DashboardPane::empty(state_dir);
     (pane.now, pane.offset) = (NOW, 0);
-    send(&mut pane, DashboardMessage::Issues(Arc::new(Ok(issues))));
+    send(&mut pane, DashboardMessage::Issues(0, Arc::new(Ok(issues))));
     pane
 }
 
@@ -157,7 +157,7 @@ fn a_hidden_title_is_on_no_filter_and_in_no_briefing() {
 #[test]
 fn a_tracker_that_fails_says_so_and_the_last_list_stays() {
     let mut pane = pane();
-    let failed = DashboardMessage::Issues(Arc::new(Err(String::from("no such command"))));
+    let failed = DashboardMessage::Issues(0, Arc::new(Err(String::from("no such command"))));
     send(&mut pane, failed);
     assert!(shows(
         &pane,

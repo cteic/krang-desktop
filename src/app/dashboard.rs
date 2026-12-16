@@ -1,6 +1,7 @@
 //! The dashboard pane: the open issues of every project, what needs the
 //! owner first, with the open chats, the daily briefing and the projects
-//! beside them. It reads the tracker through the `krang` command.
+//! beside them. It reads the tracker through the `krang` command, and
+//! writes to it only when the person ticks an issue off: see `desk`.
 //!
 //! `tasks` draws the list of issues and `aside` what stands beside it. In
 //! a narrow pane one of the two is shown at a time.
@@ -25,12 +26,12 @@ use super::Message;
 use super::sessions::Board;
 
 mod aside;
-// Nothing sends to it until the rows have their buttons.
-#[allow(dead_code)]
 mod desk;
 mod tasks;
 #[cfg(test)]
 mod tests;
+
+use desk::{Desk, DeskMessage, Job};
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.
@@ -49,7 +50,11 @@ pub enum DashboardMessage {
     /// again when what is shown is old.
     Tick,
     Briefing(Arc<Result<String, String>>),
-    Issues(Arc<Result<Vec<Issue>, String>>),
+    /// The issues, with the number of answers the desk had when they were
+    /// asked for.
+    Issues(u64, Arc<Result<Vec<Issue>, String>>),
+    /// The person ticked something off, or undid it.
+    Desk(DeskMessage),
     Ledger(Arc<Vec<Entry>>),
     /// Show the titles of sensitive issues, or hide them.
     Sensitive(bool),
@@ -109,6 +114,7 @@ pub struct DashboardPane {
     /// The briefing as it is shown now, with sensitive titles cut or not.
     rendered: Option<markdown::Content>,
     issues: Part<Vec<Issue>>,
+    desk: Desk,
     today: Option<Today>,
     /// Show sensitive titles. Off at start, and not saved.
     reveal: bool,
@@ -159,7 +165,7 @@ fn heading<'a>(name: &'a str, count: Option<usize>) -> Element<'a, Message> {
 impl DashboardPane {
     pub fn new(id: u64, state_dir: Option<PathBuf>) -> (Self, Task<Message>) {
         let pane = Self::empty(state_dir);
-        let load = load(id, pane.state_dir.clone());
+        let load = load(id, pane.state_dir.clone(), 0);
         (pane, load)
     }
 
@@ -170,6 +176,7 @@ impl DashboardPane {
             briefing: Part::loading(),
             rendered: None,
             issues: Part::loading(),
+            desk: Desk::default(),
             today: None,
             reveal: false,
             filter: Filter::default(),
@@ -188,7 +195,7 @@ impl DashboardPane {
         self.loaded = Instant::now();
         self.briefing.loading = true;
         self.issues.loading = true;
-        load(id, self.state_dir.clone())
+        load(id, self.state_dir.clone(), self.desk.version)
     }
 
     /// Whether the briefing may be shown: with sensitive titles hidden, it
@@ -198,7 +205,10 @@ impl DashboardPane {
     }
 
     fn render(&mut self) {
-        let issues = self.issues.value.as_deref().unwrap_or_default();
+        // An issue closed here left the list, and the briefing that was read
+        // before may still name it.
+        let mut issues = self.issues.value.clone().unwrap_or_default();
+        issues.extend_from_slice(self.desk.closed());
         self.rendered = self
             .briefing
             .value
@@ -206,7 +216,7 @@ impl DashboardPane {
             .filter(|_| self.briefing_safe())
             .map(|said| match self.reveal {
                 true => briefing::prepare(said),
-                false => briefing::prepare(&briefing::redact(said, issues)),
+                false => briefing::prepare(&briefing::redact(said, &issues)),
             })
             .map(|prepared| markdown::Content::parse(&prepared));
     }
@@ -224,10 +234,18 @@ impl DashboardPane {
                 self.briefing.settle(&result);
                 self.render();
             }
-            DashboardMessage::Issues(result) => {
+            DashboardMessage::Issues(version, result) => {
+                // Read before the tracker last answered a write: ask again.
+                if version != self.desk.version && result.is_ok() {
+                    return load_issues(id, self.desk.version);
+                }
                 self.issues.settle(&result);
+                if let Ok(issues) = &*result {
+                    self.desk.reread(issues);
+                }
                 self.render();
             }
+            DashboardMessage::Desk(message) => return self.desk(id, message),
             DashboardMessage::Ledger(entries) => {
                 self.today = Some(briefing::today(&entries, self.now, self.offset));
             }
@@ -248,6 +266,26 @@ impl DashboardPane {
             | DashboardMessage::OpenUsage => {}
         }
         Task::none()
+    }
+
+    /// Hands a press to the desk and writes what it gives back.
+    fn desk(&mut self, id: u64, message: DeskMessage) -> Task<Message> {
+        let reread = matches!(&message, DeskMessage::Written(written) if written.needs_reading());
+        match self.take(message) {
+            Some(job) => write(id, job),
+            None if reread => load_issues(id, self.desk.version),
+            None => Task::none(),
+        }
+    }
+
+    /// The desk's part of [`Self::desk`]: gives what to write, if anything.
+    fn take(&mut self, message: DeskMessage) -> Option<Job> {
+        let answered = matches!(message, DeskMessage::Written(_));
+        let job = self.desk.update(message, self.issues.value.as_mut()?);
+        if answered {
+            self.render();
+        }
+        job
     }
 
     pub fn status_note(&self) -> String {
@@ -371,32 +409,51 @@ impl DashboardPane {
     }
 }
 
+/// The tracker's program, as the window's own path finds it.
+fn krang() -> Result<PathBuf, String> {
+    let path = crate::chat::runner::agent_path(
+        dirs::home_dir().as_deref(),
+        std::env::var("PATH").ok().as_deref(),
+    );
+    let named = std::env::var_os(work::ENV_BIN).filter(|value| !value.is_empty());
+    work::program(named.map(Into::into), &path)
+        .ok_or_else(|| String::from("the krang command was not found"))
+}
+
+/// Runs a job that blocks off the window's thread.
+async fn off<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let asked = tokio::task::spawn_blocking(job);
+    asked.await.unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// Has the tracker change the issues the person ticked off.
+fn write(id: u64, job: Job) -> Task<Message> {
+    let kept = job.clone();
+    let run = off(move || Ok(job.run(&krang())));
+    Task::perform(run, move |written| {
+        let written = written.unwrap_or_else(|error| kept.clone().failed(&error));
+        let message = DeskMessage::Written(Arc::new(written));
+        Message::Dashboard(id, DashboardMessage::Desk(message))
+    })
+}
+
+fn load_issues(id: u64, version: u64) -> Task<Message> {
+    Task::perform(off(|| work::fetch(&krang()?)), move |result| {
+        Message::Dashboard(id, DashboardMessage::Issues(version, Arc::new(result)))
+    })
+}
+
 /// Asks `krang` for the briefing and the issues and reads the ledger, each
 /// off the window's thread and each answering on its own.
-fn load(id: u64, state_dir: Option<PathBuf>) -> Task<Message> {
-    fn krang() -> Result<std::path::PathBuf, String> {
-        let path = crate::chat::runner::agent_path(
-            dirs::home_dir().as_deref(),
-            std::env::var("PATH").ok().as_deref(),
-        );
-        let named = std::env::var_os(work::ENV_BIN).filter(|value| !value.is_empty());
-        work::program(named.map(Into::into), &path)
-            .ok_or_else(|| String::from("the krang command was not found"))
-    }
-    async fn off<T: Send + 'static>(
-        job: impl FnOnce() -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        let asked = tokio::task::spawn_blocking(job);
-        asked.await.unwrap_or_else(|error| Err(error.to_string()))
-    }
+fn load(id: u64, state_dir: Option<PathBuf>, version: u64) -> Task<Message> {
     let said = move |message: DashboardMessage| Message::Dashboard(id, message);
     Task::batch([
         Task::perform(off(|| briefing::fetch(&krang()?)), move |result| {
             said(DashboardMessage::Briefing(Arc::new(result)))
         }),
-        Task::perform(off(|| work::fetch(&krang()?)), move |result| {
-            said(DashboardMessage::Issues(Arc::new(result)))
-        }),
+        load_issues(id, version),
         Task::perform(
             off(move || {
                 let entries = state_dir.map(|dir| ledger::read(&dir));
