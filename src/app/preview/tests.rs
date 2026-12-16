@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::Agent;
 use crate::preview::Platform;
 use crate::preview::project::Kind;
 use crate::preview::touch::{Gesture, Key};
@@ -67,7 +68,7 @@ fn the_first_running_device_is_watched_and_none_is_started() {
     );
     let _ = pane.update(1, PreviewMessage::Looked(tools(), shut));
     assert_eq!(watching(&pane), None);
-    assert!(pane.picture.is_none(), "its last picture is let go");
+    assert!(pane.picture().is_none(), "its last picture is let go");
     assert!(pane.starting.is_none());
 }
 
@@ -99,7 +100,7 @@ fn another_can_be_started_while_one_runs_and_the_picture_waits() {
     let _ = pane.update(1, PreviewMessage::Height(400.0));
     let _ = pane.update(1, PreviewMessage::More);
     assert_eq!(watching(&pane), None);
-    let mut ui = iced_test::simulator(pane.view(1));
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
     assert!(ui.find("B name").is_ok() && ui.find("A name").is_err());
     assert!(ui.click("Back to the picture").is_ok());
     drop(ui);
@@ -115,10 +116,10 @@ fn a_late_picture_of_another_device_is_not_shown() {
     ]);
     let seen = |id: &str| PreviewMessage::Seen(String::from(id), Seen::Picture(picture()));
     let _ = pane.update(1, seen("A"));
-    assert!(pane.picture.is_some());
+    assert!(pane.picture().is_some());
     let _ = pane.update(1, PreviewMessage::Watch(String::from("B")));
     let _ = pane.update(1, seen("A"));
-    assert!(pane.picture.is_none());
+    assert!(pane.picture().is_none());
 }
 
 #[test]
@@ -128,7 +129,7 @@ fn a_lost_picture_stops_until_the_person_asks_again() {
     let lost = Seen::Lost(String::from("no display"));
     let _ = pane.update(1, PreviewMessage::Seen(String::from("A"), lost));
     assert_eq!(watching(&pane), None);
-    let mut ui = iced_test::simulator(pane.view(1));
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
     assert!(ui.find("no display").is_ok());
     assert!(ui.click("Try again").is_ok());
     let sent: Vec<Message> = ui.into_messages().collect();
@@ -166,9 +167,10 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
         1,
         PreviewMessage::Seen(String::from("A"), Seen::Picture(picture())),
     );
-    let mut ui = iced_test::simulator(ios.view(1));
+    let mut ui = iced_test::simulator(ios.view(1, &[Agent::Local]));
     assert!(ui.find("Show its window").is_ok());
     assert!(ui.find("Back").is_err());
+    assert!(ui.find("No installed agent can read a picture.").is_ok());
 
     let mut android = pane(vec![device(Platform::Android, "B", Power::On)]);
     let _ = android.update(
@@ -180,8 +182,13 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
     assert_eq!(project.kind, Kind::Expo);
     let read = Some((project, Metro::Ready));
     let _ = android.update(1, PreviewMessage::Project(read));
-    let mut ui = iced_test::simulator(android.view(1));
-    for name in ["Back", "Developer menu", "Open the web version"] {
+    let mut ui = iced_test::simulator(android.view(1, &[Agent::Local, Agent::Claude]));
+    for name in [
+        "Back",
+        "Developer menu",
+        "Open the web version",
+        "Ask about this screen",
+    ] {
         assert!(ui.click(name).is_ok(), "{name}");
     }
     let sent: Vec<Message> = ui.into_messages().collect();
@@ -198,12 +205,16 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
         PreviewMessage::Act(Act::Key(Key::Menu))
     )));
     assert!(asked(|sent| matches!(sent, PreviewMessage::Web)));
+    assert!(asked(|sent| matches!(
+        sent,
+        PreviewMessage::Ask(Agent::Claude)
+    )));
 }
 
 #[test]
 fn a_device_that_is_off_is_started_only_by_a_press() {
     let pane = pane(vec![device(Platform::Ios, "A", Power::Off)]);
-    let mut ui = iced_test::simulator(pane.view(1));
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
     assert!(ui.find("None is running").is_ok());
     assert!(ui.click("Start").is_ok());
     let sent: Vec<Message> = ui.into_messages().collect();

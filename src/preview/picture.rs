@@ -31,6 +31,28 @@ pub struct Picture {
     pub mark: u64,
 }
 
+impl Picture {
+    /// A number for what is drawn, the same for the same pixels.
+    pub fn name(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        if let Handle::Rgba { pixels, .. } = &self.handle {
+            pixels.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Writes the picture as a PNG the owner alone can open, in a folder
+    /// made for it.
+    pub fn save(&self, file: &Path) -> Result<(), String> {
+        let folder = file.parent().ok_or("No folder for the picture")?;
+        closed(folder)?;
+        pixels::load(&self.handle)
+            .map_err(|error| error.to_string())?
+            .save(file)
+            .map_err(|error| error.to_string())
+    }
+}
+
 /// What a tool gave, before any of it is unpacked.
 pub enum Taken {
     /// A picture file.
@@ -48,14 +70,12 @@ impl Drop for Passing {
     }
 }
 
-/// Makes the folder pictures pass through, closed to other people.
-fn folder(state_dir: &Path) -> Result<PathBuf, String> {
+/// Makes a folder for pictures, closed to other people.
+fn closed(folder: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let folder = state_dir.join(PASSING);
-    std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)))
-        .map_err(|error| format!("No place for a picture: {error}"))?;
-    Ok(folder)
+    std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::set_permissions(folder, PermissionsExt::from_mode(0o700)))
+        .map_err(|error| format!("No place for a picture: {error}"))
 }
 
 /// Removes any picture an earlier run left when it was cut off.
@@ -73,7 +93,9 @@ pub async fn take(
     match device.platform {
         Platform::Ios => {
             let xcrun = tools.xcrun.as_ref().ok_or("Xcode was not found")?;
-            let file = Passing(folder(state_dir)?.join(format!("{name}.jpg")));
+            let folder = state_dir.join(PASSING);
+            closed(&folder)?;
+            let file = Passing(folder.join(format!("{name}.jpg")));
             let path = file.0.to_string_lossy().into_owned();
             // A JPEG is a 25th of the size of the bitmap and no slower.
             let args = [

@@ -797,6 +797,18 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 _ => Task::none(),
             }
         }
+        // Asks about the picture in the first preview pane, once there is one.
+        Ok("preview-ask") => {
+            use super::preview::PreviewMessage;
+            let shows = |pane: &Pane| matches!(&pane.body, Body::Preview(preview) if preview.picture().is_some());
+            match find_pane(app, shows) {
+                Some(id) => Task::done(Message::Preview(
+                    id,
+                    PreviewMessage::Ask(crate::chat::Agent::Claude),
+                )),
+                None => after(Duration::from_millis(200), Step::Show(number)),
+            }
+        }
         // Shows the Reviews tab. `reviews-pull` then opens the first pull
         // request with a failed check, `reviews-branch` the first local
         // branch, and `reviews-review` also reviews that branch.

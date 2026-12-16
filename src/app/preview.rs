@@ -2,7 +2,8 @@
 //! code. `docs/preview.md` says what works on which platform.
 //!
 //! The picture may show private things. It is kept in memory while the
-//! pane is open and goes nowhere.
+//! pane is open and goes nowhere, unless the person presses the button that
+//! puts it in a chat. That chat is not sent either until they send it.
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ use std::time::Duration;
 use iced::Task;
 use tokio::sync::Notify;
 
+use crate::chat::Agent;
 use crate::preview::devices::{self, Found};
 use crate::preview::picture::Picture;
 use crate::preview::project::{self, Metro, Project};
@@ -63,6 +65,10 @@ pub enum PreviewMessage {
     Window,
     /// Open the project's version for a browser beside this pane.
     Web,
+    /// Keep this picture and open a chat with it.
+    Ask(Agent),
+    /// The picture was kept, under the name a message mentions.
+    Kept(Agent, Result<String, String>),
 }
 
 pub struct PreviewPane {
@@ -153,6 +159,11 @@ impl PreviewPane {
             .devices
             .iter()
             .find(|device| device.id == watched)
+    }
+
+    /// What is on the picture now, for a chat about it.
+    pub fn picture(&self) -> Option<&Picture> {
+        self.picture.as_ref()
     }
 
     pub fn web_address(&self) -> Option<String> {
@@ -323,7 +334,7 @@ impl PreviewPane {
                 }
             },
             // The window's own work: see `window`.
-            PreviewMessage::Web => {}
+            PreviewMessage::Web | PreviewMessage::Ask(_) | PreviewMessage::Kept(..) => {}
         }
         Task::none()
     }

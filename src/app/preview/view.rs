@@ -6,6 +6,8 @@ use iced::widget::{
 };
 use iced::{ContentFit, Element, Length, Padding};
 
+use crate::chat::Agent;
+use crate::chat::attach::reads_pictures;
 use crate::preview::project::{Kind, Metro, Project};
 use crate::preview::touch::{self, Act, Key};
 use crate::preview::{Device, Platform, Power};
@@ -54,11 +56,16 @@ fn metro_line(project: &Project, metro: Metro) -> (String, bool) {
 }
 
 impl PreviewPane {
-    pub fn view(&self, id: u64) -> Element<'_, Message> {
+    pub fn view(&self, id: u64, available: &[Agent]) -> Element<'_, Message> {
+        let agent = available
+            .iter()
+            .copied()
+            .find(|agent| reads_pictures(*agent));
         let body = responsive(move |space| {
-            let beside =
-                scrollable(container(self.side(id)).padding(Padding::default().right(space::XL)))
-                    .style(style::scrollbar);
+            let beside = scrollable(
+                container(self.side(id, agent)).padding(Padding::default().right(space::XL)),
+            )
+            .style(style::scrollbar);
             let shown = self.shown(id);
             if space.width < NARROW {
                 column![
@@ -218,7 +225,7 @@ impl PreviewPane {
             .into()
     }
 
-    fn side(&self, id: u64) -> Element<'_, Message> {
+    fn side(&self, id: u64, agent: Option<Agent>) -> Element<'_, Message> {
         let mut side = column![].spacing(space::HUGE).width(Length::Fill);
         if let Some(problem) = &self.problem {
             side = side.push(text(problem).size(size::META).style(style::bad));
@@ -239,6 +246,21 @@ impl PreviewPane {
             });
         }
         side = side.push(self.app(id));
+        if self.picture.is_some() {
+            let ask = agent.map(|agent| Message::Preview(id, PreviewMessage::Ask(agent)));
+            let note = match agent {
+                Some(agent) => format!(
+                    "Opens a read-only {} chat with this picture. Nothing is sent until you send it.",
+                    agent.label()
+                ),
+                None => String::from("No installed agent can read a picture."),
+            };
+            side = side.push(
+                section("Ask")
+                    .push(press("Ask about this screen", ask))
+                    .push(quiet(note)),
+            );
+        }
         side.into()
     }
 

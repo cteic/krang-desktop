@@ -1,16 +1,32 @@
 //! What the window does for a preview pane: run its live picture while it
-//! can be seen, and open a web pane beside it.
+//! can be seen, and open a web pane or a chat beside it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::{Subscription, Task};
 
-use crate::preview::picture;
+use crate::chat::{Agent, Mode, attach};
+use crate::preview::picture::{self, Picture};
 use crate::preview::watch;
 use crate::shell::layout::{PaneKind, PaneSpec};
 
 use super::super::{App, Body, Message};
 use super::{PreviewMessage, PreviewPane};
+
+/// Keeps the picture on show for a chat, and returns how the message
+/// mentions it. It has a folder to itself, because an agent may be let
+/// into the whole folder an attached file is in.
+fn keep(state_dir: &Path, picture: &Picture) -> Result<String, String> {
+    let name = format!("{}/screen-{:016x}", attach::ATTACHMENTS_DIR, picture.name());
+    let folder = state_dir.join(&name);
+    picture.save(&folder.join("screen.png"))?;
+    Ok(format!("{name}/screen.png"))
+}
+
+/// What the chat opens with, for the person to finish and send.
+fn draft(mention: &str, device: &str) -> String {
+    format!("@{mention}\nThis is the app on {device}. ")
+}
 
 impl App {
     fn preview_pane(&mut self, id: u64) -> Option<&mut PreviewPane> {
@@ -59,6 +75,7 @@ impl App {
     }
 
     pub(in crate::app) fn preview(&mut self, id: u64, message: PreviewMessage) -> Task<Message> {
+        let dir = self.preview_dir();
         let Some(pane) = self.preview_pane(id) else {
             return Task::none();
         };
@@ -73,7 +90,52 @@ impl App {
                 };
                 self.split_beside(id, spec, false, true)
             }
+            PreviewMessage::Ask(agent) => {
+                let Some(picture) = pane.picture().cloned() else {
+                    return Task::none();
+                };
+                let kept = move || keep(&dir, &picture);
+                Task::perform(
+                    async move {
+                        let kept = tokio::task::spawn_blocking(kept).await;
+                        kept.unwrap_or_else(|error| Err(error.to_string()))
+                    },
+                    move |kept| Message::Preview(id, PreviewMessage::Kept(agent, kept)),
+                )
+            }
+            PreviewMessage::Kept(_, Err(why)) => {
+                self.say(format!("The picture was not attached: {why}"))
+            }
+            PreviewMessage::Kept(agent, Ok(mention)) => {
+                let (device, folder) = (pane.context(), pane.folder());
+                self.ask_about(id, agent, draft(&mention, &device), folder)
+            }
             message => pane.update(id, message),
         }
+    }
+
+    /// Opens a read-only chat beside the pane with the words typed in and
+    /// not sent.
+    fn ask_about(
+        &mut self,
+        id: u64,
+        agent: Agent,
+        draft: String,
+        folder: Option<PathBuf>,
+    ) -> Task<Message> {
+        let spec = PaneSpec {
+            title: None,
+            kind: PaneKind::Chat {
+                agent,
+                directory: self.chat_folder(folder),
+                mode: Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+                local_only: Some(false),
+                draft,
+            },
+        };
+        self.split_beside(id, spec, false, true)
     }
 }

@@ -268,6 +268,28 @@ pub fn mentions(draft: &str, folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The pictures this app kept that a draft mentions, by their names under
+/// the state folder, such as `@attachments/screen-1/screen.png`. Nothing
+/// outside the folder of kept pictures is ever one.
+pub fn kept(draft: &str, state_dir: &Path) -> Vec<PathBuf> {
+    let dir = state_dir.join(ATTACHMENTS_DIR);
+    let tokens = mention_tokens(draft).into_iter();
+    tokens
+        .filter_map(|token| {
+            inside(
+                &dir,
+                token.strip_prefix(ATTACHMENTS_DIR)?.strip_prefix('/')?,
+            )
+        })
+        .collect()
+}
+
+/// Whether an agent has a route for pictures that was seen to work, as
+/// [`apply`] has it.
+pub fn reads_pictures(agent: Agent) -> bool {
+    matches!(agent, Agent::Claude | Agent::Codex | Agent::Antigravity)
+}
+
 /// The mention being typed at the end of a draft: the text after an `@`
 /// that has no white space after it yet. `Some("")` straight after the `@`.
 pub fn typing(draft: &str) -> Option<&str> {
@@ -564,6 +586,29 @@ pub(crate) mod tests {
             Ok(Kind::Image)
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_kept_picture_is_mentioned_by_name_and_nothing_else_is() {
+        let state = scratch("kept");
+        let folder = state.join("attachments/screen-1");
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(folder.join("screen.png"), PNG);
+        let _ = std::fs::write(state.join("secret.png"), PNG);
+        let draft = "@attachments/screen-1/screen.png What is wrong here? \
+            @attachments/../secret.png @attachments//etc/hosts @secret.png";
+        assert_eq!(kept(draft, &state), [folder.join("screen.png")]);
+        for agent in Agent::ALL {
+            let file = Attachment {
+                path: folder.join("screen.png"),
+                kind: Kind::Image,
+                bytes: 1,
+            };
+            let args = vec![String::from("--json")];
+            let sent = apply(agent, &[file], "look", args, None, true, false);
+            assert_eq!(sent.is_ok(), reads_pictures(agent), "{}", agent.label());
+        }
+        let _ = std::fs::remove_dir_all(state);
     }
 
     #[test]
