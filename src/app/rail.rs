@@ -250,7 +250,7 @@ impl App {
             .partition(|index| self.has_chat(&self.tabs[*index]));
         let mut list = column![].spacing(space::XXS);
         match place {
-            None => list = list.push(self.pinned_rows()),
+            None => list = list.push(self.pinned_rows()).push(self.plugins_row()),
             Some(_) => {
                 list = list.push(self.rail_row(
                     Icon::Document,

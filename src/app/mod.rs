@@ -14,6 +14,7 @@ mod keeping_tests;
 mod palette;
 #[cfg(test)]
 mod places_tests;
+mod plugins;
 mod preview;
 mod probe;
 mod projects;
@@ -129,6 +130,7 @@ pub enum Message {
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
+    Plugins(u64, plugins::PluginsMessage),
     Worklog(u64, worklog::WorklogMessage),
     Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
@@ -193,6 +195,7 @@ enum Body {
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
     Preview(Box<PreviewPane>),
+    Plugins(Box<plugins::PluginsPane>),
 }
 
 struct Pane {
@@ -646,7 +649,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) | Body::Calendar(_) => None,
+            Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => None,
             Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
@@ -739,6 +742,11 @@ impl App {
                 let (pane, load) = DashboardPane::new(id, self.state_dir.clone());
                 task = load;
                 Body::Dashboard(Box::new(pane))
+            }
+            PaneKind::Plugins => {
+                let (pane, load) = plugins::PluginsPane::new(id);
+                task = load;
+                Body::Plugins(Box::new(pane))
             }
             PaneKind::Reviews => {
                 let (pane, load) = ReviewsPane::new(id, self.review_folders());
@@ -898,6 +906,7 @@ impl App {
             Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
+            Body::Plugins(_) => PaneKind::Plugins,
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
             },
@@ -1159,6 +1168,7 @@ impl App {
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
             Body::Preview(_) => String::from("preview"),
+            Body::Plugins(_) => String::from("plugins"),
         })
     }
 
@@ -1707,7 +1717,7 @@ impl App {
                 | Body::Work(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
-                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) | Body::Preview(_) | Body::Plugins(_) => {}
             }
         }
     }
@@ -1744,6 +1754,7 @@ impl App {
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
                             Body::Preview(_) => "preview",
+                            Body::Plugins(_) => "plugins",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2142,6 +2153,7 @@ impl App {
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
             Some(Body::Calendar(_)) => Some(Pinned::Calendar),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
+            Some(Body::Plugins(_)) => Some(Pinned::Plugins),
             _ => None,
         }
     }
@@ -2983,6 +2995,13 @@ impl App {
             }
             Message::ShowPreview => return self.show_preview(),
             Message::RunAnswer(answer) => return self.answer_command(answer),
+            Message::Plugins(id, message) => {
+                if let Some(Body::Plugins(plugins)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return plugins.update(id, message);
+                }
+            }
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
@@ -3715,6 +3734,11 @@ impl App {
             ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Preview(preview) => ("Preview", preview.context(), preview.status_note()),
+            Body::Plugins(plugins) => (
+                "Plugins",
+                String::from("installed in each agent"),
+                plugins.status_note(),
+            ),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -4030,6 +4054,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
+                Some(Body::Plugins(plugins)) => plugins.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
@@ -4254,6 +4279,8 @@ pub enum Pinned {
     Calendar,
     Worklog,
     Reviews,
+    /// Reached from a quiet row of its own, not from [`Pinned::ALL`].
+    Plugins,
 }
 
 impl Pinned {
@@ -4272,6 +4299,7 @@ impl Pinned {
             Pinned::Calendar => "Calendar",
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
+            Pinned::Plugins => "Plugins",
         }
     }
 
@@ -4282,6 +4310,7 @@ impl Pinned {
             Pinned::Calendar => PaneKind::Calendar,
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
+            Pinned::Plugins => PaneKind::Plugins,
         }
     }
 
@@ -4292,6 +4321,7 @@ impl Pinned {
             Pinned::Calendar => Icon::Calendar,
             Pinned::Worklog => Icon::Clock,
             Pinned::Reviews => Icon::Review,
+            Pinned::Plugins => Icon::Tasks,
         }
     }
 }

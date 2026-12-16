@@ -1,0 +1,133 @@
+#!/bin/sh
+# Stand-ins for the plugin commands of four agent CLIs, with made-up
+# plugins, in the shapes the real commands print. Point the app at the
+# wrappers beside this file:
+#
+#   KRANG_CLAUDE_BIN=scripts/fake-plugins/fake-claude KRANG_CODEX_BIN=scripts/fake-plugins/fake-codex
+#   KRANG_ANTIGRAVITY_BIN=scripts/fake-plugins/fake-agy KRANG_QWEN_BIN=scripts/fake-plugins/fake-qwen
+#
+# Switching off, on and removing are kept in $FAKE_PLUGINS_DIR (or the
+# state folder), so a read after an action shows the change.
+# FAKE_PLUGINS_FAIL holds words, comma separated: `codex` makes Codex's
+# list fail, `act` makes every action fail.
+set -u
+agent=$1
+shift
+dir=${FAKE_PLUGINS_DIR:-${KRANG_STATE_DIR:-${TMPDIR:-/tmp}}}
+mkdir -p "$dir"
+off="$dir/fake-plugins-off" gone="$dir/fake-plugins-gone"
+# The built-in spinner plugin starts switched off.
+[ -f "$off" ] || echo "claude:spinner-words@builtin" > "$off"
+touch "$gone"
+fails() { case ",${FAKE_PLUGINS_FAIL:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+is_off() { grep -qx "$agent:$1" "$off"; }
+is_gone() { grep -qx "$agent:$1" "$gone"; }
+on() { if is_off "$1"; then echo false; else echo true; fi; }
+
+# A skill folder with front matter, so the page can read its tool grants.
+skills="$dir/fake-plugins-files"
+skill() {
+  mkdir -p "$skills/$1/skills/$2"
+  printf -- '---\nname: %s\ndescription: Made up\nallowed-tools: %s\n---\nMade up.\n' "$2" "$3" \
+    > "$skills/$1/skills/$2/SKILL.md"
+}
+skill house-style write-up "Read, Grep"
+skill release-notes draft-notes "Read, Bash"
+skill release-notes tag-release "Bash(git tag:*)"
+skill brand-tone tone-check "Read, WebFetch"
+
+act() {
+  if fails act; then
+    echo "Error: could not save the settings file: permission denied" >&2
+    exit 1
+  fi
+  case $1 in
+    off) echo "$agent:$2" >> "$off" ;;
+    on) grep -vx "$agent:$2" "$off" > "$off.new"; mv "$off.new" "$off" ;;
+    gone) echo "$agent:$2" >> "$gone" ;;
+  esac
+  echo "Done: $1 $2"
+  exit 0
+}
+
+# The id after `--`, or the last word.
+id() { for word in "$@"; do last=$word; done; echo "$last"; }
+
+case "$agent ${1:-} ${2:-}" in
+"claude plugin list")
+  printf '['
+  sep=""
+  for p in house-style@cteic-demo:0.5.0 tracker-bridge@cteic-demo:0.2.0 brand-tone@demo-market:1.4.0 \
+    chart-helper@demo-market:1.1.1 release-notes@demo-market:2.0.0 spinner-words@builtin:unknown; do
+    pid=${p%:*} version=${p##*:} name=${p%%@*}
+    is_gone "$pid" && continue
+    printf '%s{"id":"%s","version":"%s","scope":"user","enabled":%s,"installPath":"%s/%s"}' \
+      "$sep" "$pid" "$version" "$(on "$pid")" "$skills" "$name"
+    sep=,
+  done
+  printf ']\n'
+  ;;
+"claude plugin details")
+  name=$(id "$@")
+  name=${name%%@*}
+  case $name in
+    house-style) desc="How the team writes: tone, words to avoid, the house layout" parts="Skills (1)  write-up" cost=120 rows="write-up  ~120  ~3.1k" ;;
+    tracker-bridge) desc="Issues from the team tracker, as tools" parts="MCP servers (1)  tracker  (tool schemas resolved at runtime; not counted)" cost=0 rows="" ;;
+    brand-tone) desc="Checks writing against a brand guide" parts="Skills (1)  tone-check
+  Agents (3)  reviewer, rewriter, summariser
+  MCP servers (4)  docs, wiki, drive, calls  (tool schemas resolved at runtime; not counted)" cost=2410 rows="reviewer  ~900  ~1.2k
+  rewriter  ~800  ~1.1k" ;;
+    chart-helper) desc="Draws a chart from a table" parts="Skills (1)  chart" cost=80 rows="chart  ~80  ~2.7k" ;;
+    release-notes) desc="Drafts release notes and tags the release" parts="Skills (2)  draft-notes, tag-release
+  Hooks (1)  PreToolUse  (harness-only, no model context cost)" cost=310 rows="draft-notes  ~180  ~2.2k
+  tag-release  ~130  ~900" ;;
+    spinner-words) desc="The words beside the spinner" parts="" cost=0 rows="" ;;
+    *) echo "Plugin \"$name\" not found. Run \`claude plugin list\` to see installed plugins."; exit 0 ;;
+  esac
+  printf '%s\n  Description: %s\n\nComponent inventory\n  %s\n\nProjected token cost\n  Always-on:   ~%s tok   added to every session\n' \
+    "$name" "$desc" "${parts:-Skills (0)}" "$cost"
+  [ -z "$rows" ] || printf '\nPer-component (rounded)\n  component  always-on  on-invoke\n  %s\n' "$rows"
+  ;;
+"claude plugin disable") act off "$(id "$@")" ;;
+"claude plugin enable") act on "$(id "$@")" ;;
+"claude plugin uninstall") act gone "$(id "$@")" ;;
+"claude plugin update") act update "$(id "$@")" ;;
+"codex plugin list")
+  if fails codex; then
+    echo "Error: failed to load marketplace config: missing field \`name\` at line 3" >&2
+    exit 1
+  fi
+  printf '{"installed":['
+  sep=""
+  for p in house-style@cteic-demo:0.4.0 chart-helper@demo-market:1.1.1 sheets@demo-runtime:26.1.0; do
+    pid=${p%:*} version=${p##*:}
+    is_gone "$pid" && continue
+    printf '%s{"pluginId":"%s","name":"%s","marketplaceName":"%s","version":"%s","installed":true,"enabled":true}' \
+      "$sep" "$pid" "${pid%%@*}" "${pid#*@}" "$version"
+    sep=,
+  done
+  printf '],"available":[]}\n'
+  ;;
+"codex plugin remove") act gone "$(id "$@")" ;;
+"agy plugin list")
+  if is_gone release-notes; then echo '[]'; exit 0; fi
+  printf '[{"name":"release-notes","enabled":%s,"version":"1.9.0","source":"claude-code","path":"%s/release-notes","skills":["draft-notes","tag-release"],"mcpServers":[],"hooks":["release-notes"]}]\n' \
+    "$(on release-notes)" "$skills"
+  ;;
+"agy plugin disable") act off "$(id "$@")" ;;
+"agy plugin enable") act on "$(id "$@")" ;;
+"agy plugin uninstall") act gone "$(id "$@")" ;;
+"qwen extensions list")
+  if is_gone tide-tables; then echo "No extensions installed."; exit 0; fi
+  if is_off tide-tables; then mark="✗"; else mark="✓"; fi
+  printf '%s tide-tables (0.2.0)\n Description: Tide times for a harbour\n Source: /Users/demo/ext/tide-tables (Type: local)\n Commands:\n  /tides\n MCP servers:\n  tides\n' "$mark"
+  ;;
+"qwen extensions disable") act off "$(id "$@")" ;;
+"qwen extensions enable") act on "$(id "$@")" ;;
+"qwen extensions uninstall") act gone "$(id "$@")" ;;
+"qwen extensions update") act update "$(id "$@")" ;;
+*)
+  echo "fake-plugins: no made-up answer for: $agent $*" >&2
+  exit 2
+  ;;
+esac

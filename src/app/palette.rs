@@ -54,6 +54,10 @@ pub const COMMANDS: [(Command, &str); 50] = [
     (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
+    (
+        Command::Show(Pinned::Plugins),
+        "Go to plugins: what each agent has installed",
+    ),
     (Command::Settings, "Open the settings"),
     (
         Command::NewTab(NewPane::Terminal),

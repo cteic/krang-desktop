@@ -5,6 +5,7 @@ pub mod chat;
 pub mod documents;
 pub mod files;
 pub mod kd;
+pub mod plugins;
 pub mod preview;
 pub mod review;
 pub mod shell;

@@ -618,6 +618,13 @@ preview pane** in the palette opens it, and `type = "preview"` in a layout.
 An emulator takes presses, drags and typing. A simulator is to look at.
 `docs/preview.md` says what works on iOS, Android and the web, and why.
 
+## The plugins page
+
+What each agent's CLI has installed, what it adds, what it costs in tokens
+each turn by that CLI's own figure, and buttons that ask before they switch
+one off. It is the quiet **Plugins** row under Home's tabs in the rail.
+`docs/plugins.md` has every rule.
+
 ## The reviews pane
 
 Work that waits for review, in one list: local branches with no pull

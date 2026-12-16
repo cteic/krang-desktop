@@ -98,3 +98,9 @@ Krang, Midnight, Graphite and Clay, dark and light.
 Two words typed, the results with the words marked, and the chat opened at the match. Up and Down move between the matches in it.
 
 ![Search chats finds the chats that say blank date, opens one at the message, then steps between its matches](images/demos/search.gif)
+
+## Plugins
+
+What each agent has installed, one plugin opened, and one switched off after the question that shows the command.
+
+![The plugins page: rows by tokens each turn, release-notes opened with its hooks and grants, then Switch off asked and answered](images/demos/plugins.gif)
