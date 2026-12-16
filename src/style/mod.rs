@@ -148,6 +148,14 @@ pub mod measure {
     /// The same column with a project's documents, whose names run longer.
     pub const DOCUMENTS: f32 = 216.0;
     pub const PROPERTY_KEY: f32 = 88.0;
+    /// From this width a pane sets a second column beside its list.
+    pub const TWO_COLUMNS: f32 = 880.0;
+    /// That second column.
+    pub const ASIDE: f32 = 320.0;
+    /// The widest a list of rows gets, so a row's end stays near its start.
+    pub const LIST: f32 = 960.0;
+    /// The field that picks one project of several.
+    pub const PICKER: f32 = 168.0;
     /// One hour on the day's timeline, so a quarter of an hour is 12.
     pub const HOUR: f32 = 48.0;
     /// The least height of a block on the timeline: one line of `META`.

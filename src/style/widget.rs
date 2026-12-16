@@ -5,9 +5,10 @@
 //! for: hairlines, the drawn icons of a status line, step markers.
 
 use iced::border::{self, Radius};
+use iced::overlay::menu;
 use iced::widget::{
-    Space, button, column, container, markdown, pane_grid, row, scrollable, text, text_editor,
-    text_input,
+    Space, button, column, container, markdown, pane_grid, pick_list, row, scrollable, text,
+    text_editor, text_input,
 };
 use iced::{Background, Border, Color, Element, Length, Padding, Shadow, Theme, Vector};
 
@@ -567,6 +568,36 @@ pub fn composer(theme: &Theme, status: text_editor::Status) -> text_editor::Styl
         placeholder: tokens.muted,
         value: tokens.ink,
         selection: tokens.terminal.selection,
+    }
+}
+
+/// A field that opens a list to pick from.
+pub fn picker(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let tokens = tokens(theme);
+    let edge = match status {
+        pick_list::Status::Opened { .. } => tokens.accent,
+        pick_list::Status::Hovered => tokens.muted,
+        pick_list::Status::Active => tokens.line,
+    };
+    pick_list::Style {
+        text_color: tokens.ink,
+        placeholder_color: tokens.muted,
+        handle_color: tokens.muted,
+        background: Background::Color(Color::TRANSPARENT),
+        border: outline(edge, radius::S),
+    }
+}
+
+/// The list a [`picker`] opens.
+pub fn picker_menu(theme: &Theme) -> menu::Style {
+    let tokens = tokens(theme);
+    menu::Style {
+        background: Background::Color(tokens.paper),
+        border: outline(edge(tokens), radius::S),
+        text_color: tokens.ink,
+        selected_text_color: tokens.ink,
+        selected_background: Background::Color(tokens.line),
+        shadow: soft_shadow(tokens),
     }
 }
 
