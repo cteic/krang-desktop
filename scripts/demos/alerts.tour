@@ -1,0 +1,26 @@
+# A terminal asks for you while you work in another: its edge and its
+# marks show, Cmd+J goes there, and the first key clears it.
+cut
+await "Terminal"
+point @900,500
+wait 800
+roll
+wait 600
+click @1000,420
+type sleep 3; printf '\e]9;Build finished, 3 tests failed\a'
+wait 300
+key enter
+wait 500
+click @500,420
+type git status
+wait 300
+key enter
+wait 4200
+click "Home"
+wait 2200
+key cmd+j
+wait 1800
+type clear
+wait 300
+key enter
+wait 2000
