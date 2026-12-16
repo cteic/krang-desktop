@@ -69,7 +69,7 @@ impl Meter {
 }
 
 /// Reads `YYYY-MM-DDTHH:MM:SSZ`, with or without a fraction of a second.
-fn utc_seconds(text: &str) -> Option<i64> {
+pub(super) fn utc_seconds(text: &str) -> Option<i64> {
     let text = text.trim().strip_suffix('Z')?;
     let (day, time) = text.split_once('T')?;
     let mut day = day.split('-').map(str::parse::<i64>);
