@@ -3,6 +3,7 @@
 //! state folder. `settings.toml` is the person's own file, so the app never
 //! writes to it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,10 @@ pub struct Prefs {
     pub outside_usage: bool,
     /// Keep an icon in the menu bar.
     pub menu_bar: bool,
+    /// Who pays for each agent's turns, by the agent's name. An agent not
+    /// named here uses the person's own login. No key is ever kept here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub billing: BTreeMap<String, crate::chat::billing::Choice>,
 }
 
 pub const RAIL: f32 = 248.0;
@@ -62,6 +67,7 @@ impl Default for Prefs {
             show_sensitive: false,
             outside_usage: true,
             menu_bar: true,
+            billing: BTreeMap::new(),
         }
     }
 }
