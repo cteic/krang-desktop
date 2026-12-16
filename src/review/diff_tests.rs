@@ -124,3 +124,21 @@ fn odd_text_never_stops_the_reader() {
     assert_eq!(windows.hunks[0].lines[0].text, "one\r");
     assert_eq!(windows.hunks[0].lines[1].text, "one");
 }
+
+#[test]
+fn a_very_large_diff_is_read_in_full_and_soon() {
+    let mut printed = String::from("diff --git a/big b/big\n--- a/big\n+++ b/big\n");
+    printed.push_str("@@ -0,0 +1,200000 @@\n");
+    for number in 0..200_000 {
+        printed.push_str(&format!("+line {number} of a file that is far too long\n"));
+    }
+    let started = std::time::Instant::now();
+    let file = one(&printed);
+    assert_eq!(file.added(), 200_000);
+    assert_eq!(
+        file.hunks[0].lines.last().and_then(|line| line.new),
+        Some(200_000)
+    );
+    // Generous, for a busy machine and a build with no optimisation.
+    assert!(started.elapsed().as_secs() < 5);
+}
