@@ -1955,3 +1955,41 @@ look on GitHub itself.
 
 Twenty older evidence pictures showed a real user name, machine name or home
 path. Those parts are covered with a grey box. Nothing else in them changed.
+
+## 2026-12-16, evening: touch on an iOS simulator
+
+**What.** The preview pane offers **Control this simulator** for a booted iOS
+simulator. It runs Expo Device Hub 0.28.0 beside the app and shows its page
+where the picture was, in a web view that may go nowhere but the hub.
+
+**Why.** No tool that comes with Xcode taps or types in a simulator. The hub
+was chosen earlier the same day ([ios-control.md](../ios-control.md)).
+
+**Decisions.**
+
+- The hub is installed only on a press, at one exact version, with npm's
+  install scripts off and an empty npm settings file.
+- It always gets a token, 127.0.0.1 and H.264. After the start, `lsof`
+  checks the hub's process group listens on this Mac only.
+- The page's address holds the token, so it lives in memory only and prints
+  as `Address(hidden)`. The web view keeps nothing on disk.
+- Stopping sends SIGTERM and leaves a small shell process to wait a minute
+  and then SIGKILL, so quitting never waits. Hubs go in their own list
+  beside the agents' one, ended at the next start.
+- A simulator that restarts gets its hub back with no press: the hub
+  stopped landing taps after a restart in the earlier trial.
+
+**Evidence.** Measured through the app's own pane on a new test simulator,
+with a test page in Safari logging each touch: 20/20 and 19/20 taps landed,
+typing was exact, the page scrolled, and the picture changed a median of
+114 ms after a tap. A new Expo app in Expo Go: 19/20 taps, exact typing,
+229 ms. The Mac's load average was over 300. Details in
+[ios-control.md](../ios-control.md).
+
+**Defects found on the way.** The self-test's end did not stop a hub, which
+then ran on after the app; it does now. The test script once named its state
+`__d`, which is Metro's own module loader, and the hub's page did not start.
+
+**Not checked.** A development build, how long a start takes, hours of use,
+an Intel Mac and Node.js 20 (the floor chosen, not tried). The page is not
+in the app's own pictures, so the GIF shows the steps around it only.

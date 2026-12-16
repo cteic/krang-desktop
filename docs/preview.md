@@ -14,30 +14,40 @@ layout. `directory` names the project's folder.
 | | iOS simulator | Android emulator | Web version |
 | - | - | - | - |
 | Picture | Live, about 1 a second | Live, about 1.4 a second | The real page, in a web pane |
-| Tap, drag, scroll | No. Use the simulator's window | Yes | Yes |
-| Type | No | Yes, plain English letters, digits and signs | Yes |
+| Tap, drag, scroll | With **Control this simulator** | Yes | Yes |
+| Type | With **Control this simulator** | Yes, plain English letters, digits and signs | Yes |
 | Back, Home, Enter, Delete | No | Yes | Not needed |
 | Reload | Press r in Metro's terminal | A button, which presses R twice | Reload in the web pane |
 | Developer menu | Press d in Metro's terminal | A button, which presses the menu key | Not offered |
 | Start one that is off | Yes, when you press Start | Yes, when you press Start | Needs Metro |
 | Ask about this screen | Yes | Yes | No |
-| Needs | Xcode | Android's `platform-tools` and `emulator` | An Expo project with `react-native-web` |
+| Needs | Xcode. Touch also needs Node.js 20 or newer and Apple silicon | Android's `platform-tools` and `emulator` | An Expo project with `react-native-web` |
 
 Real phones are not listed. The pane never starts, stops or installs
-anything unless you press a button.
+anything unless you press a button. One exception: a simulator that had
+touch and restarts gets it back by itself.
 
 On Android, Reload types R twice. With the cursor in a text box, the app
 gets the two letters instead. The emulator's `input` command takes only
 plain ASCII text, so the pane refuses anything else and says so.
 
-## Why a simulator cannot be tapped here
+## Touch on a simulator
 
 `simctl` and `devicectl`, the tools that come with Xcode, have no command
 that taps, scrolls or types (read in their help on Xcode 27.0). The tools
 that can do it use Apple's private frameworks, or install a test driver on
-the simulator. This app uses neither today. [The plan](ios-control.md) is to
-run Expo Device Hub beside it. **Show its window** brings Xcode's own
-simulator window to the front.
+the simulator. **Control this simulator** runs one of them, Expo Device Hub,
+beside the app and shows its page in place of the picture. It asks before
+it installs anything. [Touch on an iOS simulator](ios-control.md) says what
+it installs, what it may and may not do, and how fast it is. **Show its
+window** brings Xcode's own simulator window to the front instead.
+
+| Asked before the install | Starting | No Node.js |
+| --- | --- | --- |
+| ![The install question](../tests/visual/preview-control-ask-dark.png) | ![Starting the hub](../tests/visual/preview-control-starting-light.png) | ![Node.js is missing](../tests/visual/preview-control-no-node-dark.png) |
+
+The hub's page is a system web view, which the app's own pictures leave
+out, so none of these shows it.
 
 | Way | Gives | Costs |
 | --- | ----- | ----- |
@@ -45,12 +55,12 @@ simulator window to the front.
 | `simctl io recordVideo` | A file, readable only after it stops | Cannot be live |
 | ScreenCaptureKit | Picture at the screen's rate. Not measured | Screen Recording permission, a new crate, a visible window |
 | [serve-sim](https://github.com/EvanBacon/serve-sim) | Its README claims 60 a second, with touch. Not run here | Node and an npm package, Apache-2.0. Uses private frameworks |
-| [Expo Device Hub](https://expo.dev/blog/xcode-27-device-hub-expo-device-hub) | serve-sim and an Android one in a local web page. Not run here | An npm package, MIT. Expo SDK 57 or newer |
+| [Expo Device Hub](https://expo.dev/blog/xcode-27-device-hub-expo-device-hub) | Picture and touch in a local web page. In use here, for touch | An npm package, MIT. Uses private frameworks |
 | [idb](https://github.com/facebook/idb) | Picture and touch. Not run here | A Homebrew install, MIT. Uses private frameworks |
 | Maestro | Taps through XCTest, 1.4 s each when tried | Installs a driver on the simulator, Apache-2.0 |
 
-serve-sim and Expo Device Hub show a local web page, so either could open in
-a web pane with no change to this app.
+serve-sim and Expo Device Hub show a local web page. The pane shows the
+hub's in a web view that may go nowhere but the hub.
 
 ## Metro and the project
 
@@ -105,6 +115,9 @@ cargo run --release --example preview_rate -- android emulator-5554 20
   `attachments/` in the state folder and opens a read-only chat with the
   picture mentioned. It goes to the agent's provider when you press Send.
 - A kept picture stays until you delete it.
+- The device hub, once installed, is in `device-hub/` in the state folder,
+  with its own state in `device-hub/state/`. Its page's address holds a
+  token and is never saved.
 
 ## Trying it without a device
 
