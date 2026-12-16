@@ -26,6 +26,8 @@ pub enum Act {
     Note,
     /// Ask an agent about the part the keys are on.
     Ask,
+    /// Write a review for GitHub.
+    Review,
     Back,
 }
 
@@ -65,6 +67,7 @@ pub fn act(key: &Key, modifiers: Modifiers) -> Option<Act> {
             "i" => Act::About,
             "c" => Act::Note,
             "a" => Act::Ask,
+            "w" => Act::Review,
             _ => return None,
         },
         Key::Unidentified => return None,
@@ -72,7 +75,7 @@ pub fn act(key: &Key, modifiers: Modifiers) -> Option<Act> {
 }
 
 /// The keys as the screen's last line names them.
-pub const NAMED: [(&str, &str); 11] = [
+pub const NAMED: [(&str, &str); 12] = [
     ("n p", "change"),
     ("] [", "file"),
     ("v", "viewed"),
@@ -80,6 +83,7 @@ pub const NAMED: [(&str, &str); 11] = [
     ("o", "open a fold"),
     ("c", "note"),
     ("a", "ask an agent"),
+    ("w", "write a review"),
     ("s", "only what is new"),
     ("d", "side by side"),
     ("f", "files"),

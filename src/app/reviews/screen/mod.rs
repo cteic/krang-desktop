@@ -36,6 +36,7 @@ mod tests;
 pub use fetch::read;
 pub use keys::{Act, act};
 use paint::Paint;
+use posting::{PostMessage, Posting};
 use sheet::{Remark, Row, Sheet};
 use talk::{Dock, TalkMessage};
 
@@ -57,6 +58,7 @@ pub enum ScreenMessage {
     /// Show a file at one of its lines, by the line's place in the diff.
     Find(usize, usize),
     Talk(TalkMessage),
+    Post(PostMessage),
     /// A press on a row: the keys act on it from now on.
     Press(usize),
 }
@@ -200,6 +202,8 @@ pub struct Screen {
     /// What its author wrote, parsed.
     pub words: Vec<iced::widget::markdown::Item>,
     pub dock: Dock,
+    /// The review that is being written for GitHub, over the diff.
+    pub posting: Option<Posting>,
     /// What went wrong last, such as a mark that could not be saved.
     pub said: Option<String>,
     /// Where marks are kept. None keeps nothing.

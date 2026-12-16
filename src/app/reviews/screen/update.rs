@@ -95,6 +95,7 @@ impl Screen {
                 }
             }
             ScreenMessage::Talk(message) => self.talk(id, message),
+            ScreenMessage::Post(message) => self.post(id, message),
             ScreenMessage::Act(act) => return self.act(id, act),
         };
         (task, Then::Stay)
@@ -249,7 +250,7 @@ impl Screen {
         self.said = None;
         if !self.reaches(act) {
             let task = match act {
-                Act::Back => self.back(),
+                Act::Back => self.back(id),
                 _ => Task::none(),
             };
             return (task, Then::Stay);
@@ -346,22 +347,27 @@ impl Screen {
                 };
                 Task::none()
             }
+            Act::Review => {
+                self.begin();
+                Task::none()
+            }
         };
         (task, Then::Stay)
     }
 
-    /// Whether an act reaches the diff. A box that is open under it
-    /// takes Escape, and nothing else passes it by.
+    /// Whether an act reaches the diff. A page or a box that is open over
+    /// it takes Escape, and nothing else passes it by.
     fn reaches(&self, act: Act) -> bool {
         let asking = matches!(self.dock, Dock::Ask) && act != Act::Back;
-        asking || matches!(self.dock, Dock::Closed)
+        self.posting.is_none() && (asking || matches!(self.dock, Dock::Closed))
     }
 
     /// Closes what is open over the diff, when it holds no words.
-    fn back(&mut self) -> Task<Message> {
+    fn back(&mut self, id: u64) -> Task<Message> {
         let empty = |content: &iced::widget::text_editor::Content| content.text().trim().is_empty();
-        let kept = match &self.dock {
-            Dock::Note(_, content, _) => !empty(content),
+        let kept = match (&self.posting, &self.dock) {
+            (Some(posting), _) => !empty(&posting.body),
+            (None, Dock::Note(_, content, _)) => !empty(content),
             _ => false,
         };
         if kept {
@@ -369,7 +375,10 @@ impl Screen {
             return Task::none();
         }
         self.dock = Dock::Closed;
-        Task::none()
+        match self.posting {
+            Some(_) => self.post(id, super::PostMessage::Close),
+            None => Task::none(),
+        }
     }
 
     /// Opens the fold the keys are on, or the folded file on show.

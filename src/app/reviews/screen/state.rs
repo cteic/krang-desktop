@@ -79,6 +79,7 @@ impl Screen {
             height: 0.0,
             listed: 0.0,
             dock: Dock::default(),
+            posting: None,
             words: iced::widget::markdown::parse(&words).collect(),
             // A review that could not be loaded is not written over.
             state: state.filter(|_| said.is_none()),

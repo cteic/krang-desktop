@@ -128,6 +128,9 @@ impl Screen {
     }
 
     fn ready(&self, id: u64, mode: Mode) -> Element<'_, Message> {
+        if let Some(posting) = &self.posting {
+            return self.post_page(id, posting);
+        }
         let page = match self.entry() {
             Some(entry) => self.file(id, mode, entry),
             None => self.about(id, mode),

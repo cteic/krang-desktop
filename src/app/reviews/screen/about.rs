@@ -143,7 +143,8 @@ impl Screen {
                 .padding(Padding::from([space::XS, space::L]))
                 .style(style::secondary)
                 .on_press(Message::Reviews(id, open));
-            body = body.push(open);
+            let write = self.press(id, "Write a review", Act::Review);
+            body = body.push(row![write, open].spacing(space::M));
         }
         body = self.checks(id, body);
         body = self.github(body);
