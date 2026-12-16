@@ -61,12 +61,24 @@ impl App {
             App::Antigravity | App::AntigravityCli => Agent::Antigravity,
         }
     }
+
+    pub(super) fn claude(entrypoint: &str) -> Self {
+        match entrypoint {
+            "claude-desktop" => App::ClaudeDesktop,
+            "cli" => App::ClaudeCode,
+            "sdk-cli" => App::ClaudeProgram,
+            _ => App::ClaudeOther,
+        }
+    }
 }
 
 /// Which shape a file has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
+    Claude,
     Qwen,
+    /// The app, or its command line when true.
+    Antigravity(bool),
 }
 
 /// One model reply. The four counts never overlap: `input` is what was
@@ -143,9 +155,14 @@ pub fn hash(text: &str) -> u64 {
 /// The lines worth reading in full. Every other line is only looked at for
 /// damage, because most of a record is what was said and what tools gave.
 fn wanted(shape: Shape) -> &'static Regex {
+    static CLAUDE: LazyLock<Regex> = LazyLock::new(|| words("assistant|user"));
     static QWEN: LazyLock<Regex> = LazyLock::new(|| words("assistant|user"));
+    static ANTIGRAVITY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""USER_INPUT"|"input_tokens""#).expect("a fixed pattern"));
     match shape {
+        Shape::Claude => &CLAUDE,
         Shape::Qwen => &QWEN,
+        Shape::Antigravity(_) => &ANTIGRAVITY,
     }
 }
 
@@ -169,7 +186,7 @@ pub fn read(shape: Shape, name: &str, mut lines: impl BufRead, since: u64) -> Re
             (true, _) => true,
             (false, false) => false,
             (false, true) if !wanted(shape).is_match(said) => true,
-            (false, true) => reader.take(shape, said).is_some(),
+            (false, true) => reader.take(shape, name, said).is_some(),
         };
         if !fits {
             reader.found.skipped += 1;
@@ -201,9 +218,11 @@ pub(super) fn seconds(time: Option<&String>) -> Option<u64> {
 
 impl Reader {
     /// None is a line that does not fit its shape.
-    fn take(&mut self, shape: Shape, line: &[u8]) -> Option<()> {
+    fn take(&mut self, shape: Shape, name: &str, line: &[u8]) -> Option<()> {
         match shape {
+            Shape::Claude => self.claude(line),
             Shape::Qwen => self.qwen(line),
+            Shape::Antigravity(cli) => self.antigravity(cli, name, line),
         }
     }
 
