@@ -22,6 +22,9 @@ use super::Message;
 mod github;
 mod local_view;
 mod read;
+// Nothing opens the screen yet.
+#[allow(dead_code, unused_imports)]
+pub(super) mod screen;
 mod update;
 mod window;
 
