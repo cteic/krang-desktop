@@ -58,6 +58,7 @@ fn pane() -> ReviewsPane {
     let listing = Listing {
         pulls: pulls(),
         total: 2,
+        viewer: "demo-owner".into(),
     };
     ReviewsPane {
         projects: vec![

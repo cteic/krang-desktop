@@ -22,12 +22,14 @@ pub const MAX_PAGES: usize = 10;
 /// threads are asked for here because `gh pr list --json` does not say
 /// which are resolved.
 pub const QUERY: &str = "query($owner: String!, $name: String!, $after: String) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 40, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       totalCount
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title url isDraft baseRefName headRefName additions deletions
+        number title body url isDraft baseRefName headRefName additions deletions
+        author { login } headRefOid baseRefOid changedFiles
         mergeable mergeStateStatus reviewDecision updatedAt
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { nodes {
           __typename
@@ -35,7 +37,7 @@ pub const QUERY: &str = "query($owner: String!, $name: String!, $after: String) 
           ... on StatusContext { context state }
         } } } } } }
         reviews(last: 20) { nodes { author { login } submittedAt } }
-        reviewThreads(first: 50) { totalCount nodes { isResolved path line
+        reviewThreads(first: 50) { totalCount nodes { isResolved path line diffSide
           comments(first: 1) { nodes { author { login } body } } } }
       }
     }
@@ -76,6 +78,8 @@ pub struct Listing {
     /// How many are open in all, which is more than `pulls` when the read
     /// stopped at [`MAX_PAGES`].
     pub total: usize,
+    /// The account `gh` is signed in as.
+    pub viewer: String,
 }
 
 async fn ask(
@@ -121,11 +125,13 @@ pub async fn fetch(program: &Path, path: &str, repo: &Repo) -> Result<Listing, S
     let mut listing = Listing {
         pulls: Vec::new(),
         total: 0,
+        viewer: String::new(),
     };
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
         let page = parse(&ask(program, path, repo, after.as_deref()).await?)?;
         listing.total = page.total.max(listing.pulls.len() + page.pulls.len());
+        listing.viewer = page.viewer;
         listing.pulls.extend(page.pulls);
         after = page.next;
         if after.is_none() {
