@@ -1,0 +1,14 @@
+#!/bin/sh
+# A stand-in for Node.js: says its version, and runs scripts/fake-device-hub
+# for the hub's program. KRANG_NODE_BIN=scripts/fake-node points the app at it.
+here=$(cd "$(dirname "$0")" && pwd)
+case "${1:-}" in
+  --version) echo v24.0.0 ;;
+  */node_modules/expo-device-hub/dist/server/cli.mjs)
+    folder=${1%/node_modules/expo-device-hub/dist/server/cli.mjs}
+    shift
+    # What the app gave the hub, before python adds its own.
+    env | cut -d= -f1 | sort > "$folder/hub-env"
+    exec python3 "$here/fake-device-hub" --folder "$folder" "$@" ;;
+  *) echo "fake-node: not answered: $*" >&2; exit 2 ;;
+esac
