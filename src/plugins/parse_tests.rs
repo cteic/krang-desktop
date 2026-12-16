@@ -103,3 +103,89 @@ fn claude_details_give_parts_and_its_own_token_figures() {
     assert_eq!(tokens("~0"), Some(0));
     assert_eq!(tokens("lots"), None);
 }
+
+#[test]
+fn codex_list_reads_the_installed_list() {
+    let printed = r#"{"installed":[
+      {"pluginId":"sheets@demo-runtime","name":"sheets","marketplaceName":"demo-runtime",
+       "version":"26.1.0","installed":true,"enabled":true,
+       "source":{"source":"local","path":"/Users/demo/.cache/demo/sheets"},"authPolicy":"ON_USE"},
+      {"pluginId":"gone@demo-runtime","installed":false},
+      {"pluginId":"lean@demo-runtime"}
+    ],"available":[{"pluginId":"other@x"}]}"#;
+    let plugins = codex_list(printed).unwrap();
+    assert_eq!(plugins.len(), 2);
+    assert_eq!(plugins[0].agent, Agent::Codex);
+    assert_eq!(plugins[0].source.as_deref(), Some("demo-runtime"));
+    assert_eq!(
+        plugins[0].path,
+        Some(PathBuf::from("/Users/demo/.cache/demo/sheets"))
+    );
+    assert_eq!(plugins[0].parts, Parts::default());
+    assert_eq!(plugins[1].name, "lean");
+    assert_eq!(plugins[1].enabled, None);
+    assert!(codex_list("[]").is_err());
+}
+
+#[test]
+fn agy_list_reads_parts() {
+    let printed = r#"[{"name":"demo-kit","enabled":false,"version":"0.3.0","source":"claude-code",
+      "path":"/Users/demo/.gemini/config/plugins/demo-kit","skills":["demo-kit-cmd-hi","tidy"],
+      "mcpServers":["notes"],"hooks":["demo-kit"],"extra":true},{"enabled":true}]"#;
+    let plugins = agy_list(printed).unwrap();
+    assert_eq!(plugins.len(), 1);
+    let kit = &plugins[0];
+    assert_eq!(kit.enabled, Some(false));
+    assert_eq!(kit.source.as_deref(), Some("claude-code"));
+    assert_eq!(kit.parts.skills.as_ref().map(Vec::len), Some(2));
+    assert_eq!(kit.parts.hooks, Some(vec![String::from("demo-kit")]));
+    assert_eq!(kit.parts.agents, None);
+    assert!(agy_list("").is_err());
+}
+
+#[test]
+fn qwen_list_reads_its_text() {
+    let printed = "✓ demo-ext (0.2.0)
+ Description: A made-up extension
+ Path: /Users/demo/.qwen/extensions/demo-ext
+ Source: /Users/demo/ext/demo-ext (Type: local)
+ Origin: QwenCode
+ Enabled (User): true
+ Context files:
+  /Users/demo/.qwen/extensions/demo-ext/QWEN.md
+ Commands:
+  /hi
+ Skills:
+  tidy
+ MCP servers:
+  notes
+ Unknown section:
+  ignored
+✗ quiet-ext
+ Description: Off
+";
+    let plugins = qwen_list(printed);
+    assert_eq!(plugins.len(), 2);
+    let ext = &plugins[0];
+    assert_eq!(
+        (ext.id.as_str(), ext.version.as_deref()),
+        ("demo-ext", Some("0.2.0"))
+    );
+    assert_eq!(ext.enabled, Some(true));
+    assert_eq!(ext.source.as_deref(), Some("local"));
+    assert_eq!(
+        ext.path,
+        Some(PathBuf::from("/Users/demo/.qwen/extensions/demo-ext"))
+    );
+    assert_eq!(ext.parts.commands, Some(vec![String::from("/hi")]));
+    assert_eq!(ext.parts.skills, Some(vec![String::from("tidy")]));
+    assert_eq!(ext.parts.mcp, Some(vec![String::from("notes")]));
+    assert_eq!(ext.parts.hooks, None);
+    let quiet = &plugins[1];
+    assert_eq!(
+        (quiet.enabled, quiet.version.as_deref()),
+        (Some(false), None)
+    );
+    assert_eq!(quiet.parts.mcp, Some(Vec::new()));
+    assert!(qwen_list("No extensions installed.").is_empty());
+}
