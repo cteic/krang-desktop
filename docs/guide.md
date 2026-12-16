@@ -591,6 +591,13 @@ the only way a task begins is still **Start with ...**, pressed by you.
 `KRANG_SELFTEST_SHOW=plan` shows the plan of the first work pane, and
 `plan-end` scrolls it to its end.
 
+## The preview pane
+
+A running iOS simulator or Android emulator, live, beside the code. **Add a
+preview pane** in the palette opens it, and `type = "preview"` in a layout.
+An emulator takes presses, drags and typing. A simulator is to look at.
+`docs/preview.md` says what works on iOS, Android and the web, and why.
+
 ## The reviews pane
 
 Work that waits for review, in one list: local branches with no pull
