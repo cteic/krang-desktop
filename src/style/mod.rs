@@ -150,6 +150,8 @@ pub mod measure {
     pub const PROPERTY_KEY: f32 = 88.0;
     /// From this width a pane sets a second column beside its list.
     pub const TWO_COLUMNS: f32 = 880.0;
+    /// Below this width a row's actions go under it, not at its end.
+    pub const TIGHT: f32 = 560.0;
     /// That second column.
     pub const ASIDE: f32 = 320.0;
     /// The widest a list of rows gets, so a row's end stays near its start.

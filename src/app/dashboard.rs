@@ -255,8 +255,14 @@ impl DashboardPane {
                 self.reveal = reveal;
                 self.render();
             }
-            DashboardMessage::Filter(filter) => self.filter = filter,
-            DashboardMessage::Scope(scope) => self.scope = scope,
+            DashboardMessage::Filter(filter) => {
+                self.filter = filter;
+                self.desk.leave();
+            }
+            DashboardMessage::Scope(scope) => {
+                self.scope = scope;
+                self.desk.leave();
+            }
             DashboardMessage::More(group) => {
                 self.full.insert(group);
             }
@@ -365,7 +371,7 @@ impl DashboardPane {
     ) -> Element<'a, Message> {
         let page = responsive(move |pane: Size| {
             if pane.width >= measure::TWO_COLUMNS {
-                let tasks = container(self.tasks(id, projects))
+                let tasks = container(self.tasks(id, projects, false))
                     .max_width(measure::LIST)
                     .padding(Padding::default().right(space::HUGE));
                 return row![
@@ -379,7 +385,7 @@ impl DashboardPane {
             }
             let part = match self.aside {
                 true => self.aside(mode, focused, projects, live),
-                false => self.tasks(id, projects),
+                false => self.tasks(id, projects, pane.width < measure::TIGHT),
             };
             column![self.parts(id, live), part].spacing(space::L).into()
         });

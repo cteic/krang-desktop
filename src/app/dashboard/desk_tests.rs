@@ -179,3 +179,54 @@ fn a_list_read_before_a_write_does_not_bring_the_issue_back() {
     send(&mut pane, newer);
     assert!(shows(&pane, title) && !shows(&pane, "Undo"));
 }
+
+#[test]
+fn several_issues_are_finished_and_undone_together() {
+    let tracker = Tracker::new("bulk", "");
+    let mut pane = pane(&tracker);
+    for title in [
+        "Try a column-level diff view",
+        "Show the next low tide on the home screen",
+    ] {
+        assert!(press(&mut pane, &tracker, title).is_none());
+    }
+    assert!(shows(&pane, "2 selected"));
+    let said = press(&mut pane, &tracker, "Mark done");
+    answer(&mut pane, said);
+    assert!(shows(&pane, "2 issues: marked done."));
+    assert!(!shows(&pane, "2 selected"));
+    assert_eq!(tracker.open().len(), 5);
+    let said = press(&mut pane, &tracker, "Undo");
+    answer(&mut pane, said);
+    assert_eq!(tracker.open().len(), 7);
+    assert_eq!(status(&tracker, "TIDE-3").as_deref(), Some("todo"));
+}
+
+#[test]
+fn a_selection_with_claimed_work_asks_once_for_all_of_it() {
+    let tracker = Tracker::new("bulk-claimed", "");
+    let mut pane = pane(&tracker);
+    assert!(press(&mut pane, &tracker, "Select all").is_none());
+    assert!(shows(&pane, "7 selected"));
+    assert!(press(&mut pane, &tracker, "Mark done").is_none());
+    let why = "2 of these 7 are with an agent or in review. Undo will not bring a claim back.";
+    assert!(shows(&pane, why));
+    assert_eq!(tracker.open().len(), 7);
+    let said = press(&mut pane, &tracker, "Mark 7 done");
+    answer(&mut pane, said);
+    assert_eq!(tracker.open().len(), 0);
+    assert!(shows(&pane, "No open issues."));
+}
+
+#[test]
+fn a_new_filter_drops_the_selection_so_no_row_out_of_sight_is_finished() {
+    let tracker = Tracker::new("bulk-filter", "");
+    let mut pane = pane(&tracker);
+    assert!(press(&mut pane, &tracker, "Select all").is_none());
+    assert!(press(&mut pane, &tracker, "Stale").is_none());
+    assert!(!shows(&pane, "7 selected") && !shows(&pane, "Clear"));
+    // Only the rows on show are selected.
+    assert!(press(&mut pane, &tracker, "Select all").is_none());
+    let chosen: Vec<&String> = pane.desk.selected().iter().collect();
+    assert_eq!(chosen, ["DEMO-16"]);
+}

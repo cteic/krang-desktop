@@ -45,6 +45,10 @@ pub enum DeskMessage {
     Close(Vec<String>, Verdict),
     /// The second press, for issues an agent has.
     Sure,
+    /// Select an issue, or take it out of the selection.
+    Select(String),
+    /// Select exactly these, which is every row on show, or none.
+    SelectAll(Vec<String>),
     /// Leave those issues as they are.
     Keep,
     Undo,
@@ -63,7 +67,7 @@ pub struct Change {
 
 impl Change {
     /// Who had a claim that undoing this does not bring back.
-    pub fn claims(&self) -> Vec<&str> {
+    pub fn claims(&self) -> BTreeSet<&str> {
         let ended = self.issues.iter().filter(|issue| holds_claim(issue));
         ended
             .filter_map(|issue| issue.claimed_by.as_deref())
@@ -128,6 +132,8 @@ pub fn holds_claim(issue: &Issue) -> bool {
 
 #[derive(Debug, Default)]
 pub struct Desk {
+    /// The issues selected to be ticked off together.
+    selected: BTreeSet<String>,
     /// What waits for the second press.
     asking: Option<(Vec<String>, Verdict)>,
     /// The issues being written now, each with its verdict.
@@ -161,6 +167,18 @@ impl Desk {
                 let (ids, verdict) = self.asking.take()?;
                 self.close(&ids, verdict, issues)
             }
+            DeskMessage::Select(id) => {
+                self.asking = None;
+                if !self.selected.remove(&id) {
+                    self.selected.insert(id);
+                }
+                None
+            }
+            DeskMessage::SelectAll(ids) => {
+                self.asking = None;
+                self.selected = ids.into_iter().collect();
+                None
+            }
             DeskMessage::Keep => {
                 self.asking = None;
                 None
@@ -185,6 +203,7 @@ impl Desk {
     fn close(&mut self, ids: &[String], verdict: Verdict, issues: &[Issue]) -> Option<Job> {
         let mut chosen = Vec::new();
         for issue in issues.iter().filter(|issue| ids.contains(&issue.id)) {
+            self.selected.remove(&issue.id);
             if self.verdict_on(&issue.id).is_some() {
                 continue;
             }
@@ -267,10 +286,22 @@ impl Desk {
                 .retain(|issue| !open.contains(issue.id.as_str()));
         }
         self.changes.retain(|change| !change.issues.is_empty());
+        self.selected.retain(|id| open.contains(id.as_str()));
         if let Some((ids, _)) = &mut self.asking {
             ids.retain(|id| open.contains(id.as_str()));
         }
         self.asking.take_if(|(ids, _)| ids.is_empty());
+    }
+
+    /// Forgets the selection and the question, because the rows they are
+    /// about may no longer be on show.
+    pub fn leave(&mut self) {
+        self.selected.clear();
+        self.asking = None;
+    }
+
+    pub fn selected(&self) -> &BTreeSet<String> {
+        &self.selected
     }
 
     /// What is being written about an issue now.

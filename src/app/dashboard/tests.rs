@@ -96,7 +96,10 @@ fn what_needs_the_owner_is_shown_first_and_a_filter_shows_the_rest() {
     assert!(!shows(&pane, "Show the next low tide"));
     click(&mut pane, 1200.0, "Stale");
     assert!(shows(&pane, "Try a column diff view"));
-    assert!(shows(&pane, "demo-api · low · no change for 3 months"));
+    assert!(shows(
+        &pane,
+        "demo-api · low · to approve · no change for 3 months"
+    ));
     assert!(!shows(&pane, "Keep rows with a blank date"));
 }
 
