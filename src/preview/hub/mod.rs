@@ -8,6 +8,7 @@
 //! token is in the page's address, so the address lives only in memory.
 
 pub mod install;
+pub mod run;
 pub mod stop;
 
 use std::ffi::OsString;
