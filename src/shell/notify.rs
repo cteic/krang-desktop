@@ -181,6 +181,38 @@ pub fn note(
     }
 }
 
+/// The words for a chat, as [`note`] gives them. A chat held to local
+/// models began on a sensitive issue, so its title and its folder never go
+/// into a banner, which may show on a locked screen.
+pub fn chat_note(
+    kind: Kind,
+    agent: Agent,
+    chat_title: &str,
+    folder: Option<&str>,
+    failure: Option<&str>,
+    local_only: bool,
+) -> Note {
+    match local_only {
+        true => note(kind, agent, "", None, failure),
+        false => note(kind, agent, chat_title, folder, failure),
+    }
+}
+
+/// The words when a terminal asks for the person. They are fixed: what a
+/// terminal prints, and the title it sets, can come from any program, so
+/// neither ever reaches a banner. Only the project's folder is named.
+pub fn terminal_note(folder: Option<&str>) -> Note {
+    let place = folder
+        .and_then(folder_name)
+        .map(|name| format!(" in {name}"))
+        .unwrap_or_default();
+    Note {
+        title: String::from(APP_NAME),
+        body: format!("A terminal needs you{place}"),
+        kind: Kind::NeedsYou,
+    }
+}
+
 /// How a note left, or why it did not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -490,6 +522,46 @@ mod tests {
         for made in [&failed, &unknown] {
             assert!(!made.body.contains("sk-demo") && !made.body.contains("secret"));
         }
+    }
+
+    #[test]
+    fn a_local_only_chats_title_and_folder_never_reach_a_banner() {
+        for kind in [Kind::Done, Kind::Failed, Kind::NeedsYou] {
+            let made = chat_note(
+                kind,
+                Agent::Local,
+                "Payroll for the demo client",
+                Some("/Users/demo/src/demo-payroll"),
+                None,
+                true,
+            );
+            assert_eq!(made.title, APP_NAME);
+            let words = format!("{} {}", made.title, made.body);
+            assert!(
+                !words.contains("Payroll") && !words.contains("demo-payroll"),
+                "{words}"
+            );
+        }
+        let open = chat_note(
+            Kind::Done,
+            Agent::Codex,
+            "Fix the form",
+            Some("/src/demo-api"),
+            None,
+            false,
+        );
+        assert_eq!(
+            (open.title.as_str(), open.body.as_str()),
+            ("Fix the form", "Codex finished in demo-api")
+        );
+    }
+
+    #[test]
+    fn a_terminal_banner_has_fixed_words_only() {
+        let made = terminal_note(Some("/Users/demo/src/demo-api"));
+        assert_eq!(made.title, APP_NAME);
+        assert_eq!(made.body, "A terminal needs you in demo-api");
+        assert_eq!(terminal_note(None).body, "A terminal needs you");
     }
 
     #[test]
