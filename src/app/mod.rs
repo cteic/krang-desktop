@@ -687,7 +687,11 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
                 Body::Chat(chat)
             }
-            PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Usage => {
+                let (pane, load) = usage::UsagePane::new(id);
+                task = load;
+                Body::Usage(pane)
+            }
             PaneKind::Worklog => {
                 let (pane, load) = worklog::WorklogPane::new(id);
                 task = load;
