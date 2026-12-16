@@ -299,3 +299,62 @@ impl App {
         }
     }
 }
+
+/// For pictures: a tab of two terminals with the left one typed in and
+/// the right one waiting on a line it sent, and a tab behind whose
+/// terminal rang its bell. `list` then shows the dashboard, and
+/// `settings` the Alerts settings.
+pub(super) fn scene(app: &mut App, show: &str) -> Task<Message> {
+    use crate::shell::layout::{Axis, PaneKind, PaneSpec, TabSpec, Tree};
+    let home = dirs::home_dir().unwrap_or_default();
+    let folder = home.join("src").join("demo-api");
+    let folder = folder.to_string_lossy().into_owned();
+    let terminal = || {
+        Box::new(Tree::Pane(PaneSpec {
+            title: None,
+            kind: PaneKind::Terminal {
+                directory: Some(folder.clone()),
+                // A prompt that names no person and no machine.
+                commands: vec![String::from("PROMPT='%1~ %# '; clear")],
+            },
+        }))
+    };
+    let mut tasks = Vec::new();
+    let mut waiting = Vec::new();
+    for (title, split) in [("Tests", false), ("Build", true)] {
+        let tree = match split {
+            true => Tree::Split {
+                axis: Axis::Vertical,
+                ratio: 0.5,
+                a: terminal(),
+                b: terminal(),
+            },
+            false => *terminal(),
+        };
+        let leaves = tree.leaves().len() as u64;
+        // The last pane of each tab is the one that asks.
+        waiting.push(app.next_id + leaves - 1);
+        let (tab, task) = app.build_tab(TabSpec {
+            title: String::from(title),
+            named: true,
+            tree,
+            focus: Some(0),
+            maximized: false,
+            project: Some(folder.clone()),
+        });
+        app.tabs.push(tab);
+        app.active = app.tabs.len() - 1;
+        tasks.push(task);
+    }
+    let said = String::from("Build finished, 3 tests failed");
+    tasks.push(app.terminal_called(waiting[0], Some(Call::Bell)));
+    tasks.push(app.terminal_called(waiting[1], Some(Call::Message(said))));
+    match show {
+        "list" => tasks.push(app.show_pinned(super::Pinned::Dashboard)),
+        "settings" => tasks.push(Task::done(Message::Shortcut(
+            super::shortcuts::Action::Settings,
+        ))),
+        _ => tasks.push(app.show_tab()),
+    }
+    Task::batch(tasks)
+}

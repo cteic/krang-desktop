@@ -746,6 +746,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("sessions") => super::sessions::scene(app),
         // The same chats, with a note from one waiting as a card in another.
         Ok("note") => super::sessions::note_scene(app),
+        // Terminals that asked for the person: `alerts`, the same on the
+        // dashboard, and the Alerts settings.
+        Ok("alerts") => super::alerts::scene(app, ""),
+        Ok("alerts-list") => super::alerts::scene(app, "list"),
+        Ok("alerts-settings") => super::alerts::scene(app, "settings"),
         Ok("break") => Task::done(Message::Break(super::breaks::BreakMessage::Show)),
         Ok("output") => match find_pane(app, |pane| matches!(pane.body, Body::Worklog(_))) {
             Some(id) => Task::done(Message::Worklog(id, super::worklog::show_output())),

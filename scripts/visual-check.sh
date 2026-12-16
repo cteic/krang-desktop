@@ -160,6 +160,10 @@ scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output K
 scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
+scene alerts - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts
+scene alerts-list - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-list
+# A tall window, so the Alerts section is in sight without scrolling.
+scene alerts-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-settings KRANG_WINDOW_SIZE=1280x1640
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
