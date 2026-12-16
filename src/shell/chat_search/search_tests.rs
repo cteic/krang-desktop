@@ -252,3 +252,161 @@ fn a_stale_search_stops_and_says_it_is_not_done() {
     assert_eq!(parts, 1);
     assert_eq!(Query::parse("x"), Err(Unread::TooShort));
 }
+
+/// Peak memory of this process so far, in megabytes.
+fn peak_mb() -> f64 {
+    // SAFETY: `getrusage` writes only to the value it is handed.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    // Bytes on macOS, kilobytes on Linux.
+    let scale = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        1024.0
+    };
+    usage.ru_maxrss as f64 * scale / 1e6
+}
+
+/// Writes a file and asks the system not to keep it in its cache, so the
+/// first search reads it from the disk.
+fn write_uncached(file: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let Ok(mut out) = std::fs::File::create(file) else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    // SAFETY: the descriptor is open for the whole call.
+    unsafe {
+        libc::fcntl(out.as_raw_fd(), libc::F_NOCACHE, 1);
+    }
+    let _ = out.write_all(bytes);
+}
+
+/// Asks the system to drop a file from its cache. Unverified beyond the
+/// times it gives: a cold search that is no slower than a warm one means
+/// it did not work.
+fn evict(file: &Path) {
+    use std::os::fd::AsRawFd;
+    let Ok(open) = std::fs::File::open(file) else {
+        return;
+    };
+    let length = open.metadata().map_or(0, |about| about.len() as usize);
+    if length == 0 {
+        return;
+    }
+    // SAFETY: the mapping covers the open file and is undone before return.
+    unsafe {
+        let at = libc::mmap(
+            std::ptr::null_mut(),
+            length,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            open.as_raw_fd(),
+            0,
+        );
+        if at != libc::MAP_FAILED {
+            libc::msync(at, length, libc::MS_INVALIDATE);
+            libc::munmap(at, length);
+        }
+    }
+}
+
+/// A measurement, not a check:
+/// `cargo test --release --lib -- --ignored --nocapture two_thousand`.
+/// It writes 2,000 made-up conversations of about 50 kB each, 100 MB in
+/// all, and times searches the way the window runs them.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn two_thousand_chats_cost() {
+    use std::time::Instant;
+
+    let folder = Folder::new("two-thousand");
+    let chats = history::chats_dir(&folder.0);
+    let _ = std::fs::create_dir_all(&chats);
+    // Made-up words, so the text has a vocabulary and not one sentence.
+    let syllables = [
+        "ka", "lo", "mi", "ter", "sun", "dra", "pel", "vo", "ix", "neb", "ru", "sta",
+    ];
+    let mut seed: u64 = 7;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let word = |next: &mut dyn FnMut() -> u64| {
+        let length = 1 + next() % 3;
+        (0..length)
+            .map(|_| syllables[(next() % syllables.len() as u64) as usize])
+            .collect::<String>()
+    };
+    let mut bytes = 0;
+    let start = Instant::now();
+    for n in 0..2_000u64 {
+        let mut turns = Vec::new();
+        for turn in 0..12 {
+            let mut said: Vec<String> = (0..40).map(|_| word(&mut next)).collect();
+            let mut reply: Vec<String> = (0..640).map(|_| word(&mut next)).collect();
+            if n % 200 == 0 && turn == 5 {
+                reply.push(String::from("zanzibar ledger"));
+            }
+            said.push(String::from("importer"));
+            reply.push(String::from("the importer, with café"));
+            turns.push((said.join(" "), reply.join(" ")));
+        }
+        let turns: Vec<(&str, &str)> = turns
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let mut saved = chat(&format!("c-{n}"), 1_000 + n, &turns);
+        saved.title = history::title_of(&saved.transcript, None);
+        saved.project = Some(String::from(if n % 2 == 0 {
+            "tide-times"
+        } else {
+            "siopa"
+        }));
+        let json = serde_json::to_vec(&saved).unwrap_or_default();
+        bytes += json.len();
+        write_uncached(&chats.join(format!("c-{n}.json")), &json);
+    }
+    println!(
+        "2000 conversations, {} MB, written in {:.1} s",
+        bytes / 1_000_000,
+        start.elapsed().as_secs_f64()
+    );
+    let start = Instant::now();
+    let listed = history::list(&folder.0).len();
+    println!(
+        "the history's own index of {listed}: {:.0} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    println!("peak memory after the history's index: {:.0} MB", peak_mb());
+    for n in 0..2_000 {
+        evict(&chats.join(format!("c-{n}.json")));
+    }
+    println!("peak memory before searching: {:.0} MB", peak_mb());
+    let time = |what: &str, typed: &str| {
+        let start = Instant::now();
+        let mut first = None;
+        let found = search(&folder.0, &request(typed), &|| false, &mut |found| {
+            if first.is_none() && !found.hits.is_empty() {
+                first = Some(start.elapsed());
+            }
+        });
+        println!(
+            "{what}: first {} ms, all {:.0} ms, {} found, peak memory {:.0} MB",
+            first.map_or(String::from("-"), |at| format!(
+                "{:.0}",
+                at.as_secs_f64() * 1e3
+            )),
+            start.elapsed().as_secs_f64() * 1e3,
+            found.hits.len(),
+            peak_mb()
+        );
+    };
+    time("rare words, cold", "zanzibar ledger");
+    time("rare words, warm", "zanzibar ledger");
+    time("in every chat, warm", "importer cafe");
+    time("found nowhere, warm", "\"not in any\"");
+}
