@@ -301,6 +301,7 @@ pub fn view<'a>(id: u64, day: &Day<'a>) -> Element<'a, Message> {
     .spacing(space::M);
     let tracks = scrollable(container(tracks).padding(Padding::default().right(space::XL)))
         .id(scroll_id(id))
+        .direction(style::scroll_direction())
         .style(style::scrollbar)
         .height(Length::Fill);
     // The names stand over the tracks, which leave room for a scrollbar.

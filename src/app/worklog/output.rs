@@ -213,6 +213,7 @@ impl WorklogPane {
             view = view.push(label(problem.as_str()).style(style::bad));
         }
         scrollable(container(view).padding(Padding::default().right(space::XL)))
+            .direction(style::scroll_direction())
             .style(style::scrollbar)
             .height(Length::Fill)
             .into()

@@ -166,8 +166,6 @@ pub mod measure {
     pub const COMPOSER_MAX: f32 = 160.0;
     /// The tallest a permission request's text gets before it scrolls.
     pub const PERMIT_MAX: f32 = 220.0;
-    /// The space above an empty chat's heading.
-    pub const WELCOME_TOP: f32 = 96.0;
     /// The field a tab's name is typed in, in the bar of a narrow window.
     pub const TAB_NAME: f32 = 180.0;
     /// The soft shadow: how far it falls and how far it spreads.

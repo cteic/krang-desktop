@@ -430,6 +430,7 @@ impl UsagePane {
                 .padding(Padding::from([space::L, space::XL])),
         )
         .id(Self::scroll_id(id))
+        .direction(style::scroll_direction())
         .style(style::scrollbar)
         .height(Length::Fill)
         .into()

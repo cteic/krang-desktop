@@ -759,7 +759,6 @@ impl ChatPane {
         ]
         .spacing(space::M)
         .width(Length::Fill)
-        .padding(Padding::default().top(measure::WELCOME_TOP))
         .into()
     }
 
@@ -924,10 +923,11 @@ impl ChatPane {
             button(
                 text(label)
                     .size(size::LABEL)
+                    .font(style::ui_medium())
                     .style(style::inherit)
                     .wrapping(text::Wrapping::None),
             )
-            .padding(Padding::from([space::XXS, space::M]))
+            .padding(Padding::from([space::XS, space::M]))
             .style(style::quiet)
             .on_press_maybe(enabled.then_some(action))
         };
@@ -948,7 +948,7 @@ impl ChatPane {
         .on_press(action);
         let input = text_editor(&self.draft)
             .id(Self::input_id(id))
-            .placeholder("Ask anything. Enter sends, Shift+Enter adds a line.")
+            .placeholder("Ask anything")
             .size(size::PROSE)
             .padding(Padding::from([space::M, space::L]))
             .height(Length::Shrink)
@@ -1069,6 +1069,7 @@ impl ChatPane {
                     row![
                         text("Trust this folder? Until you do, its own agent settings, hooks and skills do not load.")
                             .size(size::LABEL)
+                            .style(style::muted)
                             .width(Length::Fill),
                         button(text("Trust").size(size::LABEL).font(style::ui_strong()).style(style::inherit))
                             .padding(Padding::from([space::XS, space::XL]))
@@ -1079,7 +1080,7 @@ impl ChatPane {
                     .align_y(iced::Alignment::Center),
                 )
                 .padding(Padding::from([space::M, space::XL]))
-                .style(style::notice),
+                .style(style::well(focused)),
             );
         }
         if self.local_only {
@@ -1103,10 +1104,9 @@ impl ChatPane {
         let total = usage_line(&self.transcript.total);
         foot = foot.push(self.composer(id, focused)).push(
             container(
-                text(if total.is_empty() {
-                    String::from("Nothing spent in this chat yet.")
-                } else {
-                    format!("This chat: {total}")
+                text(match total.is_empty() {
+                    true => String::new(),
+                    false => format!("This chat: {total}"),
                 })
                 .size(size::META)
                 .style(style::muted),
@@ -1114,17 +1114,36 @@ impl ChatPane {
             .padding(Padding::default().left(space::L)),
         );
 
-        let page: Element<'_, ChatMessage> = column![
-            scroll::anchored(
+        // A chat with nothing in it has the message box in the middle of
+        // the pane, under the agent's name. The box stays the second part of
+        // the column either way, so it keeps the keyboard when it moves.
+        let empty = self.transcript.items.is_empty();
+        let said: Element<'_, ChatMessage> = match empty {
+            true => container(items.max_width(measure::READING))
+                .center_x(Length::Fill)
+                .align_bottom(Length::FillPortion(2))
+                .padding(Padding::from([space::HUGE, space::HUGE]).bottom(space::XXL))
+                .into(),
+            false => scroll::anchored(
                 container(items.max_width(measure::READING))
                     .center_x(Length::Fill)
                     .padding(Padding::from([space::HUGE, space::HUGE]).bottom(space::XXL)),
                 Self::transcript_id(id),
-            ),
+            )
+            .into(),
+        };
+        let below = empty.then(|| {
+            iced::widget::Space::new()
+                .height(Length::FillPortion(3))
+                .into()
+        });
+        let page: Element<'_, ChatMessage> = column![
+            said,
             container(foot.max_width(measure::READING))
                 .center_x(Length::Fill)
                 .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
         ]
+        .extend(below)
         .into();
         page.map(move |message| Message::Chat(id, message))
     }

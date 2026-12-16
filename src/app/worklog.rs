@@ -788,6 +788,7 @@ impl WorklogPane {
         }
         let side = scrollable(container(side).padding(Padding::default().right(space::XL)))
             .id(Self::scroll_id(id))
+            .direction(style::scroll_direction())
             .style(style::scrollbar)
             .height(Length::Fill);
         let today = self.day == self.today();
