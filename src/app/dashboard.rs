@@ -27,6 +27,8 @@ use super::sessions::Board;
 
 mod aside;
 mod desk;
+#[cfg(test)]
+mod desk_tests;
 mod tasks;
 #[cfg(test)]
 mod tests;
