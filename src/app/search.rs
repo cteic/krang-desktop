@@ -19,6 +19,10 @@ use crate::shell::projects::name_of;
 
 use super::{App, Body, Message, Pane};
 
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;
+
 pub const SEARCH_INPUT: &str = "search-input";
 pub(super) const SEARCH_LIST: &str = "search-list";
 /// The most results drawn. The count says when there are more.
