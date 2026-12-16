@@ -9,6 +9,7 @@ pub mod checks;
 pub mod diff;
 pub mod gh;
 pub mod local;
+pub mod marks;
 pub mod noise;
 pub mod rabbit;
 pub mod repo;
