@@ -19,6 +19,16 @@ pub enum Look {
     Light,
 }
 
+/// The family of colours. Each has a dark and a light set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Paint {
+    #[default]
+    Krang,
+    Graphite,
+    Clay,
+}
+
 /// The two lists the rail can show: conversations, or projects with their
 /// editors and terminals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -33,6 +43,7 @@ pub enum Side {
 #[serde(default)]
 pub struct Prefs {
     pub look: Look,
+    pub paint: Paint,
     /// The rail's width in pixels.
     pub rail: f32,
     pub side: Side,
@@ -55,6 +66,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             look: Look::default(),
+            paint: Paint::default(),
             rail: RAIL,
             side: Side::default(),
             scale: 1.0,

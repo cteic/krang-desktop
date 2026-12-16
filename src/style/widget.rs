@@ -257,6 +257,42 @@ fn flat(ink: Color, background: Option<Color>, radius: f32) -> button::Style {
     }
 }
 
+/// The track behind a switch with two or three parts.
+pub fn segments(theme: &Theme) -> container::Style {
+    let tokens = tokens(theme);
+    container::Style::default()
+        .background(tokens.recess)
+        .border(outline(tokens.line, radius::M))
+}
+
+/// One part of that switch.
+pub fn segment(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let tokens = tokens(theme);
+        match (chosen, status) {
+            (true, _) => flat(tokens.ink, Some(tokens.line), radius::S),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                flat(tokens.ink, None, radius::S)
+            }
+            (false, _) => flat(tokens.muted, None, radius::S),
+        }
+    }
+}
+
+/// The edge that sizes the rail: nothing until the pointer is on it.
+pub fn grip<'a, Message: 'a>(lit: bool) -> Element<'a, Message> {
+    container(Space::new())
+        .width(measure::SPLIT_GRIP)
+        .height(Length::Fill)
+        .style(move |theme: &Theme| match lit {
+            true => container::Style::default()
+                .background(tokens(theme).accent)
+                .border(border::rounded(radius::FULL)),
+            false => container::Style::default(),
+        })
+        .into()
+}
+
 /// A tab in the rail.
 pub fn tab(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
@@ -587,6 +623,12 @@ pub fn scroll_direction() -> scrollable::Direction {
 
 pub fn scroll_direction_across() -> scrollable::Direction {
     scrollable::Direction::Horizontal(thin_bar())
+}
+
+/// The same bar in a lane of its own, for a list with controls at the end of
+/// its rows: the bar never lies over them.
+pub fn scroll_lane() -> scrollable::Direction {
+    scrollable::Direction::Vertical(thin_bar().spacing(space::XXS))
 }
 
 fn thin_bar() -> scrollable::Scrollbar {

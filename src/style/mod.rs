@@ -9,7 +9,7 @@ pub mod chart;
 pub mod tokens;
 pub mod widget;
 
-pub use tokens::{Mode, Terminal, Tokens, contrast, mix, readable, tokens};
+pub use tokens::{Mode, Terminal, Tokens, contrast, mix, readable, set_paint, tokens};
 pub use widget::*;
 
 use std::sync::{Arc, OnceLock};
@@ -97,8 +97,10 @@ pub mod measure {
     /// of 1.5 is drawn as one sharp pixel and one grey one at one pixel a
     /// point.
     pub const OUTLINE: f32 = 1.0;
-    /// The rail of tabs on the left.
-    pub const RAIL: f32 = 224.0;
+    /// The rail of tabs on the left, until the person sets its width.
+    pub const RAIL: f32 = crate::shell::prefs::RAIL;
+    /// The strip between the rail and the panes that is dragged to size it.
+    pub const RAIL_GRIP: f32 = 8.0;
     /// Below this window width the rail becomes a bar across the top.
     pub const NARROW: f32 = 900.0;
     /// The line beside the panes listed under a tab, and beside steps.
@@ -127,6 +129,8 @@ pub mod measure {
     pub const CHANGE_MARK: f32 = 12.0;
     /// One level of indent in the file tree.
     pub const INDENT: f32 = 18.0;
+    /// The widest a page of settings or figures is set.
+    pub const PAGE: f32 = 860.0;
     pub const SIDEBAR: f32 = 184.0;
     /// The same column with a project's documents, whose names run longer.
     pub const DOCUMENTS: f32 = 216.0;
