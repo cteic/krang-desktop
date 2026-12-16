@@ -26,6 +26,7 @@ mod local_view;
 mod queue;
 mod read;
 pub(super) mod screen;
+pub(super) mod selftest;
 mod update;
 mod window;
 

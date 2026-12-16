@@ -11,7 +11,7 @@ use iced::Rectangle;
 use crate::review::Pull;
 use crate::review::diff::File;
 use crate::review::local::Branch;
-use crate::review::marks::{Mark, Record, Subject};
+use crate::review::marks::{Mark, Record, Seen, Subject};
 use crate::review::noise;
 use crate::review::repo::Repo;
 use crate::review::source::Reading;
@@ -29,6 +29,37 @@ mod state;
 mod talk;
 mod update;
 mod view;
+
+/// What the self-test does that no key does.
+pub mod for_test {
+    use super::*;
+    use iced::widget::text_editor::Action;
+
+    /// Writes a note in the open box and keeps it.
+    pub fn note(typed: Action) -> Vec<ScreenMessage> {
+        let messages = [TalkMessage::Typed(typed), TalkMessage::Keep];
+        messages.map(ScreenMessage::Talk).to_vec()
+    }
+
+    /// Writes a comment and asks for the page that shows it.
+    pub fn look(typed: Action) -> Vec<ScreenMessage> {
+        let messages = [PostMessage::Typed(typed), PostMessage::Look];
+        messages.map(ScreenMessage::Post).to_vec()
+    }
+
+    /// Makes the first file one that was viewed before its last changed
+    /// lines were written.
+    pub fn older(screen: &mut Screen) {
+        let Some(entry) = screen.entries.first_mut() else {
+            return;
+        };
+        let mut seen = Seen::of(&entry.file, "");
+        seen.print = 0;
+        seen.lines.truncate(seen.lines.len() * 2 / 3);
+        screen.record.seen.insert(entry.file.path.clone(), seen);
+        *entry = Entry::of(entry.file.clone(), &screen.record);
+    }
+}
 
 #[cfg(test)]
 mod tests;

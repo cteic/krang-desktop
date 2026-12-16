@@ -196,6 +196,10 @@ impl Screen {
         scroll_to(diff_id(id), to)
     }
 
+    pub fn scroll_by(&mut self, id: u64, by: f32) -> Task<Message> {
+        self.scroll(id, self.offset + by)
+    }
+
     /// Scrolls so the line the keys are on is in view. After a `leap` the
     /// line is a third of the way down, with what is around it.
     fn reveal(&mut self, id: u64, leap: bool) -> Task<Message> {

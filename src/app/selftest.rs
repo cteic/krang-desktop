@@ -283,6 +283,19 @@ impl SelfTest {
         after(Duration::from_millis(1500), Step::Begin)
     }
 
+    /// Times a change the caller makes now: how long its view took to
+    /// build, and how long until a frame shows it. Gives how many it timed.
+    pub fn timed(&mut self, since: Instant, built: Duration) -> usize {
+        self.nav_times.push(built);
+        self.probe = Some(Probe { since, frames: 0 });
+        self.nav_times.len()
+    }
+
+    pub fn report_timed(&mut self, name: &str) {
+        report_summary(&format!("{name}_view"), &mut self.nav_times);
+        report_summary(&format!("{name}_to_frame"), &mut self.key_times);
+    }
+
     pub fn wants_frames(&self) -> bool {
         !self.first_frame || self.probe.is_some() || self.resize_until.is_some()
     }
@@ -834,6 +847,10 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 // Nothing has loaded yet.
                 Some((_, None)) => again,
             }
+        }
+        // `read-41]n` opens the review of pull request 41 and presses keys.
+        Ok(show) if show.starts_with("read-") => {
+            super::reviews::selftest::show(app, &show["read-".len()..], number)
         }
         // Types into the first editor, then changes its file on disk before
         // the pause that saves, so the pane has to ask. The file is the
