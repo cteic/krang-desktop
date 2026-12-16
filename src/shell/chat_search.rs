@@ -9,6 +9,8 @@
 use std::ops::Range;
 
 pub mod scan;
+#[cfg(test)]
+mod search_tests;
 
 /// The fewest letters a query must have before it is searched for.
 pub const LEAST: usize = 2;
