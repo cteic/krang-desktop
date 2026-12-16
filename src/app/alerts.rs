@@ -23,6 +23,7 @@ use crate::style::{self, measure, radius};
 use crate::term::alert::Call;
 use crate::term::view::Input;
 
+use super::sessions::Calling;
 use super::{App, Body, Message, Pane};
 
 /// A terminal that asked for the person and has not had an answer.
@@ -92,6 +93,29 @@ impl App {
             self.panes.get(&id).map(|pane| &pane.body),
             Some(Body::Terminal(terminal)) if terminal.called.is_some()
         )
+    }
+
+    /// The terminals that wait, for the dashboard and Cmd+J.
+    pub(super) fn terminal_calls(&self) -> Vec<Calling> {
+        let mut calls = Vec::new();
+        for tab in &self.tabs {
+            for (_, id) in tab.grid.iter() {
+                let Some(Body::Terminal(terminal)) = self.panes.get(id).map(|pane| &pane.body)
+                else {
+                    continue;
+                };
+                let Some(called) = &terminal.called else {
+                    continue;
+                };
+                calls.push(Calling {
+                    pane: *id,
+                    project: tab.project.clone(),
+                    said: called.said.clone(),
+                    seconds: called.at.elapsed().as_secs(),
+                });
+            }
+        }
+        calls
     }
 
     fn moment(&self, id: u64) -> Moment {
@@ -218,7 +242,7 @@ impl App {
         let waiting = match self.prefs.alerts.needs_dock && self.persist {
             true => {
                 let chats = self.live.rows.iter();
-                chats.filter(|row| row.state == State::NeedsInput).count()
+                chats.filter(|row| row.state == State::NeedsInput).count() + self.live.calls.len()
             }
             false => 0,
         };

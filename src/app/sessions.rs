@@ -104,19 +104,37 @@ pub struct Session {
     pub refuses_notes: bool,
 }
 
-/// What the dashboard is handed: the rows, sorted, and the note the
-/// person is writing for one of them.
+/// A terminal whose program asked for the person. It needs them until
+/// they type or click in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Calling {
+    pub pane: u64,
+    pub project: Option<String>,
+    /// The cleaned line the terminal sent. None for a plain bell.
+    pub said: Option<String>,
+    /// How long ago it asked.
+    pub seconds: u64,
+}
+
+/// What the dashboard is handed: the rows, sorted, the terminals that
+/// wait, and the note the person is writing for one of the rows.
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     pub rows: Vec<Session>,
     pub draft: Option<(u64, String)>,
+    /// Never given to an agent: `listing` reads only the chats.
+    pub calls: Vec<Calling>,
 }
 
 impl Board {
     /// Sorts by state, most urgent first, then by what happened last.
     pub fn new(mut rows: Vec<Session>) -> Self {
         rows.sort_by_key(|row| (row.state, row.timing.age(), row.pane));
-        Self { rows, draft: None }
+        Self {
+            rows,
+            draft: None,
+            calls: Vec::new(),
+        }
     }
 
     /// How many chats are in each state, most urgent first, leaving out
@@ -125,7 +143,10 @@ impl Board {
         State::ALL
             .into_iter()
             .map(|state| {
-                let count = self.rows.iter().filter(|row| row.state == state).count();
+                let mut count = self.rows.iter().filter(|row| row.state == state).count();
+                if state == State::NeedsInput {
+                    count += self.calls.len();
+                }
                 (state, count)
             })
             .filter(|(_, count)| *count > 0)
@@ -141,13 +162,24 @@ impl Board {
             .filter(|(state, _)| *state != State::Idle)
     }
 
-    /// The chat to jump to: the most urgent one with something to report
-    /// that is not `here`, the chat the person is already in.
+    /// The pane to jump to: the most urgent chat or waiting terminal that
+    /// is not `here`, the pane the person is already in. Among panes that
+    /// need the person, the one that has waited least comes first, as in
+    /// the list.
     pub fn most_urgent(&self, here: Option<u64>) -> Option<u64> {
-        self.rows
+        let chats = self
+            .rows
             .iter()
-            .find(|row| row.state != State::Idle && Some(row.pane) != here)
-            .map(|row| row.pane)
+            .map(|row| (row.state, row.timing.age(), row.pane));
+        let terminals = self
+            .calls
+            .iter()
+            .map(|call| (State::NeedsInput, call.seconds, call.pane));
+        chats
+            .chain(terminals)
+            .filter(|(state, _, pane)| *state != State::Idle && Some(*pane) != here)
+            .min()
+            .map(|(_, _, pane)| pane)
     }
 }
 
@@ -291,13 +323,48 @@ fn session_row<'a>(session: &'a Session) -> Element<'a, Message> {
         .into()
 }
 
+/// A terminal that waits. What it sent is quoted and marked as its own.
+fn calling_row<'a>(call: &'a Calling) -> Element<'a, Message> {
+    let lead = row![
+        mark(State::NeedsInput),
+        text("Terminal")
+            .size(size::LABEL)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(space::M)
+    .align_y(Alignment::Center);
+    let since = Timing::Ended(call.seconds)
+        .words()
+        .replace("ended", "asked");
+    let mut facts = row![quiet(State::NeedsInput.label()), quiet(since)].spacing(space::L);
+    if let Some(project) = &call.project {
+        facts = facts.push(quiet(name_of(project)));
+    }
+    let said = match call.said.as_deref().filter(|said| !said.is_empty()) {
+        Some(said) => format!("The terminal says: “{said}”"),
+        None => String::from("The terminal rang its bell."),
+    };
+    let said = column![
+        facts.wrap().vertical_spacing(space::XXS),
+        quiet(said).wrapping(text::Wrapping::None)
+    ]
+    .spacing(space::XXS);
+    let said = container(said).padding(Padding::default().left(measure::DOT + space::M));
+    button(container(column![lead, said].spacing(space::XXS)).clip(true))
+        .width(Length::Fill)
+        .padding(Padding::from([space::S, space::M]))
+        .style(style::list_row(false))
+        .on_press(Message::Sessions(SessionsMessage::Jump(call.pane)))
+        .into()
+}
+
 /// The section: a heading, the count in each state, then a row a chat.
 pub fn view<'a>(board: &'a Board) -> Element<'a, Message> {
     let heading = row![
         text("Sessions")
             .size(size::HEADING)
             .font(style::ui_strong()),
-        quiet(board.rows.len().to_string()),
+        quiet((board.rows.len() + board.calls.len()).to_string()),
         Space::new().width(Length::Fill),
         style::keys("Cmd+J"),
         quiet("goes to the most urgent"),
@@ -305,7 +372,7 @@ pub fn view<'a>(board: &'a Board) -> Element<'a, Message> {
     .spacing(space::L)
     .align_y(Alignment::Center);
     let mut body = column![heading].spacing(space::XS);
-    if board.rows.is_empty() {
+    if board.rows.is_empty() && board.calls.is_empty() {
         return body
             .push(
                 text("No chat is open.")
@@ -315,6 +382,9 @@ pub fn view<'a>(board: &'a Board) -> Element<'a, Message> {
             .into();
     }
     body = body.push(container(summary(board)).padding(Padding::from([space::XS, space::M])));
+    for call in &board.calls {
+        body = body.push(calling_row(call));
+    }
     for session in &board.rows {
         body = body.push(session_row(session));
         if let Some((_, draft)) = board.draft.as_ref().filter(|(to, _)| *to == session.pane) {

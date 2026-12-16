@@ -2,6 +2,8 @@
 //! of every message to the pane it is for.
 
 mod alerts;
+#[cfg(test)]
+mod alerts_tests;
 mod breaks;
 mod calendar;
 mod chat;
@@ -1045,8 +1047,9 @@ impl App {
             return;
         }
         let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
-        let waiting =
-            self.live.rows.iter().filter(|row| waits(row.state)).count() + self.commands.len();
+        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count()
+            + self.commands.len()
+            + self.live.calls.len();
         crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
     }
 
@@ -2208,6 +2211,7 @@ impl App {
         }
         let mut board = sessions::Board::new(rows);
         board.draft.clone_from(&self.note_draft);
+        board.calls = self.terminal_calls();
         board
     }
 
