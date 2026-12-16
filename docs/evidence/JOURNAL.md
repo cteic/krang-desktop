@@ -1993,3 +1993,27 @@ then ran on after the app; it does now. The test script once named its state
 **Not checked.** A development build, how long a start takes, hours of use,
 an Intel Mac and Node.js 20 (the floor chosen, not tried). The page is not
 in the app's own pictures, so the GIF shows the steps around it only.
+
+## 2026-12-16, night: both platforms side by side
+
+Pete asked for an Android emulator beside the simulator, to test React
+Native apps on both at once.
+
+**What.** **Preview on both**, in the left panel and the palette, opens an
+iOS pane and an Android pane, side by side. Each pane is kept to its
+platform in the saved layout, and the person may still choose another
+device in either. The app looks for Xcode and adb first, away from the
+window. A Mac with only one gets that pane and a line naming what is
+missing.
+
+**Evidence.** A real run of the release build, with a layout of two
+preview panes: the iOS pane showed the test simulator live, and the
+Android pane said none was running. The first frame took 171 ms. Tests
+cover the choice of device, the saved platform and the one-platform line.
+
+**Not checked.** Android with a real emulator. The emulator refuses a
+second, read-only copy of a virtual device while another copy runs without
+`-read-only`, and the only one on this Mac was already running and not
+ours to touch. The hub lists `--platform android`; touch on Android
+through it is not tried. No **Reload both** or **Type on both**: reloading
+goes through Metro, and each pane types on its own device.
