@@ -618,12 +618,16 @@ impl ChatPane {
     /// Writes a finished turn to the token ledger. A ledger that cannot be
     /// written never stops the chat.
     fn record(&self, usage: Usage) {
-        if usage.is_empty() {
-            return;
-        }
         let Some(dir) = crate::shell::store::state_dir() else {
             return;
         };
+        // The usage page leaves this session out of what other apps used.
+        if let Some(session) = &self.transcript.session_id {
+            let _ = crate::shell::spend::outside::note(&dir, session);
+        }
+        if usage.is_empty() {
+            return;
+        }
         let entry = self.ledger_entry(usage);
         if let Err(error) = ledger::append(&dir, &entry) {
             eprintln!("krang-desktop: could not write the token ledger: {error}");

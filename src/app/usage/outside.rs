@@ -317,3 +317,81 @@ fn line<'a>(
             .map(|value| number(thousands(value)));
     cells([first, second, turns, input, read, written, output])
 }
+
+#[cfg(test)]
+mod tests {
+    use iced_test::simulator;
+
+    use super::*;
+
+    const CLOCK: Clock = Clock {
+        now: 1_797_336_000,
+        offset: 0,
+    };
+
+    fn section(counted: bool, read: Option<Outside>) -> Section {
+        Section {
+            counted,
+            reading: false,
+            read: read.map(Arc::new),
+            daily: None,
+        }
+    }
+
+    #[test]
+    fn with_the_switch_off_nothing_is_read_and_on_is_one_click() {
+        let mut off = section(false, None);
+        let _ = off.load(7, CLOCK, true);
+        assert!(!off.reading, "a read was started with the switch off");
+        // A read that was under way when the switch went off is let go.
+        let late = OutsideMessage::Read(Arc::new(Outside::default()));
+        let _ = off.update(7, late, CLOCK);
+        assert!(off.read.is_none());
+        let mut ui = simulator(off.view(7, Span::Week, CLOCK));
+        assert!(ui.find("Off. No record of another app is read.").is_ok());
+        assert!(ui.find("Read again").is_err());
+        assert!(ui.click("On").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            sent[..],
+            [Message::Usage(
+                7,
+                UsageMessage::Outside(OutsideMessage::Count(true))
+            )]
+        ));
+    }
+
+    #[test]
+    fn each_app_has_a_row_and_what_is_missing_is_said() {
+        let used = Used {
+            day: CLOCK.today() - 2,
+            app: App::CodexDesktop,
+            turns: 12,
+            input: 3456,
+            read: 70_000,
+            written: 0,
+            output: 789,
+        };
+        let shown = section(
+            true,
+            Some(Outside {
+                at: CLOCK.now,
+                days: vec![used],
+                left_out: 4,
+                skipped: 1,
+                ..Outside::default()
+            }),
+        );
+        let mut ui = simulator(shown.view(7, Span::Week, CLOCK));
+        for words in ["Codex Desktop", "12", "3,456", "70,000", "789", "13 Dec"] {
+            assert!(ui.find(words).is_ok(), "{words} is not shown");
+        }
+        let read = shown.read.as_deref().map(notes).unwrap_or_default();
+        assert!(read[2].starts_with("Left out: 4 turns"));
+        assert!(read[4].starts_with("Not counted: 1 line that"));
+        let today = simulator(shown.view(7, Span::Today, CLOCK))
+            .find("No turns of another app in this window: Today.")
+            .is_ok();
+        assert!(today);
+    }
+}

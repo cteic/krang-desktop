@@ -171,6 +171,12 @@ fn a_day_turns_over_at_local_midnight() {
     // One hour ahead of UTC both are on the 15th, one behind on the 14th.
     assert_eq!(days(3600), [(0, 2)]);
     assert_eq!(days(-3600), [(-1, 2)]);
+    let clock = Clock {
+        now: NOON,
+        offset: 0,
+    };
+    assert_eq!(home.read(0).by_app(Span::Today, clock)[0].turns, 1);
+    assert_eq!(home.read(0).by_app(Span::Week, clock)[0].turns, 2);
 }
 
 #[test]
