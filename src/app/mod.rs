@@ -1102,6 +1102,13 @@ impl App {
                 self.choose(|prefs| prefs.menu_bar = on);
                 self.show_in_menu_bar();
             }
+            Set::Alert(choice, on) => self.choose(|prefs| prefs.alerts.set(choice, on)),
+            Set::TestAlert => self.test_alerts(),
+            Set::CopyGuide(index) => {
+                if let Some((_, _, line)) = alerts::GUIDE.get(index) {
+                    return iced::clipboard::write(String::from(*line));
+                }
+            }
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
                     reveal(&dir.join(crate::chat::harness::SETTINGS_FILE));

@@ -16,7 +16,7 @@ use iced::widget::container;
 use iced::{Task, Theme, border};
 
 use crate::chat::state::State;
-use crate::shell::alerts::{self, Moment, Source, Spacing, What};
+use crate::shell::alerts::{self, Choices, Moment, Source, Spacing, What};
 use crate::shell::chime;
 use crate::shell::notify;
 use crate::style::{self, measure, radius};
@@ -25,6 +25,34 @@ use crate::term::view::Input;
 
 use super::sessions::Calling;
 use super::{App, Body, Message, Pane};
+
+/// The setting each agent has for calling from a terminal: the agent, its
+/// settings file, and the line. Checked against each agent's own docs on
+/// 16 December 2026, see docs/alerts.md. Only these agents document one.
+pub const GUIDE: [(&str, &str, &str); 4] = [
+    (
+        "Claude Code",
+        "~/.claude/settings.json",
+        r#""preferredNotifChannel": "terminal_bell""#,
+    ),
+    (
+        "Codex",
+        "~/.codex/config.toml, under [tui]",
+        r#"notifications = true
+notification_method = "osc9"
+notification_condition = "always""#,
+    ),
+    (
+        "Gemini CLI",
+        "~/.gemini/settings.json, under \"general\"",
+        r#""enableNotifications": true, "notificationMethod": "osc9""#,
+    ),
+    (
+        "Qwen Code",
+        "~/.qwen/settings.json, under \"general\" (on by default)",
+        r#""terminalBell": true"#,
+    ),
+];
 
 /// A terminal that asked for the person and has not had an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +277,25 @@ impl App {
         if self.alerts.badge != Some(waiting) {
             self.alerts.badge = Some(waiting);
             chime::badge(waiting);
+        }
+    }
+
+    /// The Test button in Settings: the sound and a banner, as a call
+    /// would make them, whatever the window is doing.
+    pub(super) fn test_alerts(&mut self) {
+        let choices: Choices = self.prefs.alerts;
+        if choices.needs_sound {
+            chime::play(alerts::NEEDS_SOUND);
+        }
+        if choices.needs_banner && notify::settings().enabled {
+            let _ = notify::send(&notify::Note {
+                title: String::from(notify::APP_NAME),
+                body: String::from("This is how an alert looks."),
+                kind: notify::Kind::NeedsYou,
+            });
+        }
+        if choices.needs_dock {
+            chime::bounce();
         }
     }
 }
