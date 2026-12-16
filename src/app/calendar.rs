@@ -4,6 +4,8 @@
 //! It reads the same files as the worklog pane, through the same code, and
 //! plans blocks in the same worklog. Nothing is written to a calendar.
 
+#[cfg(test)]
+mod tests;
 mod week;
 
 use std::path::PathBuf;
