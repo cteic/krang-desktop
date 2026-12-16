@@ -165,8 +165,11 @@ id = "usage"
 type = "usage"
 TOML
 # A made-up ledger, read at a fixed time so its days never move.
-usage="KRANG_USAGE_NOW=1797336000 TZ=UTC"
-for state in usage usage-plans usage-end; do
+# Its home folder has made-up records of the other coding apps, and no other
+# scene sees them.
+usage="KRANG_USAGE_NOW=1797336000 TZ=UTC HOME=$work/home-usage"
+scripts/fake-records "$work/home-usage"
+for state in usage usage-plans usage-share usage-end; do
   for theme in dark light; do
     scripts/fake-ledger "$work/state-$state-$theme"
   done
@@ -439,6 +442,7 @@ projects="KRANG_SELFTEST=projects KRANG_SELFTEST_PROJECTS=$HOME/src/demo-api,$HO
 scene projects - 1 $projects
 scene usage usage 2 KRANG_SELFTEST_PROMPTS=' ' $usage
 scene usage-plans usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-plans $usage
+scene usage-share usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-share $usage
 scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
 scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC

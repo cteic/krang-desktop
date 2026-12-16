@@ -707,9 +707,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         },
         Ok("permit") => permit(app, number),
         // Presses "Refresh allowance" in the first usage pane.
-        // `usage-plans` scrolls the pane down to its subscriptions and
-        // `usage-end` to its end.
-        Ok(show @ ("allowance" | "usage-plans" | "usage-end")) => {
+        // `usage-plans` scrolls the pane down to its subscriptions,
+        // `usage-share` to its breakdowns and `usage-end` to its end.
+        Ok(show @ ("allowance" | "usage-plans" | "usage-share" | "usage-end")) => {
             match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
                 Some(id) if show == "allowance" => {
                     let refresh = super::usage::UsageMessage::RefreshAllowance;
@@ -719,7 +719,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                     super::usage::UsagePane::scroll_id(id),
                     iced::widget::scrollable::AbsoluteOffset {
                         x: None,
-                        y: Some(if show == "usage-end" { 1e6 } else { 900.0 }),
+                        y: Some(match show {
+                            "usage-end" => 1e6,
+                            "usage-share" => 1750.0,
+                            _ => 900.0,
+                        }),
                     },
                 ),
                 None => Task::none(),
