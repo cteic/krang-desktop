@@ -7,6 +7,9 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding};
 
+use crate::shell::worklog::totals::{self, Names, spell};
+use crate::shell::worklog::zone::{DAY, Zone, clock_text};
+use crate::shell::worklog::{Draft, Kind, Log, Record};
 use crate::style::{self, Block, measure, size, space};
 
 use super::{Message, WorklogMessage, meta};
@@ -35,6 +38,67 @@ pub struct Item {
     /// the next one is drawn at the edge.
     pub start: i64,
     pub end: i64,
+}
+
+/// Minutes from a day's midnight to a moment, as the clock on the wall
+/// counts them.
+pub fn minute(zone: &Zone, day: i64, moment: i64) -> i64 {
+    (zone.wall(moment) - day * DAY).div_euclid(60)
+}
+
+/// The entries and planned blocks of a day, as the timeline draws them.
+pub fn mine(log: &Log, names: &Names, zone: &Zone, day: i64, now: u64) -> Vec<Item> {
+    let shown = totals::on_day(log, Kind::Entry, zone, day, now);
+    let plans = totals::on_day(log, Kind::Plan, zone, day, now);
+    let drawn = shown.iter().chain(&plans);
+    drawn
+        .map(|record| drawn_on(record, names, zone, day, now))
+        .collect()
+}
+
+fn drawn_on(record: &Record, names: &Names, zone: &Zone, day: i64, now: u64) -> Item {
+    let clock = |moment| clock_text(zone.wall(moment));
+    let (start, end) = (record.start as i64, record.end.unwrap_or(now) as i64);
+    let length = spell(record.seconds(now));
+    let span = format!("{} to {}", clock(start), clock(end));
+    let (what, note) = match (record.kind, record.end) {
+        // Short, because the block also holds two buttons.
+        (Kind::Plan, _) => (What::Planned(record.id), format!("Plan {span}")),
+        (Kind::Entry, Some(_)) => (What::Worked, format!("{span} · worked {length}")),
+        (Kind::Entry, None) => {
+            let since = clock(start);
+            (What::Worked, format!("since {since} · timer running"))
+        }
+    };
+    Item {
+        what,
+        title: names.name(&record.project),
+        note,
+        start: minute(zone, day, start),
+        end: minute(zone, day, end),
+    }
+}
+
+/// A planned hour on a project, from so many minutes after a day's
+/// midnight. It is cut at the next midnight.
+pub fn planned(
+    log: &Log,
+    project: &str,
+    zone: &Zone,
+    day: i64,
+    minutes: i64,
+    now: u64,
+) -> Result<Record, String> {
+    let minutes = (minutes - minutes.rem_euclid(15)).clamp(0, DAY_MINUTES - 15);
+    let end = (minutes + 60).min(DAY_MINUTES);
+    let moment = |minutes: i64| zone.moment(day * DAY + minutes * 60) as u64;
+    let draft = Draft {
+        project: project.to_string(),
+        start: moment(minutes),
+        end: moment(end),
+        note: String::new(),
+    };
+    log.add(Kind::Plan, draft, now)
 }
 
 /// Where an item is drawn: how far down, how tall, and in which lane of

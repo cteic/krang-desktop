@@ -9,7 +9,7 @@ mod entries;
 mod output;
 mod timeline;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iced::widget::{Space, button, column, container, row, scrollable, text};
@@ -23,13 +23,13 @@ use crate::shell::worklog::import;
 use crate::shell::worklog::session::{self, Request, Stored};
 use crate::shell::worklog::timer::{Mode, Phase};
 use crate::shell::worklog::totals::{self, AgentWork, Names, Totals, spell};
-use crate::shell::worklog::zone::{DAY, Zone, clock_text, day_label};
-use crate::shell::worklog::{Draft, Kind, Log, Record};
+use crate::shell::worklog::zone::{Zone, clock_text, day_label};
+use crate::shell::worklog::{Kind, Log, Record};
 use crate::style::{self, size, space};
 
 use super::Message;
 use entries::{Field, Form};
-use timeline::{Item, What};
+use timeline::{Item, What, minute};
 
 /// A fixed time for pictures and tests, in seconds since 1970.
 pub const ENV_NOW: &str = "KRANG_NOW";
@@ -173,6 +173,28 @@ fn fetched(dir: &std::path::Path, zone: &Zone, now: u64, fetch: bool) -> Fetched
     }
 }
 
+/// The folders of the known projects, favourites first.
+fn known_projects(dir: Option<&Path>) -> Vec<String> {
+    let mut projects = dir.map(Projects::load).unwrap_or_default().list;
+    projects.sort_by_key(|project| (!project.favourite, std::cmp::Reverse(project.opened)));
+    projects.into_iter().map(|project| project.path).collect()
+}
+
+/// The time now: a fixed one, or the one set for pictures, or the clock's.
+fn now(fixed: Option<u64>) -> u64 {
+    let set = std::env::var(ENV_NOW).ok();
+    let set = set.and_then(|now| now.trim().parse().ok());
+    fixed.or(set).unwrap_or_else(ledger::now_seconds)
+}
+
+/// Writes a change to the worklog, or says why it was not made.
+fn keep(log: &mut Log, dir: Option<&Path>, made: Result<Record, String>) -> Result<(), String> {
+    let record = made?;
+    let dir = dir.ok_or("There is no folder to keep the worklog in.")?;
+    log.keep(dir, record)
+        .map_err(|error| format!("The worklog could not be written: {}.", error.kind()))
+}
+
 /// How old a calendar's copy may be before it is fetched again, in seconds.
 const FRESH: u64 = 15 * 60;
 
@@ -235,14 +257,9 @@ impl WorklogPane {
     /// Reads the worklog, the projects and the clock again. Another pane
     /// may have written to the worklog since.
     fn refresh(&mut self) {
-        let set = std::env::var(ENV_NOW).ok();
-        let set = set.and_then(|now| now.trim().parse().ok());
-        self.now = self.fixed.or(set).unwrap_or_else(ledger::now_seconds);
-        let dir = self.dir.as_deref();
-        self.log = dir.map(Log::read).unwrap_or_default();
-        let mut projects = dir.map(Projects::load).unwrap_or_default().list;
-        projects.sort_by_key(|project| (!project.favourite, std::cmp::Reverse(project.opened)));
-        self.projects = projects.into_iter().map(|project| project.path).collect();
+        self.now = now(self.fixed);
+        self.log = self.dir.as_deref().map(Log::read).unwrap_or_default();
+        self.projects = known_projects(self.dir.as_deref());
         if !self.projects.contains(&self.project) {
             self.project = self.projects.first().cloned().unwrap_or_default();
         }
@@ -288,61 +305,27 @@ impl WorklogPane {
         self.totals = totals::totals(&self.log, &self.zone, self.now);
         let turns = self.dir.as_deref().map(ledger::read).unwrap_or_default();
         self.names = Names::all(&self.log, &turns, &self.projects);
-        let names = &self.names;
-        self.agents = totals::agent_work(&turns, &self.projects, names, &self.zone, self.day);
+        self.agents = totals::agent_work(&turns, &self.projects, &self.names, &self.zone, self.day);
         if self.output {
             self.recount_output(&turns);
         }
-        let shown = totals::on_day(&self.log, Kind::Entry, &self.zone, self.day, self.now);
-        let plans = totals::on_day(&self.log, Kind::Plan, &self.zone, self.day, self.now);
-        let drawn = shown.iter().chain(&plans).map(|record| self.drawn(record));
-        self.mine = drawn.collect();
-    }
-
-    /// Minutes from the shown day's midnight to a moment.
-    fn minute(&self, moment: i64) -> i64 {
-        (self.zone.wall(moment) - self.day * DAY).div_euclid(60)
+        self.mine = timeline::mine(&self.log, &self.names, &self.zone, self.day, self.now);
     }
 
     fn clock(&self, moment: i64) -> String {
         clock_text(self.zone.wall(moment))
     }
 
-    /// An entry or a planned block as the timeline draws it.
-    fn drawn(&self, record: &Record) -> Item {
-        let (start, end) = (record.start as i64, record.end.unwrap_or(self.now) as i64);
-        let length = spell(record.seconds(self.now));
-        let span = format!("{} to {}", self.clock(start), self.clock(end));
-        let (what, note) = match (record.kind, record.end) {
-            // Short, because the block also holds two buttons.
-            (Kind::Plan, _) => (What::Planned(record.id), format!("Plan {span}")),
-            (Kind::Entry, Some(_)) => (What::Worked, format!("{span} · worked {length}")),
-            (Kind::Entry, None) => {
-                let since = self.clock(start);
-                (What::Worked, format!("since {since} · timer running"))
-            }
-        };
-        Item {
-            what,
-            title: self.names.name(&record.project),
-            note,
-            start: self.minute(start),
-            end: self.minute(end),
-        }
-    }
-
-    /// A planned hour on the timer's project. It is cut at midnight.
+    /// A planned hour on the timer's project.
     fn plan(&self, minutes: i64) -> Result<Record, String> {
-        let minutes = (minutes - minutes.rem_euclid(15)).clamp(0, 24 * 60 - 15);
-        let end = (minutes + 60).min(24 * 60);
-        let moment = |minutes: i64| self.zone.moment(self.day * DAY + minutes * 60) as u64;
-        let draft = Draft {
-            project: self.project.clone(),
-            start: moment(minutes),
-            end: moment(end),
-            note: String::new(),
-        };
-        self.log.add(Kind::Plan, draft, self.now)
+        timeline::planned(
+            &self.log,
+            &self.project,
+            &self.zone,
+            self.day,
+            minutes,
+            self.now,
+        )
     }
 
     /// Works out what the calendars have on the shown day.
@@ -371,8 +354,8 @@ impl WorklogPane {
                     what: What::Event,
                     title: shown.title,
                     note,
-                    start: self.minute(shown.start),
-                    end: self.minute(shown.end),
+                    start: minute(&self.zone, self.day, shown.start),
+                    end: minute(&self.zone, self.day, shown.end),
                 });
             }
         }
@@ -474,17 +457,8 @@ impl WorklogPane {
         }
     }
 
-    /// Writes a change to the worklog, or says why it was not made.
     fn keep(&mut self, made: Result<Record, String>) {
-        let kept = made.and_then(|record| {
-            let dir = self
-                .dir
-                .as_deref()
-                .ok_or("There is no folder to keep the worklog in.")?;
-            let kept = self.log.keep(dir, record);
-            kept.map_err(|error| format!("The worklog could not be written: {}.", error.kind()))
-        });
-        self.problem = kept.err();
+        self.problem = keep(&mut self.log, self.dir.as_deref(), made).err();
     }
 
     pub fn update(&mut self, id: u64, message: WorklogMessage) -> Task<Message> {
@@ -796,7 +770,7 @@ impl WorklogPane {
             events: &self.events,
             all_day: &self.all_day,
             mine: &self.mine,
-            now: today.then(|| self.minute(self.now as i64)),
+            now: today.then(|| minute(&self.zone, self.day, self.now as i64)),
             whole: self.whole,
         };
         let project = self.names.name(&self.project);
