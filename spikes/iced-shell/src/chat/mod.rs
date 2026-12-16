@@ -10,11 +10,13 @@ pub mod gemini;
 pub mod handoff;
 pub mod harness;
 pub mod local;
+pub mod note;
 pub mod opencode;
 pub mod permit;
 pub mod quota;
 pub mod qwen;
 pub mod runner;
+pub mod state;
 pub mod transcript;
 
 use serde::{Deserialize, Serialize};
@@ -283,10 +285,24 @@ pub struct KdLink {
 }
 
 /// The tools that only show things. A read-only chat gets just these.
-pub const KD_SAFE_TOOLS: [&str; 4] = ["kd_view", "kd_web", "kd_panes", "kd_title"];
+pub const KD_SAFE_TOOLS: [&str; 6] = [
+    "kd_view",
+    "kd_web",
+    "kd_panes",
+    "kd_title",
+    "kd_sessions",
+    "kd_note",
+];
 /// Every tool `kd mcp` serves.
-pub const KD_ALL_TOOLS: [&str; 6] = [
-    "kd_view", "kd_web", "kd_panes", "kd_title", "kd_term", "kd_chat",
+pub const KD_ALL_TOOLS: [&str; 8] = [
+    "kd_view",
+    "kd_web",
+    "kd_panes",
+    "kd_title",
+    "kd_sessions",
+    "kd_note",
+    "kd_term",
+    "kd_chat",
 ];
 /// The name agents know the server by, so Claude's tools are `mcp__kd__kd_view`.
 pub const KD_SERVER: &str = "kd";

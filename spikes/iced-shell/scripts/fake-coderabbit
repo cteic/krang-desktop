@@ -1,0 +1,33 @@
+#!/bin/sh
+# A stand-in for the `coderabbit` command, for showing a local review
+# without CodeRabbit's service. Every finding and figure here is made up,
+# and nothing is sent anywhere. Point the app at it:
+#
+#   KRANG_CODERABBIT_BIN=scripts/fake-coderabbit
+#
+# It answers `usage --agent` and `review --agent --committed --base <ref>`
+# in the shape of version 0.9.9. FAKE_CODERABBIT=fail makes a review fail,
+# and FAKE_CODERABBIT=slow makes it wait a minute first.
+case "${1:-} ${2:-}" in
+  "usage --agent")
+    echo '{"type":"status","phase":"usage","status":"partial","organization":"demo-org","includedReviews":{"state":"available","repository":"cteic/demo-api","fullCapacityInMs":0,"limit":10,"remaining":7,"rollingWindowMs":3600000},"billingPeriod":{"state":"available","scope":"user","user":"demo","reviewsCount":42,"resetsAt":"2026-03-23T00:00:00.000Z"}}'
+    exit 0 ;;
+  "review --agent") ;;
+  *) echo "fake-coderabbit: only 'usage --agent' and 'review --agent' are answered" >&2; exit 2 ;;
+esac
+[ "${3:-} ${4:-}" = "--committed --base" ] && [ -n "${5:-}" ] || {
+  echo "fake-coderabbit: a review must be --committed --base <ref>" >&2; exit 2; }
+echo '{"type":"review_context","reviewType":"committed","currentBranch":"fix/blank-dates","baseBranch":"'"$5"'","workingDirectory":"/Users/demo/src/demo-api","expectedDuration":"Reviews usually take 2-6 minutes and can take up to 15."}'
+echo '{"type":"heartbeat","status":"reviewing"}'
+[ "${FAKE_CODERABBIT:-}" = "slow" ] && sleep 60
+if [ "${FAKE_CODERABBIT:-}" = "fail" ]; then
+  echo '{"type":"error","message":"Review limit reached. Try again later."}'
+  exit 1
+fi
+finding() {
+  printf '{"type":"finding","severity":"%s","title":"%s","fileName":"%s","comment":"**%s**\\n\\nMore words.","startLine":%s,"endLine":%s,"codegenInstructions":"Verify each finding against current code.","suggestions":[]}\n' "$1" "$2" "$3" "$2" "$4" "$4"
+}
+finding major 'A blank date still reaches the range check.' src/import/rows.rs 88
+finding minor 'Name the two date formats once.' src/import/rows.rs 131
+finding trivial 'The report says `kept` for a row that was skipped.' src/import/report.rs 40
+echo '{"type":"complete","status":"review_completed","findings":3,"reviewedFiles":["src/import/rows.rs","src/import/report.rs"],"outcome":"completed","message":"Review completed"}'

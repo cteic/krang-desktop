@@ -9,15 +9,14 @@ use iced::widget::{Space, button, column, container, markdown, row, scrollable, 
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger::{self, Entry};
-use crate::shell::projects::{Projects, name_of};
-use crate::style::{self, Step, measure, size, space};
+use crate::shell::projects::Projects;
+use crate::style::{self, measure, size, space};
 use crate::work::briefing::{self, Ask, Clock, Today};
 use crate::work::{self, Issue};
 
-pub use crate::work::briefing::{Live, LiveState};
-
 use super::Message;
 use super::projects::ProjectMessage;
+use super::sessions::{self, Board};
 
 /// The variable that sets the clock, in seconds since 1970, so a picture
 /// of the dashboard shows the same date on every run.
@@ -402,37 +401,17 @@ impl DashboardPane {
         body.into()
     }
 
-    fn in_progress<'a>(&'a self, live: &'a [Live]) -> Element<'a, Message> {
+    /// The issues an agent has claimed. The open chats are in the
+    /// sessions list above.
+    fn in_progress(&self) -> Element<'_, Message> {
         let issues = self.issues.value.as_deref().unwrap_or_default();
         let claimed = briefing::in_progress(issues);
-        let mut body =
-            column![heading("In progress", Some(claimed.len() + live.len()))].spacing(space::XS);
-        for chat in live {
-            let (step, state) = match chat.state {
-                LiveState::Running => (Step::Running, "running"),
-                LiveState::Failed => (Step::Failed, "failed"),
-                LiveState::Waiting => (Step::Quiet, "waiting"),
-            };
-            let lead = row![style::dot(step), quiet(state)]
-                .spacing(space::M)
-                .align_y(Alignment::Center);
-            let mut notes = row![].spacing(space::L).align_y(Alignment::Center);
-            if let Some(project) = &chat.project {
-                notes = notes.push(quiet(name_of(project)));
-            }
-            let agent = chat.agent.label();
-            body = body.push(line(
-                lead.into(),
-                label(chat.title.as_str()),
-                notes.push(end(label(agent))).into(),
-            ));
-        }
+        let mut body = column![heading("In progress", Some(claimed.len()))].spacing(space::XS);
         if let Some(unread) = self.unread() {
             return body.push(unread).spacing(space::M).into();
         }
-        if claimed.is_empty() && live.is_empty() {
-            body = body
-                .push(label("No agent has an issue, and no chat is running.").style(style::muted));
+        if claimed.is_empty() {
+            body = body.push(label("No agent has an issue.").style(style::muted));
         }
         for (worker, issue) in claimed.iter().take(PROJECTS) {
             body = body.push(self.issue_line(issue, end(label(worker.clone()))));
@@ -538,22 +517,27 @@ impl DashboardPane {
         body.into()
     }
 
-    /// `live` is the chats running, failed or waiting in the window now,
-    /// which the window collects because a pane cannot see the others.
+    /// `live` is every chat open in the window now, which the window
+    /// collects because a pane cannot see the others.
     pub fn view<'a>(
         &'a self,
         id: u64,
         mode: style::Mode,
         focused: bool,
         projects: &'a Projects,
-        live: &'a [Live],
+        live: &'a Board,
     ) -> Element<'a, Message> {
         let clock = briefing::clock(self.now, self.offset);
         let page = column![
-            column![self.top(id, clock), self.briefing(mode, focused)].spacing(space::XXL),
+            column![
+                self.top(id, clock),
+                sessions::view(live),
+                self.briefing(mode, focused)
+            ]
+            .spacing(space::XXL),
             style::hline(),
             self.needs_you(id),
-            self.in_progress(live),
+            self.in_progress(),
             self.ready(id, projects),
             self.today(id),
             self.projects(projects),

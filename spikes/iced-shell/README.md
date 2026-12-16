@@ -412,6 +412,7 @@ Cmd is the Super key on Linux.
 | Cmd+N                    | New tab with a chat on the first installed agent |
 | Cmd+T                    | New tab with a terminal                        |
 | Cmd+Shift+O              | Open a project                                 |
+| Cmd+J, Cmd+Shift+J       | Go to the most urgent chat, show the sessions list |
 | Cmd+D, Cmd+Shift+D       | Split right, split down (a new terminal)       |
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
@@ -496,6 +497,71 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The planner
+
+**Plan** in a work pane lays the issues you mean to start out in a window
+of time, such as tonight from 23:00 to 07:00. It plans and starts nothing:
+the only way a task begins is still **Start with ...**, pressed by you.
+`docs/planner.md` has the whole of it.
+
+- **Queue for ...** on a ready issue adds it to the queue with that agent.
+  The queue is a short list of issue ids beside the tracker, in
+  `plan-queue.json` in the state folder. Krang Work stays the tracker.
+- Only an approved, open, unblocked issue that no worker holds may be
+  queued. A sensitive issue takes only an agent whose model runs on this
+  Mac. An item that later stops being runnable stays listed with the
+  reason.
+- Each item shows a size. The estimate on the issue is scaled by how that
+  agent's finished issues went against their own estimates: the median
+  ratio, the middle half and the count. Under five finished issues it
+  says "not enough history" and plans at the estimate as written. With no
+  estimate, the only figure is what finished issues sharing a label took.
+- Each item then says where it falls: fits, would run past the end, starts
+  after a reset time a CLI printed, or cannot be placed and why. An agent
+  whose CLI prints no allowance, such as Codex, is not placed unless you
+  set your own cap on its hours.
+- The app does not turn tokens or hours into a share of a provider's
+  limit. It is a plan from estimates and says so.
+- **Started by you** checks in on the items you started: commits on the
+  item's branch since, the tracker's status, and what its chat is doing.
+- `[planner]` in `settings.toml` sets `start`, `end`, `at_once` and
+  `[planner.cap_hours]` per agent. All are optional.
+- Running a queue unattended is not built. The note at the end of
+  `docs/planner.md` lists the decisions it waits on.
+
+`KRANG_SELFTEST_SHOW=plan` shows the plan of the first work pane, and
+`plan-end` scrolls it to its end.
+
+## The reviews pane
+
+Work that waits for review, in one list: local branches with no pull
+request yet, then each project's open pull requests. It is the **Reviews**
+tab at the top of the rail, **Add a reviews pane** in the palette, and
+`type = "reviews"` in a layout. `docs/reviews.md` has every rule.
+
+| Dark | Light |
+| ---- | ----- |
+| ![A local branch open in the reviews pane with its checks and findings, dark](tests/visual/reviews-review-dark.png) | ![A pull request open with its failing checks and threads, light](tests/visual/reviews-pull-light.png) |
+
+- It reads only the projects registered in the app, and only when the
+  folder's `origin` is on github.com under `pete-watters` or `cteic`. Any
+  other project shows as "not shown: outside your two namespaces" and no
+  request is made. It never searches GitHub by author.
+- **Local** is plain git with no network: each branch ahead of its base,
+  its commits, changed files and a diff, and four checks to pass before a
+  pull request: size, commit subjects, commit author, no attribution lines.
+- **Review locally** runs `coderabbit review` on a branch when you click
+  it. It sends the diff to CodeRabbit's service, says so the first time in
+  a project, and shows the reviews left as the tool prints them.
+- **GitHub** is read through `gh`: checks, open threads split into
+  CodeRabbit and people, size, stacks in landing order, and what is due a
+  first review or a re-review. It reads on open and on **Refresh** only.
+- **Start with** an agent opens a chat beside, read only, with the
+  findings or the feedback typed in. You send it.
+- The pane writes nothing: no push, no pull request, no reply, no merge.
+- `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
+  `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
+
 ## The dashboard
 
 One screen for the start of the day, across every project. Add one from
@@ -508,7 +574,8 @@ made-up issues.
 | --- | --- | --- |
 | Top | A greeting, today's date and the daily briefing | `krang briefing`, drawn as Markdown |
 | Needs you | Issues to review, to approve, and blocked ones | `krang issue ls --json` |
-| In progress | Who has which issue, and the chats running or failed now | The tracker's claims, and the window |
+| Sessions | Every open chat with its state, most urgent first | The window, see "Sessions and notes" |
+| In progress | Who has which issue | The tracker's claims |
 | Ready to start | The first five approved, free issues by priority | `krang issue ls --json` |
 | Today | Chat turns and tokens since midnight, and the local share | `ledger.jsonl` |
 | Projects | Favourites, then recent projects, with open issues each | The saved projects |
@@ -533,6 +600,28 @@ made-up issues.
   send a message that the window does not act on yet.
 - `KRANG_NOW`, in seconds since 1970, sets the dashboard's clock, so the
   kept picture shows the same date every day.
+## Sessions and notes
+
+Every chat is in one of five states, and each has its own marker in the
+rail: needs you (a ring), blocked (a square), ready (a bar), running (a
+dot) and idle (none). Ready means a turn ended and you have not looked at
+that chat since. The dashboard's first section lists every open chat by
+urgency, and its row in the rail shows the most urgent state and a count.
+Cmd+J goes to the most urgent chat.
+
+![The sessions list with a chat in every state](tests/visual/sessions-dark.png)
+
+One chat can leave a short note for another, with the `kd_note` tool or
+`kd note`. You can leave one too, with **Note** on a row. A note runs
+nothing: it waits as a card, and the other agent sees it only when you
+press **Send to this agent**. A local-only chat and a chat on a hosted
+agent never exchange notes.
+
+![A note from one chat waiting as a card in another](tests/visual/note-card-dark.png)
+
+`docs/sessions.md` has the states, every rule for a note, and what a
+hosted agent can learn through the two tools.
+
 ## Handing a chat to another agent
 
 Krang owns the context. Models and coding harnesses are interchangeable
@@ -620,6 +709,9 @@ screen recording permission.
   the usage pane at its top, at its subscriptions and at its end.
   palette, the work pane, an open issue, a chat started from an issue, and
   the dashboard.
+- The worklog scene fetches a made-up calendar from a local file, as it
+  would a private link, so it runs longer than the others.
+- `KRANG_VISUAL_ONLY=worklog scripts/visual-check.sh` draws one scene.
 - Typed text in a message box is not in the app's own picture, so the
   check does not cover it.
 - Keep the pointer off the window while it runs: a row under the pointer
@@ -720,6 +812,46 @@ KRANG_STATE_DIR=/tmp/krang-demo KRANG_USAGE_NOW=1797336000 TZ=UTC \
 Not wired yet: nothing writes Claude Code's limits or the limit hits while
 a chat runs. `spend::history::record` and `record_hit` are there for it.
 
+## The worklog
+
+The third always-on tab, under Dashboard and Usage in the rail. It tracks
+your hours by project, shows the day's calendar and lets you plan around
+it. `type = "worklog"` in a layout adds one as a pane.
+[docs/worklog.md](docs/worklog.md) has the detail.
+
+| Part | What it does | Where it is kept |
+| --- | --- | --- |
+| Timer | Pomodoro, Deep work or Stopwatch on a project, with Pause, one at a time, right after a restart | `timer.json`, then `worklog.jsonl` |
+| Breaks | A cover over the app's window with a countdown, 3 skips a day, one postponement and an emergency exit | `breaks.jsonl`, `[breaks]` in `settings.toml` |
+| Day plan | Target hours, a stop time and a mode, shown against the hours worked, with one nudge at the stop time | `dayplan.jsonl` |
+| Import | The menu-bar timer's sessions, on a button press, each once | `worklog.jsonl`, with the session's id as `source` |
+| Output | Your hours beside agent run time, turns, tokens, cost and local commits, for the day and its week. Export as Markdown | Read from `worklog.jsonl`, `ledger.jsonl` and `git log`. `exports/` |
+| Entries | Add, correct or delete an entry on any day | `worklog.jsonl`, one line per change |
+| Hours | Today, this week from Monday, and each project | Summed from the entries |
+| Calendar | The day's events from a private `.ics` link, read only | `[[calendars]]` in `settings.toml`, a copy in `calendars/` |
+| Plan | A click on a free time plans an hour. Done makes it an entry | `worklog.jsonl` |
+
+- Hours come only from what you start, stop or type. Agent chat turns are
+  listed apart and are never added.
+- The break cover is this app's window only. It does not lock the Mac,
+  take the keyboard or need a macOS permission, and quitting always works.
+- A ledger line now keeps how long its turn ran, as `"seconds"`. A line
+  without it shows as "no length", never as zero.
+- Commits are authored as you whoever typed them, so the output table
+  attributes only those made in a session worktree. Lines of code are
+  shown as git counted them and are not a measure of work.
+- Nothing is rewritten: a correction or a deletion is a new line, and the
+  earlier one stays in the file.
+- A calendar's link is a secret. The app shows the calendar's name only,
+  and gives the link to `curl` on standard input.
+- Nothing is written to any calendar. Planned blocks are local.
+- The viewer reads daily and weekly repeats. Any other repeat shows its
+  first time only, and a time in a zone other than the Mac's own is not
+  converted. The tab counts both under the day.
+- `KRANG_NOW`, in seconds since 1970, sets the tab's clock for tests and
+  pictures. `KRANG_SELFTEST_SHOW=worklog` goes to the tab, `=break` puts
+  the timer on a break, and `=output` shows the output tables.
+
 ## kd: drive the app from a terminal pane
 
 `kd` is a command for programs that run in a terminal pane. A script or a
@@ -737,6 +869,8 @@ always matches the app.
 | `kd chat [--agent claude\|codex\|gemini\|antigravity\|qwen\|opencode\|local] [dir] [--down]` | Opens a Local text chat using Ollama by default. Choose an agent explicitly for coding tools. | `kd chat --agent codex` |
 | `kd title <text>`, `kd title --clear` | Sets or clears this pane's title | `kd title "api tests"` |
 | `kd panes` | Prints the window's tabs and panes as JSON | `kd panes` |
+| `kd sessions` | Prints the other open chats and their states as JSON | `kd sessions` |
+| `kd note <chat> <text>` | Leaves a note for another chat, which waits there as a card | `kd note p3 the tests pass` |
 | `kd mcp` | Serves these commands as MCP tools on standard input and output | `claude mcp add krang -- kd mcp` |
 
 - A new pane opens to the right of the pane that called, or below it with
@@ -767,8 +901,9 @@ always matches the app.
 ### Use kd from any agent
 
 `kd mcp` is an MCP server. A coding agent started in a terminal pane gets
-the tools `kd_view`, `kd_web`, `kd_term`, `kd_chat`, `kd_title` and
-`kd_panes`, with the same arguments as the commands above. Register it
+the tools `kd_view`, `kd_web`, `kd_term`, `kd_chat`, `kd_title`,
+`kd_panes`, `kd_sessions` and `kd_note`, with the same arguments as the
+commands above. Register it
 once.
 
 Claude Code:
@@ -808,15 +943,15 @@ Each time a chat pane sends a message, the app makes that pane a new
 secret and starts the agent with the `kd` MCP server. The secret travels
 in the agent's environment, never in its arguments.
 
-A read-only chat's secret covers only `kd_view`, `kd_web`, `kd_panes` and
-`kd_title`. The app refuses `kd_term` and `kd_chat` from it, so a read-only
+A read-only chat's secret covers only `kd_view`, `kd_web`, `kd_panes`,
+`kd_title`, `kd_sessions` and `kd_note`: the six safe tools. The app refuses `kd_term` and `kd_chat` from it, so a read-only
 agent cannot type into a new terminal or start an agent that may edit.
 
 | Agent | Read only | Edit |
 | ----- | --------- | ---- |
-| Claude Code | no `kd`: plan mode refuses every MCP tool | the four safe tools run unasked |
-| Codex | the four safe tools | the four safe tools run unasked |
-| Qwen Code | the four safe tools, once the folder is trusted | the same |
+| Claude Code | no `kd`: plan mode refuses every MCP tool | the six safe tools run unasked |
+| Codex | the six safe tools | the six safe tools run unasked |
+| Qwen Code | the six safe tools, once the folder is trusted | the same |
 | Gemini, Antigravity, OpenCode, Local | no `kd` | no `kd` |
 
 In edit mode the secret covers every command, but `kd_term` and `kd_chat`

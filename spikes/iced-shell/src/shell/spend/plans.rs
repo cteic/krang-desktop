@@ -41,7 +41,8 @@ struct Settings {
 /// price below zero or a day outside 1 to 31 is an error, so a typo is not
 /// silently ignored.
 pub fn configured(text: &str) -> Result<Vec<(Agent, Plan)>, String> {
-    let settings: Settings = toml::from_str(text).map_err(|error| error.to_string())?;
+    let settings: Settings =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
     let mut plans = Vec::new();
     for (name, plan) in settings.subscriptions {
         let agent = Agent::from_name(&name).ok_or_else(|| {

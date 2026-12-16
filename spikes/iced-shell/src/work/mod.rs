@@ -11,6 +11,12 @@ use serde::Deserialize;
 use crate::chat::Agent;
 
 pub mod briefing;
+pub mod checkin;
+pub mod estimate;
+pub mod fit;
+pub mod plan;
+pub mod queue;
+pub mod window;
 
 /// The variable that names another program to run as `krang`.
 pub const ENV_BIN: &str = "KRANG_WORK_BIN";
@@ -46,7 +52,20 @@ impl Priority {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What one run on an issue used, as the worker logged it. A figure the
+/// worker left out is unknown, never zero.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    /// The name the worker claims issues under, such as `claude-code`.
+    pub actor: String,
+    pub model: Option<String>,
+    /// Tokens of every kind the run stated, added up.
+    pub tokens: Option<u64>,
+    pub minutes: Option<u64>,
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Issue {
     pub id: String,
     pub title: String,
@@ -64,6 +83,13 @@ pub struct Issue {
     /// What a worker submitted to show the criteria are met.
     pub evidence: Vec<String>,
     pub handoff: Option<String>,
+    pub labels: Vec<String>,
+    /// The size someone predicted, in agent hours and in tokens.
+    pub estimate_hours: Option<f64>,
+    pub estimate_tokens: Option<u64>,
+    /// The budget the owner set, in days.
+    pub appetite_days: Option<f64>,
+    pub runs: Vec<Run>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +98,45 @@ struct RawLog {
     kind: String,
     #[serde(default)]
     text: String,
+}
+
+#[derive(Deserialize)]
+struct RawRun {
+    #[serde(default)]
+    actor: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    tokens_in: Option<u64>,
+    #[serde(default)]
+    tokens_out: Option<u64>,
+    #[serde(default)]
+    tokens_cache_read: Option<u64>,
+    #[serde(default)]
+    tokens_cache_write: Option<u64>,
+    #[serde(default)]
+    agent_minutes: Option<u64>,
+    #[serde(default)]
+    cost_usd: Option<f64>,
+}
+
+impl From<RawRun> for Run {
+    fn from(raw: RawRun) -> Self {
+        let kinds = [
+            raw.tokens_in,
+            raw.tokens_out,
+            raw.tokens_cache_read,
+            raw.tokens_cache_write,
+        ];
+        let stated = kinds.iter().any(Option::is_some);
+        Run {
+            actor: raw.actor,
+            model: raw.model,
+            tokens: stated.then(|| kinds.iter().flatten().sum()),
+            minutes: raw.agent_minutes,
+            cost_usd: raw.cost_usd,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -101,6 +166,16 @@ struct Raw {
     description: String,
     #[serde(default)]
     log: Vec<RawLog>,
+    #[serde(default)]
+    labels: Vec<String>,
+    #[serde(default)]
+    estimate_agent_hours: Option<f64>,
+    #[serde(default)]
+    estimate_tokens: Option<u64>,
+    #[serde(default)]
+    appetite_days: Option<f64>,
+    #[serde(default)]
+    runs: Vec<RawRun>,
 }
 
 impl From<Raw> for Issue {
@@ -125,6 +200,12 @@ impl From<Raw> for Issue {
             criteria: raw.acceptance_criteria,
             prs: raw.prs,
             description: raw.description,
+            labels: raw.labels,
+            // A size of zero or less is no size.
+            estimate_hours: raw.estimate_agent_hours.filter(|hours| *hours > 0.0),
+            estimate_tokens: raw.estimate_tokens.filter(|tokens| *tokens > 0),
+            appetite_days: raw.appetite_days,
+            runs: raw.runs.into_iter().map(Run::from).collect(),
         }
     }
 }
@@ -155,8 +236,20 @@ pub fn program(overridden: Option<PathBuf>, path: &str) -> Option<PathBuf> {
 /// Asks `krang` for the open issues. It blocks, so call it off the
 /// window's thread.
 pub fn fetch(program: &Path) -> Result<Vec<Issue>, String> {
+    ask(program, &[])
+}
+
+/// Asks `krang` for the issues marked done, for the planner's history of
+/// estimates against runs. It blocks too.
+pub fn fetch_finished(program: &Path) -> Result<Vec<Issue>, String> {
+    ask(program, &["--status", "done"])
+}
+
+fn ask(program: &Path, filter: &[&str]) -> Result<Vec<Issue>, String> {
     let output = Command::new(program)
-        .args(["issue", "ls", "--json", "--limit", "500"])
+        .args(["issue", "ls", "--json"])
+        .args(filter)
+        .args(["--limit", "500"])
         .output()
         .map_err(|error| format!("start {}: {error}", program.display()))?;
     parse(&String::from_utf8_lossy(&output.stdout))
@@ -208,11 +301,10 @@ pub fn section(issue: &Issue, open: &[Issue]) -> usize {
     }
 }
 
-/// The issues of one project, or all of them, by heading and then by
-/// priority. `folder` is a project folder's name such as `tonnta`: it
-/// matches the tracker's `tonnta` and `tonnta-expo-launch`.
-pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a Issue)> {
-    let belongs = |issue: &&Issue| match (folder, issue.project.as_deref()) {
+/// Whether an issue is of the project in this folder. No folder is every
+/// project.
+pub fn belongs(issue: &Issue, folder: Option<&str>) -> bool {
+    match (folder, issue.project.as_deref()) {
         (None, _) => true,
         (Some(folder), Some(slug)) => {
             slug == folder
@@ -221,7 +313,14 @@ pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a 
                     .is_some_and(|rest| rest.starts_with('-'))
         }
         (Some(_), None) => false,
-    };
+    }
+}
+
+/// The issues of one project, or all of them, by heading and then by
+/// priority. `folder` is a project folder's name such as `tonnta`: it
+/// matches the tracker's `tonnta` and `tonnta-expo-launch`.
+pub fn listed<'a>(issues: &'a [Issue], folder: Option<&str>) -> Vec<(usize, &'a Issue)> {
+    let belongs = |issue: &&Issue| belongs(issue, folder);
     let mut rows: Vec<(usize, &Issue)> = issues
         .iter()
         .filter(belongs)
@@ -315,6 +414,42 @@ mod tests {
             Err("not_found: no work directory at /x; run krang work init".into())
         );
         assert_eq!(parse(""), Err("krang printed nothing".into()));
+    }
+
+    #[test]
+    fn estimates_labels_and_runs_are_read_and_a_missing_figure_stays_unknown() {
+        let listing = r#"[
+          {"id":"DEMO-20","status":"done","labels":["import","csv"],
+           "estimate_agent_hours":2.5,"estimate_tokens":400000,"appetite_days":1,
+           "runs":[{"actor":"claude-code","model":"made-up-1","tokens_in":1000,"tokens_out":200,
+                    "tokens_cache_read":50,"agent_minutes":90,"cost_usd":0.4},
+                   {"actor":"codex"}]},
+          {"id":"DEMO-21","status":"todo","estimate_agent_hours":0,"estimate_tokens":0}
+        ]"#;
+        let issues = parse(listing).unwrap_or_default();
+        assert_eq!(issues[0].labels, ["import", "csv"]);
+        assert_eq!(issues[0].estimate_hours, Some(2.5));
+        assert_eq!(issues[0].estimate_tokens, Some(400_000));
+        assert_eq!(issues[0].appetite_days, Some(1.0));
+        let first = &issues[0].runs[0];
+        assert_eq!(
+            (first.actor.as_str(), first.tokens),
+            ("claude-code", Some(1250))
+        );
+        assert_eq!((first.minutes, first.cost_usd), (Some(90), Some(0.4)));
+        assert_eq!(first.model.as_deref(), Some("made-up-1"));
+        // A run that states no tokens and no minutes knows neither.
+        let second = &issues[0].runs[1];
+        assert_eq!(
+            (second.tokens, second.minutes, second.cost_usd),
+            (None, None, None)
+        );
+        // An estimate of nothing is no estimate, and none given is none.
+        assert_eq!(
+            (issues[1].estimate_hours, issues[1].estimate_tokens),
+            (None, None)
+        );
+        assert!(issues[1].runs.is_empty() && issues[1].labels.is_empty());
     }
 
     #[test]

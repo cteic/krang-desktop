@@ -1,6 +1,7 @@
 //! The window: tabs of tiling panes, the command palette, and the routing
 //! of every message to the pane it is for.
 
+mod breaks;
 mod chat;
 mod dashboard;
 mod editor;
@@ -9,14 +10,17 @@ mod files;
 mod palette;
 mod probe;
 mod projects;
+mod reviews;
 mod scroll;
 pub mod selftest;
+mod sessions;
 mod shortcuts;
 mod terminal;
 mod tool;
 mod usage;
 mod web;
 mod work;
+mod worklog;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,7 +36,9 @@ use iced::{Element, Length, Padding, Size, Subscription, Task, Theme, keyboard, 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::chat::handoff;
+use crate::chat::note;
 use crate::chat::runner::RunEvent;
+use crate::chat::state;
 use crate::files::kind::{Kind, Opens};
 use crate::kd::protocol::{self as kd, Response};
 use crate::shell::layout::{
@@ -55,6 +61,7 @@ use feed::Feed;
 use files::{Effect, FilesMessage, FilesPane, Nav};
 use palette::{Command, NewPane, Palette};
 use projects::{ProjectMessage, Switcher};
+use reviews::{ReviewsMessage, ReviewsPane};
 use shortcuts::Action;
 use terminal::TerminalPane;
 use tool::{Tool, ToolCall};
@@ -85,6 +92,7 @@ pub enum Message {
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
+    Reviews(u64, ReviewsMessage),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -92,7 +100,14 @@ pub enum Message {
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
+    Worklog(u64, worklog::WorklogMessage),
+    /// Time passed, for a worklog's running timer.
+    WorklogTick,
+    /// The work timer's clock, and the cover over the window in a break.
+    Break(breaks::BreakMessage),
     Dashboard(u64, DashboardMessage),
+    /// From the sessions list, or a shortcut that acts on it.
+    Sessions(sessions::SessionsMessage),
     /// A key that moves through a list, for the pane that has the keyboard.
     Nav(Nav),
     /// A request from `kd` in a terminal pane.
@@ -134,8 +149,10 @@ enum Body {
     Chat(ChatPane),
     Files(FilesPane),
     Usage(usage::UsagePane),
+    Worklog(Box<worklog::WorklogPane>),
     Work(WorkPane),
     Dashboard(Box<DashboardPane>),
+    Reviews(Box<ReviewsPane>),
 }
 
 struct Pane {
@@ -180,8 +197,10 @@ pub struct App {
     /// Whether the window is in front, which decides if a turn's end is
     /// worth a notification.
     window_focused: bool,
-    /// The chats that are running, failed or waiting, for the dashboard.
-    live: Vec<dashboard::Live>,
+    /// Every open chat with its state, for the dashboard.
+    live: sessions::Board,
+    /// The note the person is writing in the sessions list, and for which chat.
+    note_draft: Option<(u64, String)>,
     persist: bool,
     state_dir: Option<PathBuf>,
     default_vault: PathBuf,
@@ -200,6 +219,8 @@ pub struct App {
     /// A line that says what a command just did, and which one it is.
     notice: Option<(u64, String)>,
     notices: u64,
+    /// The work timer, and the break it may be on.
+    breaks: breaks::Breaks,
 }
 
 const PALETTE_INPUT: &str = "palette-input";
@@ -316,7 +337,8 @@ impl App {
                 .unwrap_or_default(),
             switcher: None,
             window_focused: true,
-            live: Vec::new(),
+            live: sessions::Board::default(),
+            note_draft: None,
             recent: store::state_dir()
                 .map(|dir| history::list(&dir))
                 .unwrap_or_default(),
@@ -333,6 +355,7 @@ impl App {
             tab_hover: None,
             notice: None,
             notices: 0,
+            breaks: breaks::Breaks::open(store::state_dir(), worklog::zone(), None),
         };
 
         let mut tasks = vec![window::oldest().and_then(|id| {
@@ -440,6 +463,7 @@ impl App {
             NewPane::Web => PaneKind::Web { url: String::new() },
             NewPane::Usage => PaneKind::Usage,
             NewPane::Dashboard => PaneKind::Dashboard,
+            NewPane::Reviews => PaneKind::Reviews,
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
                 everything: project.is_none(),
@@ -473,7 +497,8 @@ impl App {
             Body::Chat(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
-            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) => None,
+            Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
+            Body::Reviews(_) => None,
         }
     }
 
@@ -532,10 +557,20 @@ impl App {
                 Body::Chat(chat)
             }
             PaneKind::Usage => Body::Usage(usage::UsagePane::default()),
+            PaneKind::Worklog => {
+                let (pane, load) = worklog::WorklogPane::new(id);
+                task = load;
+                Body::Worklog(Box::new(pane))
+            }
             PaneKind::Dashboard => {
                 let (pane, load) = DashboardPane::new(id);
                 task = load;
                 Body::Dashboard(Box::new(pane))
+            }
+            PaneKind::Reviews => {
+                let (pane, load) = ReviewsPane::new(id, self.review_folders());
+                task = load;
+                Body::Reviews(Box::new(pane))
             }
             PaneKind::Work {
                 directory,
@@ -678,7 +713,9 @@ impl App {
                 model: chat.model.clone(),
             },
             Body::Usage(_) => PaneKind::Usage,
+            Body::Worklog(_) => PaneKind::Worklog,
             Body::Dashboard(_) => PaneKind::Dashboard,
+            Body::Reviews(_) => PaneKind::Reviews,
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
                 everything: work.everything,
@@ -807,8 +844,10 @@ impl App {
             Body::Chat(chat) => history::title_of(&chat.transcript, None),
             Body::Files(files) => files.title(),
             Body::Usage(_) => String::from("usage"),
+            Body::Worklog(_) => String::from("worklog"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
+            Body::Reviews(_) => String::from("reviews"),
         })
     }
 
@@ -823,7 +862,8 @@ impl App {
     }
 
     fn sync_web(&mut self) {
-        let shown: Vec<u64> = if self.palette.is_some() || self.switcher.is_some() {
+        let covered = self.palette.is_some() || self.switcher.is_some() || self.breaks.blocking();
+        let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
             self.panes
@@ -1350,7 +1390,12 @@ impl App {
                         tool.revoke(id);
                     }
                 }
-                Body::Files(_) | Body::Usage(_) | Body::Work(_) | Body::Dashboard(_) => {}
+                Body::Files(_)
+                | Body::Usage(_)
+                | Body::Work(_)
+                | Body::Dashboard(_)
+                | Body::Worklog(_) => {}
+                Body::Reviews(_) => {}
             }
         }
     }
@@ -1381,12 +1426,20 @@ impl App {
                             Body::Chat(_) => "chat",
                             Body::Files(_) => "files",
                             Body::Usage(_) => "usage",
+                            Body::Worklog(_) => "worklog",
                             Body::Work(_) => "work",
                             Body::Dashboard(_) => "dashboard",
+                            Body::Reviews(_) => "reviews",
+                        };
+                        // A hosted agent may be the one asking.
+                        let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
+                        let title = match held {
+                            true => String::from(sessions::HIDDEN_TITLE),
+                            false => self.pane_title(id).unwrap_or_default(),
                         };
                         Some(kd::PaneInfo {
                             id: kd::pane_name(id),
-                            title: self.pane_title(id).unwrap_or_default(),
+                            title,
                             kind: String::from(kind),
                             focused: index == self.active && focus == Some(id),
                         })
@@ -1443,6 +1496,26 @@ impl App {
             kd::Command::Panes => {
                 let response = serde_json::to_value(self.panes_info())
                     .map_or_else(|error| Response::err(error.to_string()), Response::data);
+                return (response, Task::none());
+            }
+            kd::Command::Sessions => {
+                let own = self
+                    .tab_of(pane)
+                    .and_then(|tab| self.tabs[tab].project.as_deref());
+                let listed = sessions::listing(&self.sessions(), pane, own);
+                let response = serde_json::to_value(listed)
+                    .map_or_else(|error| Response::err(error.to_string()), Response::data);
+                return (response, Task::none());
+            }
+            kd::Command::Note { to, text } => {
+                let to = kd::parse_pane_name(&to);
+                let response = match self.leave_note(Some(pane), to, &text) {
+                    Ok(()) => Response::data(serde_json::json!({
+                        "note": "waiting",
+                        "message": "The note waits in that chat as a card. Its agent sees it only if the person sends it on.",
+                    })),
+                    Err(refusal) => Response::err(refusal.reason()),
+                };
                 return (response, Task::none());
             }
             // `Message::Tool` hands a request to its chat pane before it
@@ -1625,6 +1698,7 @@ impl App {
     /// what was said.
     fn note_turn_end(&mut self, id: u64) {
         let visible = self.tab_of(id) == Some(self.active);
+        let looking = self.looking_at(id);
         let Some(Pane {
             body: Body::Chat(chat),
             ..
@@ -1632,6 +1706,7 @@ impl App {
         else {
             return;
         };
+        chat.unread = !looking;
         let seconds = chat
             .turn_began
             .take()
@@ -1659,6 +1734,22 @@ impl App {
         }
     }
 
+    /// Whether the person is looking at a pane: the window is in front
+    /// and the pane has the keyboard in the tab on show.
+    fn looking_at(&self, id: u64) -> bool {
+        self.window_focused && self.focused_id() == Some(id)
+    }
+
+    /// The chat the person is looking at is no longer unread.
+    fn mark_seen(&mut self) {
+        let Some(id) = self.focused_id().filter(|_| self.window_focused) else {
+            return;
+        };
+        if let Some(Body::Chat(chat)) = self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+            chat.unread = false;
+        }
+    }
+
     /// Which always-on tab a tab is: one that holds that pane and nothing
     /// else. It needs no mark in the saved workspace.
     fn pinned_of(&self, tab: &Tab) -> Option<Pinned> {
@@ -1669,6 +1760,8 @@ impl App {
         match self.panes.get(&only).map(|pane| &pane.body) {
             Some(Body::Dashboard(_)) => Some(Pinned::Dashboard),
             Some(Body::Usage(_)) => Some(Pinned::Usage),
+            Some(Body::Worklog(_)) => Some(Pinned::Worklog),
+            Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             _ => None,
         }
     }
@@ -1698,36 +1791,145 @@ impl App {
         Task::batch([task, self.show_tab()])
     }
 
-    /// The chats that are doing something, for the dashboard. A chat held
-    /// to local models began on a sensitive issue, so its title is not
-    /// shown.
-    fn live_chats(&self) -> Vec<dashboard::Live> {
-        let mut live = Vec::new();
+    /// Every open chat with its state, for the sessions list. A chat held
+    /// to local models began on a sensitive issue: its title and what was
+    /// said in it are shown only while it is the focused pane.
+    fn sessions(&self) -> sessions::Board {
+        let focused = self.focused_id();
+        let mut rows = Vec::new();
         for tab in &self.tabs {
             for (_, id) in tab.grid.iter() {
                 let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
                     continue;
                 };
-                let state = match chat.activity() {
-                    Some(style::Step::Running) => dashboard::LiveState::Running,
-                    Some(style::Step::Failed) => dashboard::LiveState::Failed,
-                    Some(style::Step::Waiting) => dashboard::LiveState::Waiting,
-                    _ => continue,
+                let hidden = chat.local_only && focused != Some(*id);
+                let title = match self.pane_title(*id).filter(|_| !hidden) {
+                    Some(title) => title,
+                    None => String::from(sessions::HIDDEN_TITLE),
                 };
-                let title = if chat.local_only {
-                    String::from("Title hidden")
-                } else {
-                    history::title_of(&chat.transcript, None)
-                };
-                live.push(dashboard::Live {
-                    project: tab.project.clone(),
+                let last_line = state::last_line(&chat.transcript, sessions::LAST_LINE_CHARS);
+                rows.push(sessions::Session {
+                    pane: *id,
+                    state: chat.state(),
                     title,
                     agent: chat.agent,
-                    state,
+                    project: tab.project.clone(),
+                    timing: chat.timing(),
+                    last_line: last_line.filter(|_| !hidden),
+                    local_only: chat.local_only,
+                    refuses_notes: chat.refuses_notes,
                 });
             }
         }
-        live
+        let mut board = sessions::Board::new(rows);
+        board.draft.clone_from(&self.note_draft);
+        board
+    }
+
+    /// Leaves a note in the chat in pane `to`, where it waits as a card
+    /// for the person. `from` is the pane whose agent or shell wrote it,
+    /// or None when the person did. Nothing is started and no agent is
+    /// told. `chat::note::check` has the rules.
+    fn leave_note(
+        &mut self,
+        from: Option<u64>,
+        to: Option<u64>,
+        text: &str,
+    ) -> Result<(), note::Refusal> {
+        let here = crate::chat::harness::runs_on_this_machine;
+        let title = |id: u64| self.pane_title(id).unwrap_or_default();
+        let sender = from.map(|id| match self.panes.get(&id).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) => {
+                let (title, agent) = (title(id), chat.agent);
+                (chat.party(here), note::Sender::Chat { title, agent })
+            }
+            // A terminal may run any program, so it counts as hosted.
+            _ => {
+                let party = note::Party {
+                    local_only: false,
+                    hosted: true,
+                };
+                (party, note::Sender::Terminal { title: title(id) })
+            }
+        });
+        if from.is_some() && from == to {
+            return Err(note::Refusal::Itself);
+        }
+        let looking = to.is_some_and(|id| self.looking_at(id));
+        let chat = to.and_then(
+            |id| match self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+                Some(Body::Chat(chat)) => Some(chat),
+                _ => None,
+            },
+        );
+        let receiver = chat.as_ref().map(|chat| chat.receiver(here));
+        let party = sender.as_ref().map(|(party, _)| *party);
+        let text = note::check(text, party, receiver)?;
+        let Some(chat) = chat else {
+            return Err(note::Refusal::NoSuchChat);
+        };
+        chat.hold_note(sender.map_or(note::Sender::Person, |(_, from)| from), text);
+        chat.unread |= !looking;
+        Ok(())
+    }
+
+    /// Brings a pane's tab to the front and gives the pane the keyboard.
+    /// A pane hidden behind a magnified one is shown again.
+    fn jump_to(&mut self, id: u64) -> Task<Message> {
+        let Some((index, pane)) = self.locate(id) else {
+            return Task::none();
+        };
+        self.active = index;
+        let tab = &mut self.tabs[index];
+        if tab.grid.maximized().is_some_and(|shown| shown != pane) {
+            tab.grid.restore();
+        }
+        tab.focus = Some(pane);
+        self.save();
+        self.show_tab()
+    }
+
+    fn sessions_message(&mut self, message: sessions::SessionsMessage) -> Task<Message> {
+        match message {
+            sessions::SessionsMessage::Jump(id) => self.jump_to(id),
+            sessions::SessionsMessage::Urgent => {
+                match self.sessions().most_urgent(self.focused_id()) {
+                    Some(id) => self.jump_to(id),
+                    None => self.say(String::from("No other chat needs you")),
+                }
+            }
+            // `update` reads the rows again after every message.
+            sessions::SessionsMessage::Tick => Task::none(),
+            sessions::SessionsMessage::Compose(id) => {
+                let open = self.note_draft.as_ref().is_some_and(|(to, _)| *to == id);
+                self.note_draft = (!open).then(|| (id, String::new()));
+                iced::widget::operation::focus(sessions::NOTE_INPUT)
+            }
+            sessions::SessionsMessage::Draft(text) => {
+                if let Some((_, draft)) = self.note_draft.as_mut() {
+                    *draft = text;
+                }
+                Task::none()
+            }
+            sessions::SessionsMessage::Leave => {
+                let Some((to, text)) = self.note_draft.clone() else {
+                    return Task::none();
+                };
+                match self.leave_note(None, Some(to), &text) {
+                    Ok(()) => {
+                        self.note_draft = None;
+                        self.say(String::from("The note waits in that chat as a card"))
+                    }
+                    Err(refusal) => self.say(refusal.reason()),
+                }
+            }
+            sessions::SessionsMessage::Refuse(id, refuses) => {
+                if let Some(Body::Chat(chat)) = self.panes.get_mut(&id).map(|pane| &mut pane.body) {
+                    chat.refuses_notes = refuses;
+                }
+                Task::none()
+            }
+        }
     }
 
     /// The tab a pane is in.
@@ -2033,6 +2235,10 @@ impl App {
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
             Action::Projects => return self.open_switcher(),
+            Action::Sessions => return self.show_pinned(Pinned::Dashboard),
+            Action::UrgentChat => {
+                return self.sessions_message(sessions::SessionsMessage::Urgent);
+            }
             Action::NewTab => return self.new_tab(NewPane::Terminal),
             Action::NewChat => {
                 let agent = crate::chat::harness::preferred(&self.available);
@@ -2196,9 +2402,13 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.breaks.holds(&message) {
+            return Task::none();
+        }
         let task = self.handle(message);
         self.sync_web();
-        self.live = self.live_chats();
+        self.mark_seen();
+        self.live = self.sessions();
         task
     }
 
@@ -2318,6 +2528,7 @@ impl App {
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
+            Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => self.window_focused = focused,
@@ -2330,7 +2541,28 @@ impl App {
                     return usage.update(id, message);
                 }
             }
+            Message::Worklog(id, message) => {
+                if let Some(Body::Worklog(worklog)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    let task = worklog.update(id, message);
+                    // The pane may have started or stopped the timer.
+                    self.breaks.reload();
+                    return task;
+                }
+            }
+            Message::Break(message) => return self.rest(message),
+            Message::WorklogTick => {
+                let mut tasks = Vec::new();
+                for (id, pane) in &mut self.panes {
+                    if let Body::Worklog(worklog) = &mut pane.body {
+                        tasks.push(worklog.update(*id, worklog::WorklogMessage::Tick));
+                    }
+                }
+                return Task::batch(tasks);
+            }
             Message::Dashboard(id, message) => return self.dashboard(id, message),
+            Message::Sessions(message) => return self.sessions_message(message),
             Message::Tool(call) => {
                 let (response, task) =
                     self.run_tool(call.request.pane, call.request.command.clone());
@@ -2648,14 +2880,20 @@ impl App {
                     return Task::done(Message::Chat(id, ChatMessage::Send));
                 }
             }
-            ChatMessage::Send => {
+            ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
+            ChatMessage::Send | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
                     .tool
                     .as_ref()
                     .filter(|_| chat.agent.takes_kd())
                     .and_then(|tool| tool.agent_link(id, chat.mode == crate::chat::Mode::ReadOnly));
-                chat.send(id, run, link, &self.run_sender);
+                match message {
+                    ChatMessage::NoteSend(number) => {
+                        chat.send_note(number, id, run, link, &self.run_sender);
+                    }
+                    _ => chat.send(id, run, link, &self.run_sender),
+                }
                 self.save();
                 return iced::advanced::widget::operate(scroll::to_newest(
                     ChatPane::transcript_id(id),
@@ -2926,6 +3164,25 @@ impl App {
                 iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::WebPump),
             );
         }
+        let dashboard = |pane: &Pane| matches!(pane.body, Body::Dashboard(_));
+        if self.panes.values().any(dashboard) && !self.live.rows.is_empty() {
+            // The sessions list writes each chat's time to the minute.
+            let half_a_minute = std::time::Duration::from_secs(30);
+            subscriptions.push(
+                iced::time::every(half_a_minute)
+                    .map(|_| Message::Sessions(sessions::SessionsMessage::Tick)),
+            );
+        }
+        let worklog = |pane: &Pane| matches!(pane.body, Body::Worklog(_));
+        if self.panes.values().any(worklog) {
+            // A running timer's length is drawn in minutes.
+            let half_a_minute = std::time::Duration::from_secs(30);
+            subscriptions.push(iced::time::every(half_a_minute).map(|_| Message::WorklogTick));
+        }
+        if let Some(every) = self.breaks.every() {
+            let tick = |_| Message::Break(breaks::BreakMessage::Tick);
+            subscriptions.push(iced::time::every(every).map(tick));
+        }
         if self
             .selftest
             .as_ref()
@@ -2992,9 +3249,15 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
+            Body::Reviews(reviews) => (
+                "Reviews",
+                String::from("local branches and pull requests"),
+                reviews.status_note(),
+            ),
             Body::Dashboard(dashboard) => {
                 ("Dashboard", dashboard.context(), dashboard.status_note())
             }
+            Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -3024,20 +3287,16 @@ impl App {
             .unwrap_or_else(|| tab.title.clone())
     }
 
-    /// What the agents in a tab are doing: running wins over failed.
+    /// The most urgent state among the chats in a tab, as its marker.
     fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
         let states = tab
             .grid
             .iter()
             .filter_map(|(_, id)| match &self.panes.get(id)?.body {
-                Body::Chat(chat) => chat.activity(),
+                Body::Chat(chat) => Some(chat.state()),
                 _ => None,
             });
-        states.max_by_key(|state| match state {
-            style::Step::Waiting => 2,
-            style::Step::Running => 1,
-            _ => 0,
-        })
+        chat::marker(state::most_urgent(states))
     }
 
     fn tab_label(&self, tab: &Tab) -> String {
@@ -3266,6 +3525,26 @@ impl App {
                     style::ui()
                 })
                 .style(style::inherit);
+            // The dashboard's row says when a chat has something to
+            // report: the most urgent state, and how many chats are in it.
+            let urgent = self
+                .live
+                .headline()
+                .filter(|_| pinned == Pinned::Dashboard)
+                .and_then(|(state, count)| Some((chat::marker(state)?, count)));
+            let mut label = row![label]
+                .spacing(space::S)
+                .align_y(iced::Alignment::Center);
+            if let Some((marker, count)) = urgent {
+                label = label
+                    .push(Space::new().width(Length::Fill))
+                    .push(style::dot(marker))
+                    .push(
+                        text(count.to_string())
+                            .size(size::META)
+                            .style(style::inherit),
+                    );
+            }
             tabs = tabs.push(
                 button(label)
                     .width(Length::Fill)
@@ -3471,7 +3750,9 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
-                Some(Body::Work(work)) => work.view(id, &self.available),
+                Some(Body::Worklog(worklog)) => worklog.view(id),
+                Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
+                Some(Body::Reviews(reviews)) => reviews.view(id, &self.available),
                 Some(Body::Dashboard(dashboard)) => {
                     dashboard.view(id, self.mode, focused, &self.projects, &self.live)
                 }
@@ -3614,6 +3895,11 @@ impl App {
         if let Some(switcher) = &self.switcher {
             layers = layers.push(self.switcher_view(switcher));
         }
+        let states: Vec<crate::chat::state::State> =
+            self.live.rows.iter().map(|row| row.state).collect();
+        if let Some(cover) = self.breaks.overlay(&states) {
+            layers = layers.push(cover);
+        }
         layers.into()
     }
 }
@@ -3665,15 +3951,24 @@ fn open_vault(root: PathBuf) -> Task<Message> {
 pub enum Pinned {
     Dashboard,
     Usage,
+    Worklog,
+    Reviews,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 2] = [Pinned::Dashboard, Pinned::Usage];
+    const ALL: [Pinned; 4] = [
+        Pinned::Dashboard,
+        Pinned::Usage,
+        Pinned::Worklog,
+        Pinned::Reviews,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Pinned::Dashboard => "Dashboard",
             Pinned::Usage => "Usage",
+            Pinned::Worklog => "Worklog",
+            Pinned::Reviews => "Reviews",
         }
     }
 
@@ -3681,6 +3976,8 @@ impl Pinned {
         match self {
             Pinned::Dashboard => PaneKind::Dashboard,
             Pinned::Usage => PaneKind::Usage,
+            Pinned::Worklog => PaneKind::Worklog,
+            Pinned::Reviews => PaneKind::Reviews,
         }
     }
 }

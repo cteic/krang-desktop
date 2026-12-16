@@ -24,7 +24,8 @@ struct Settings {
 /// under `[agents]`. A name that is no agent is an error, so a typo is not
 /// silently ignored.
 pub fn configured(text: &str) -> Result<Vec<(Agent, PathBuf)>, String> {
-    let settings: Settings = toml::from_str(text).map_err(|error| error.to_string())?;
+    let settings: Settings =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
     let mut programs = Vec::new();
     for (name, program) in settings.agents {
         let agent = Agent::from_name(&name).ok_or_else(|| {

@@ -66,7 +66,8 @@ struct File {
 /// `[notifications]`. A key that is not known is an error, so a typo is not
 /// silently ignored.
 pub fn configured(text: &str) -> Result<Settings, String> {
-    let file: File = toml::from_str(text).map_err(|error| error.to_string())?;
+    let file: File =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
     let seconds = file.notifications.after_seconds;
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(format!(

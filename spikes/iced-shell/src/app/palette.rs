@@ -13,6 +13,7 @@ pub enum NewPane {
     Usage,
     Work,
     Dashboard,
+    Reviews,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub enum Command {
     OpenProject,
 }
 
-pub const COMMANDS: [(Command, &str); 38] = [
+pub const COMMANDS: [(Command, &str); 39] = [
     (
         Command::Add(NewPane::Work, false),
         "Add a work pane on the right: Krang Work issues",
@@ -126,6 +127,10 @@ pub const COMMANDS: [(Command, &str); 38] = [
     (
         Command::Add(NewPane::Dashboard, false),
         "Add a dashboard pane on the right: the daily briefing",
+    ),
+    (
+        Command::Add(NewPane::Reviews, false),
+        "Add a reviews pane on the right: local branches and pull requests",
     ),
     (
         Command::NewTab(NewPane::Terminal),

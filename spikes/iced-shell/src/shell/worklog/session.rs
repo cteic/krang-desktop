@@ -1,0 +1,581 @@
+//! Runs the timer on the state folder: it keeps the timer's state between
+//! runs of the app, turns what the timer decides into lines of the worklog,
+//! and keeps a line for every break.
+//!
+//! | File | What it holds |
+//! | --- | --- |
+//! | `timer.json` | The open block or break, and the skips used today. Replaced whole. |
+//! | `breaks.jsonl` | One line per break that ended and per eye prompt. Only added to. |
+//!
+//! The worklog is written first and `timer.json` last. If the app dies in
+//! between, [`settled`] makes the timer agree with the worklog again.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::timer::{self, Block, Effect, Event, Mode, Notice, Outcome, Phase, Running, State};
+use super::{Kind, Log, Record};
+use crate::chat::harness::SETTINGS_FILE;
+
+pub fn timer_file(dir: &Path) -> PathBuf {
+    dir.join("timer.json")
+}
+
+pub fn breaks_file(dir: &Path) -> PathBuf {
+    dir.join("breaks.jsonl")
+}
+
+/// What `timer.json` holds.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Stored {
+    #[serde(default)]
+    pub timer: State,
+    /// The mode the next block starts in.
+    #[serde(default)]
+    pub mode: Mode,
+    /// The local day the day plan's stop time was last announced on.
+    #[serde(default)]
+    pub nudged_day: i64,
+}
+
+/// What ended, as `breaks.jsonl` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum What {
+    Taken,
+    Skipped,
+    Postponed,
+    Aborted,
+    /// An eye prompt was shown. It is not a break and uses no skip.
+    Eye,
+}
+
+impl From<Outcome> for What {
+    fn from(outcome: Outcome) -> Self {
+        match outcome {
+            Outcome::Taken => What::Taken,
+            Outcome::Skipped => What::Skipped,
+            Outcome::Postponed => What::Postponed,
+            Outcome::Aborted => What::Aborted,
+        }
+    }
+}
+
+/// One line of `breaks.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    pub what: What,
+    pub mode: Mode,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// When the break began, or when the eye prompt was shown.
+    pub start: u64,
+    /// When it ended. A skipped break ends when it was skipped.
+    pub end: u64,
+}
+
+/// Every line of `breaks.jsonl`, oldest first, and how many did not read.
+pub fn rests(dir: &Path) -> (Vec<Rest>, usize) {
+    let text = std::fs::read_to_string(breaks_file(dir)).unwrap_or_default();
+    let lines = text.lines().filter(|line| !line.trim().is_empty());
+    let read: Vec<Option<Rest>> = lines.map(|line| serde_json::from_str(line).ok()).collect();
+    let unread = read.iter().filter(|rest| rest.is_none()).count();
+    (read.into_iter().flatten().collect(), unread)
+}
+
+/// The `[breaks]` table of `settings.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// Cover the window for the length of a break.
+    pub overlay: bool,
+    pub eye_breaks: bool,
+    pub skips_a_day: u32,
+    pub postpone_minutes: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let timer = timer::Settings::default();
+        Self {
+            overlay: true,
+            eye_breaks: timer.eye_breaks,
+            skips_a_day: timer.skips_a_day,
+            postpone_minutes: timer.postpone / 60,
+        }
+    }
+}
+
+impl Settings {
+    pub fn timer(&self) -> timer::Settings {
+        timer::Settings {
+            eye_breaks: self.eye_breaks,
+            skips_a_day: self.skips_a_day,
+            postpone: self.postpone_minutes * 60,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SettingsFile {
+    #[serde(default)]
+    breaks: Settings,
+}
+
+/// The settings `settings.toml` gives, such as `skips_a_day = 2` under
+/// `[breaks]`. A key that is not known is an error, so a typo is not
+/// silently ignored.
+pub fn configured(text: &str) -> Result<Settings, String> {
+    let file: SettingsFile =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
+    Ok(file.breaks)
+}
+
+/// The settings in a state folder. A file that is missing or wrong leaves
+/// the defaults, and the reason is given.
+pub fn settings(dir: &Path) -> (Settings, Option<String>) {
+    match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+        Ok(text) => match configured(&text) {
+            Ok(settings) => (settings, None),
+            Err(refused) => {
+                // Where it went wrong and what was wrong, on one line.
+                let mut lines = refused.lines().filter(|line| !line.trim().is_empty());
+                let (first, last) = (lines.next().unwrap_or_default(), lines.next_back());
+                let refused = match last {
+                    Some(last) => format!("{first}: {}", last.trim()),
+                    None => first.to_string(),
+                };
+                (Settings::default(), Some(refused))
+            }
+        },
+        Err(_) => (Settings::default(), None),
+    }
+}
+
+pub fn load(dir: &Path) -> Stored {
+    let text = std::fs::read_to_string(timer_file(dir)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Writes `timer.json` beside itself and renames it into place, so a
+/// reader sees the old file or the new one and never half of either.
+pub fn save(dir: &Path, stored: &Stored) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let text = serde_json::to_vec(stored).map_err(std::io::Error::other)?;
+    let beside = dir.join("timer.json.new");
+    std::fs::write(&beside, text)?;
+    std::fs::rename(beside, timer_file(dir))
+}
+
+/// The timer made to agree with the worklog. The worklog wins: it is the
+/// record of hours, and an older build of the app writes only to it.
+pub fn settled(mut stored: Stored, log: &Log) -> Stored {
+    let open = log.running();
+    let agrees = match (&stored.timer.phase, open) {
+        (Phase::Running(running), Some(record)) => running.id == record.id,
+        (Phase::Running(_), None) => false,
+        (_, open) => open.is_none(),
+    };
+    if agrees {
+        return stored;
+    }
+    stored.timer.phase = match open {
+        // A timer the worklog shows as running, started some other way.
+        Some(record) => Phase::Running(Running {
+            id: record.id,
+            mode: record.mode.unwrap_or_default(),
+            project: record.project.clone(),
+            started: record.start,
+            paused_at: None,
+            paused: 0,
+            eye_marks: 0,
+            eye_rest_until: None,
+            owed: None,
+        }),
+        None => Phase::Idle,
+    };
+    stored
+}
+
+/// Adds one line to `breaks.jsonl`.
+pub fn keep_rest(dir: &Path, rest: &Rest) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut line = serde_json::to_vec(rest).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(breaks_file(dir))?;
+    file.write_all(&line)
+}
+
+fn written<T>(result: std::io::Result<T>, file: &str) -> Result<T, String> {
+    result.map_err(|error| format!("{file} could not be written: {}.", error.kind()))
+}
+
+/// What the person or the clock asks of the timer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Start { project: String },
+    Pause,
+    Resume,
+    Stop,
+    Tick,
+    Skip,
+    Postpone,
+    Exit,
+}
+
+fn record(block: &Block, end: Option<u64>, now: u64) -> Record {
+    Record {
+        id: block.id,
+        kind: Kind::Entry,
+        project: block.project.clone(),
+        start: block.start,
+        end,
+        mode: Some(block.mode),
+        paused: block.paused,
+        written: now,
+        ..Record::default()
+    }
+}
+
+/// Sends one request to the timer in a state folder and does what it
+/// decides: worklog lines, break lines, then the timer's own file. `day`
+/// is the local day of `now`, which the skips are counted on. Gives the
+/// notices to show.
+pub fn send(
+    dir: &Path,
+    request: Request,
+    now: u64,
+    day: i64,
+    settings: &Settings,
+) -> Result<Vec<(Notice, Mode)>, String> {
+    let mut log = Log::read(dir);
+    let mut stored = settled(load(dir), &log);
+    let id = log.next_id();
+    let event = match request {
+        Request::Start { project } => Event::Start {
+            at: now,
+            mode: stored.mode,
+            id,
+            project,
+        },
+        Request::Pause => Event::Pause { at: now },
+        Request::Resume => Event::Resume { at: now },
+        Request::Stop => Event::Stop { at: now },
+        Request::Tick => Event::Tick { at: now },
+        Request::Skip => Event::Skip { at: now, day, id },
+        Request::Postpone => Event::Postpone { at: now, id },
+        Request::Exit => Event::Exit { at: now },
+    };
+    let step = timer::transition(&stored.timer, &event, &settings.timer());
+    if step.effects.is_empty() && step.state == stored.timer {
+        return Ok(Vec::new());
+    }
+    let mut notices = Vec::new();
+    for effect in step.effects {
+        match effect {
+            Effect::Opened(block) => {
+                written(log.keep(dir, record(&block, None, now)), "The worklog")?;
+            }
+            Effect::Saved(block) => {
+                let saved = record(&block, Some(block.end), now);
+                written(log.keep(dir, saved), "The worklog")?;
+            }
+            Effect::Dropped(id) => {
+                if let Ok(gone) = log.delete(id, now) {
+                    written(log.keep(dir, gone), "The worklog")?;
+                }
+            }
+            Effect::Rest {
+                outcome,
+                mode,
+                project,
+                start,
+                end,
+            } => {
+                let rest = Rest {
+                    what: outcome.into(),
+                    mode,
+                    project,
+                    start,
+                    end,
+                };
+                written(keep_rest(dir, &rest), "The list of breaks")?;
+            }
+            Effect::Notify(notice, mode) => {
+                if notice == Notice::EyeRest {
+                    let rest = Rest {
+                        what: What::Eye,
+                        mode,
+                        project: String::new(),
+                        start: now,
+                        end: now + timer::eye::REST,
+                    };
+                    written(keep_rest(dir, &rest), "The list of breaks")?;
+                }
+                notices.push((notice, mode));
+            }
+        }
+    }
+    stored.timer = step.state;
+    written(save(dir, &stored), "The timer")?;
+    Ok(notices)
+}
+
+/// Keeps that the day plan's stop time was announced on a day.
+pub fn nudged(dir: &Path, day: i64) -> Result<(), String> {
+    let mut stored = load(dir);
+    stored.nudged_day = day;
+    written(save(dir, &stored), "The timer")
+}
+
+/// Chooses the mode the next block starts in.
+pub fn choose(dir: &Path, mode: Mode) -> Result<(), String> {
+    let mut stored = load(dir);
+    stored.mode = mode;
+    written(save(dir, &stored), "The timer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("krang-session-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_settings_have_defaults_and_refuse_a_key_they_do_not_know() {
+        let settings = configured("").unwrap();
+        assert!(settings.overlay && !settings.eye_breaks);
+        assert_eq!((settings.skips_a_day, settings.timer().postpone), (3, 300));
+        let text = "[breaks]\noverlay = false\neye_breaks = true\nskips_a_day = 1\npostpone_minutes = 10\n";
+        let settings = configured(text).unwrap();
+        assert!(!settings.overlay && settings.timer().eye_breaks);
+        assert_eq!((settings.skips_a_day, settings.timer().postpone), (1, 600));
+        // Other tables are someone else's, and a typo here is an error.
+        assert!(configured("[notifications]\nenabled = false\n").is_ok());
+        assert!(configured("[breaks]\nskip = 2\n").is_err());
+
+        let dir = scratch("settings");
+        assert_eq!(super::settings(&dir), (Settings::default(), None));
+        std::fs::write(dir.join(SETTINGS_FILE), "[breaks]\nskip = 2\n").unwrap();
+        let (settings, refused) = super::settings(&dir);
+        assert_eq!(settings, Settings::default());
+        assert!(refused.is_some_and(|refused| refused.contains("line 2")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_timer_file_reads_back_and_a_broken_one_is_an_idle_timer() {
+        let dir = scratch("file");
+        assert_eq!(load(&dir), Stored::default());
+        let mut stored = Stored {
+            mode: Mode::Deep,
+            ..Stored::default()
+        };
+        stored.timer.skips = 2;
+        save(&dir, &stored).unwrap();
+        assert_eq!(load(&dir), stored);
+        assert!(!dir.join("timer.json.new").exists());
+        std::fs::write(timer_file(&dir), "{\"timer\":").unwrap();
+        assert_eq!(load(&dir), Stored::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_timer_is_made_to_agree_with_the_worklog() {
+        let running = |id| Record {
+            id,
+            project: String::from("/Users/demo/src/demo-api"),
+            start: 1000,
+            ..Record::default()
+        };
+        let text = serde_json::to_string(&running(4)).unwrap();
+        let log = Log::from_text(&text);
+        // A timer the worklog shows, which the timer file knows nothing
+        // of: it is taken up as a stopwatch from its own start.
+        let settled_on = settled(Stored::default(), &log);
+        let Phase::Running(taken) = &settled_on.timer.phase else {
+            panic!("the worklog's timer was not taken up");
+        };
+        assert_eq!(
+            (taken.id, taken.started, taken.mode),
+            (4, 1000, Mode::Stopwatch)
+        );
+        assert_eq!(settled(settled_on.clone(), &log), settled_on, "they agree");
+        // The worklog shows no timer: an open block in the file is gone.
+        assert_eq!(
+            settled(settled_on, &Log::default()).timer.phase,
+            Phase::Idle
+        );
+    }
+
+    #[test]
+    fn a_line_of_breaks_reads_back_and_a_broken_one_is_counted() {
+        let dir = scratch("rests");
+        let rest = Rest {
+            what: What::Skipped,
+            mode: Mode::Pomodoro,
+            project: String::new(),
+            start: 100,
+            end: 160,
+        };
+        keep_rest(&dir, &rest).unwrap();
+        let text = std::fs::read_to_string(breaks_file(&dir)).unwrap();
+        assert_eq!(
+            text,
+            "{\"what\":\"skipped\",\"mode\":\"pomodoro\",\"start\":100,\"end\":160}\n"
+        );
+        std::fs::write(breaks_file(&dir), format!("{text}half a li")).unwrap();
+        assert_eq!(rests(&dir), (vec![rest], 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 09:00 UTC on Monday 2 March 2026, and the day it is in.
+    const NINE: u64 = 1_772_442_000;
+    const DAY: i64 = 20_514;
+    const API: &str = "/Users/demo/src/demo-api";
+
+    fn ask(dir: &Path, request: Request, at: u64) -> Vec<(Notice, Mode)> {
+        send(dir, request, at, DAY, &Settings::default()).unwrap()
+    }
+
+    fn start() -> Request {
+        Request::Start {
+            project: API.to_string(),
+        }
+    }
+
+    fn on_break(dir: &Path) -> bool {
+        matches!(load(dir).timer.phase, Phase::Break(_))
+    }
+
+    #[test]
+    fn a_pomodoro_becomes_one_entry_and_its_break_one_line() {
+        let dir = scratch("flow");
+        choose(&dir, Mode::Pomodoro).unwrap();
+        assert!(ask(&dir, start(), NINE).is_empty());
+        let open = Log::read(&dir).running().cloned().unwrap();
+        assert_eq!((open.start, open.mode), (NINE, Some(Mode::Pomodoro)));
+
+        // Nothing is held in memory between two requests, so each one is
+        // a restart. The first tick comes ten seconds late.
+        let notices = ask(&dir, Request::Tick, NINE + 1510);
+        assert_eq!(notices, [(Notice::WorkDone, Mode::Pomodoro)]);
+        let log = Log::read(&dir);
+        let entries: Vec<&Record> = log.entries().collect();
+        assert_eq!((entries.len(), log.running()), (1, None));
+        assert_eq!(
+            (entries[0].id, entries[0].end),
+            (open.id, Some(NINE + 1500))
+        );
+        assert!(on_break(&dir) && rests(&dir).0.is_empty());
+
+        // A tick that changes nothing writes nothing.
+        let before = std::fs::read(super::super::file(&dir)).unwrap();
+        assert!(ask(&dir, Request::Tick, NINE + 1600).is_empty());
+        assert_eq!(std::fs::read(super::super::file(&dir)).unwrap(), before);
+
+        let notices = ask(&dir, Request::Tick, NINE + 1800);
+        assert_eq!(notices, [(Notice::BreakDone, Mode::Pomodoro)]);
+        let taken = Rest {
+            what: What::Taken,
+            mode: Mode::Pomodoro,
+            project: API.to_string(),
+            start: NINE + 1500,
+            end: NINE + 1800,
+        };
+        assert_eq!(rests(&dir), (vec![taken], 0));
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn each_way_out_of_a_break_is_kept_and_a_skip_opens_the_next_entry() {
+        let dir = scratch("ways-out");
+        choose(&dir, Mode::Pomodoro).unwrap();
+        ask(&dir, start(), NINE);
+        ask(&dir, Request::Tick, NINE + 1500);
+        ask(&dir, Request::Skip, NINE + 1560);
+        let next = Log::read(&dir).running().cloned().unwrap();
+        assert_eq!((next.id, next.start), (2, NINE + 1560));
+        assert_eq!(next.project, API);
+        assert_eq!(load(&dir).timer.skips, 1);
+
+        ask(&dir, Request::Tick, NINE + 3060);
+        assert!(on_break(&dir));
+        ask(&dir, Request::Postpone, NINE + 3120);
+        // Stopping while the break is owed brings the break back.
+        ask(&dir, Request::Stop, NINE + 3180);
+        assert!(on_break(&dir));
+        ask(&dir, Request::Exit, NINE + 3200);
+        assert_eq!(load(&dir).timer.phase, Phase::Idle);
+
+        let kept: Vec<What> = rests(&dir).0.iter().map(|rest| rest.what).collect();
+        assert_eq!(kept, [What::Skipped, What::Postponed, What::Aborted]);
+        let log = Log::read(&dir);
+        let lengths: Vec<u64> = log.entries().map(|entry| entry.seconds(0)).collect();
+        assert_eq!(lengths, [1500, 1500, 60]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stray_press_leaves_no_entry_and_a_pause_is_left_out_of_one() {
+        let dir = scratch("pause");
+        ask(&dir, start(), NINE);
+        ask(&dir, Request::Stop, NINE);
+        assert_eq!(Log::read(&dir).entries().count(), 0);
+
+        ask(&dir, start(), NINE + 10);
+        ask(&dir, Request::Pause, NINE + 610);
+        ask(&dir, Request::Resume, NINE + 910);
+        ask(&dir, Request::Stop, NINE + 1210);
+        let log = Log::read(&dir);
+        let entry = log.entries().next().unwrap();
+        assert_eq!((entry.paused, entry.seconds(0)), (300, 900));
+        assert_eq!((entry.start, entry.end), (NINE + 10, Some(NINE + 1210)));
+        assert_eq!(entry.mode, Some(Mode::Stopwatch));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_eye_prompt_is_kept_as_its_own_line_and_is_not_a_break() {
+        let dir = scratch("eye");
+        let settings = Settings {
+            eye_breaks: true,
+            ..Settings::default()
+        };
+        send(&dir, start(), NINE, DAY, &settings).unwrap();
+        let notices = send(&dir, Request::Tick, NINE + 1200, DAY, &settings).unwrap();
+        assert_eq!(notices, [(Notice::EyeRest, Mode::Stopwatch)]);
+        let (kept, _) = rests(&dir);
+        assert_eq!((kept.len(), kept[0].what), (1, What::Eye));
+        assert_eq!((kept[0].start, kept[0].end), (NINE + 1200, NINE + 1220));
+        assert!(Log::read(&dir).running().is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_timer_with_only_a_worklog_line_is_stopped_into_an_entry() {
+        let dir = scratch("older");
+        let line = format!("{{\"id\":7,\"project\":\"{API}\",\"start\":{NINE}}}\n");
+        std::fs::write(super::super::file(&dir), line).unwrap();
+        ask(&dir, Request::Stop, NINE + 600);
+        let log = Log::read(&dir);
+        let entry = log.get(7).unwrap();
+        assert_eq!((entry.end, log.running()), (Some(NINE + 600), None));
+        // A second timer cannot be started over one that runs.
+        ask(&dir, start(), NINE + 700);
+        ask(&dir, start(), NINE + 800);
+        assert_eq!(Log::read(&dir).entries().count(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -1182,3 +1182,430 @@ Unverified, and it matters:
 - The dashboard has only been drawn with a made-up briefing.
 - Attachments by drag and by paste, and completion after `@`, are not
   built. A stale provider session after reopening a chat is not handled.
+
+## 2026-12-15: the worklog tab
+
+A third always-on tab: a timer and hours by project, the day's calendar
+from a private `.ics` link, and planned blocks on the same timeline. It
+was built with made-up entries and a made-up calendar only. No real
+calendar was fetched and no real worklog was read.
+
+### Measured
+
+| What | Result | How |
+| --- | --- | --- |
+| A day of a 5,000 event feed, 1,000 repeating, 806 kB | read in 45 ms, day worked out in 3.5 ms | a throwaway test in a debug build, load average over 40 |
+| The same before events were indexed by id | 255 ms for the day | the same test |
+| A local file fetched through `/usr/bin/curl` 8.7.1 | exit 0, the file's text | `--config -` with the link on standard input |
+| A missing local file | exit 37, shown as "the file could not be read" | the same |
+| An `http://` link | exit 1, refused before any connection | `--proto =https,file` |
+| Pictures of the window | the two scenes with no rail unchanged to 0.000%, every scene with a rail changed by 0.12% to 0.83% | `scripts/visual-check.sh` with the new rail row |
+| The pictures kept after that | 28 of 28 matched on a second run | `scripts/visual-check.sh` with a debug build |
+| Tests | 481 pass with the one below left out, 40 of them new | `cargo test --lib -- --skip an_offline_server` |
+
+The rail has one more row, so every kept picture that shows the rail was
+drawn again. Each was looked at only as far as the rail.
+
+### Judgement, not measurement
+
+- One file of whole records, where the newest line for an id wins, over a
+  file that is rewritten. It keeps every correction and needs no lock for
+  one writer.
+- Two tracks on the timeline, calendar and own hours, so a plan never
+  hides an event. Events that overlap share their track's width.
+- The timeline starts at 07:00 unless something is earlier. **From
+  midnight** shows the rest.
+- The week starts on Monday.
+- A calendar is fetched when its copy is 15 minutes old.
+- Agent work is shown as a count of turns. The ledger has when a turn
+  ended and no length, so "agents ran for 1 h 20 min" cannot be said.
+
+### Got wrong, first try
+
+- The first commit was 553 lines. The limit is 400, so the local history
+  was made again in smaller slices before anything else was built on it.
+- A slice that added the timeline's layout rules before its view left a
+  kind of block that nothing made yet, and the linter refused it. The
+  rules now come first as a module only the tests use, and the view
+  follows.
+- An event's time zone was written at the end of its second line, where a
+  narrow block cut it off. It now comes straight after the times, and
+  pointing at any block shows its words whole.
+- The TOML parser quotes the line it stops at. With a link in
+  `settings.toml`, four readers that were already there would have shown
+  that line in the window. They now hide every link.
+- Working out a day compared every event with every other. It was found
+  only because the large feed was timed.
+
+### Not verified
+
+- No `https://` fetch has ever succeeded here. Only a local file was
+  fetched, and `http://` was seen refused. The owner's first Refresh on a
+  real link is the first real fetch.
+- The steps in `docs/worklog.md` for finding the link in Google, Proton
+  and Reclaim are from memory of their help pages. None was clicked.
+- A real feed from any of the three. The reader follows RFC 5545 and was
+  fed only text written for the tests.
+- Summer time. The Mac's own zone is asked through `mktime`, and the tests
+  use fixed offsets, so no test crosses a clock change.
+- No person has clicked a free slot, typed in the form or pointed at a
+  block. The simulator did each.
+- `chat::local::tests::an_offline_server_and_a_silent_one_both_end_with_a_reason`
+  failed in every full test run on this loaded Mac: six of six. It passed
+  each time it ran alone, and it still failed with the 40 new tests left
+  out. Its file was not touched. It was not run on the commit before this
+  work.
+- Two copies of the app writing the worklog at once can give two records
+  one id.
+## 2026-12-15: the reviews pane, local work first
+
+The ask was a pane to manage pull request review and CodeRabbit, the
+automated reviewer. Part way through, the owner changed the order: review
+locally first, before any pull request is opened. So the pane has two
+sections. Local is plain git plus an optional CodeRabbit review of a
+branch. GitHub is the open pull requests, read through `gh`.
+
+Decided:
+
+- The pane asks only about registered projects whose `origin` is on
+  github.com under two owners. The list is one constant with a test. A
+  search by author was never an option: it would bring other people's
+  repositories into view.
+- Nothing in the pane writes. Marking ready, replying, resolving, asking
+  for a re-review, pushing and opening a pull request are all left out.
+- A local review sends a diff to CodeRabbit's service, so it runs only on
+  a click, says what it sends the first time in a project, and is refused
+  in a folder where a local only chat works.
+- One GraphQL query per page through `gh api graphql`, because
+  `gh pr list --json` does not say which review threads are resolved.
+- The diff opens inside the pane as plain monospace text. The editor
+  pane opens files from a folder, not text, so it was not used.
+- Reviews is a third always-on tab. It spans every project, as the
+  dashboard does.
+
+Measured, on this repository, with the two hand-run tests
+(`cargo test live_ -- --ignored --nocapture`):
+
+| Measure | Result |
+| --- | --- |
+| Open pull requests read through `gh` | 119 of 119, in 3 requests, 15.6 s |
+| Deepest stack found | 119: every open pull request is one chain |
+| Review threads on them | 0: all are drafts that CodeRabbit skips |
+| Local branches ahead of base or unsaved | 137, of which 22 checked out, 8.8 s |
+| Tests in the library | 490 passed, 0 failed, 5 ignored (442 and 3 before) |
+| Visual scenes | 34 pictures: 8 new, 22 changed by the new tab in the rail |
+
+The times were taken on a loaded machine and are not a benchmark.
+
+What the real data changed. The first build listed every local branch
+ahead of its base. On this repository that was 137 rows, nearly all with
+an open pull request already. The Local section now leaves those out once
+GitHub has answered. The first build also wrote a stack out in full. A
+stack of 119 is one unreadable line, so a long one now says its length,
+the place in it and the two neighbours.
+
+CodeRabbit's tool, version 0.9.9, read from its own help and two real
+runs on a made-up file of 17 lines:
+
+- `coderabbit usage --agent` prints one line of JSON with the included
+  reviews left, the limit and a rolling window. It spends no review. So
+  the reviews left are known for local reviews, as the tool states them.
+- `coderabbit review --agent` prints a line of JSON per finding with a
+  severity, a title, a file and a line, then a line that says it
+  completed. The first run found nothing in 12 clean lines. The second
+  found three things in a file written to be wrong.
+
+Judgement, not measured: the four checks before a pull request are the
+cheapest part and may be the most useful, since each failure they name
+costs a review round when CodeRabbit or CI finds it later.
+
+Got wrong:
+
+- A test for "is this the same folder" compared two failed lookups and
+  called them equal, so every missing folder matched every other. A test
+  caught it before it was committed.
+- Stopping a picture run by its lock holder left one window open for a
+  few seconds while another stream's run began.
+- Four commits add files that the build does not compile until the
+  commit that wires the pane in. Each commit builds and passes alone, but
+  those four are not checked by the compiler on their own.
+
+Unverified, and it matters:
+
+- No person has clicked anything in this pane. Tests and self-tests drove
+  it. No picture shows a chat opened from it.
+- The pane was never run in a window against real GitHub data. The
+  reader was, through the hand-run test, and it printed counts only.
+- No real pull request with review threads was read: this repository has
+  none. The thread shape comes from GitHub's schema and a made-up page.
+- A local review was never run from the pane against the real tool, and
+  never against a base named like `origin/trunk`. A failed, refused or
+  rate-limited review was never seen.
+- "Re-review due" compares commit dates. A rebase that keeps old dates
+  would be missed.
+
+
+## 2026-12-15: sessions and notes
+
+The owner asked which chats are going, what state each is in, and for a
+way to pass word between them. Every chat now has one of five states
+from one function. The dashboard lists every open chat by urgency. One
+chat can leave a note for another, and the note reaches the other agent
+only when the person presses Send on its card. Built with made-up chats
+only. No real agent was started and no real chat was read.
+## 2026-12-15: breaks, a day plan and hours beside agent run time
+
+The Worklog tab's timer took over what the menu-bar timer Tráth did:
+three modes, pause, breaks with a cover over the window, a day plan and
+an import of Tráth's sessions. A second view puts the person's hours
+beside what the agents ran. All of it was built on made-up entries, a
+made-up Tráth log and a made-up repository. The real Tráth log was never
+opened, by a test, a picture or by hand.
+
+### Measured
+
+| What | Result | How |
+| --- | --- | --- |
+| Tests in the library | 505 pass, 5 ignored. 487 and 3 before | `cargo test --locked --offline --all-targets` |
+| The two new tests that drive the whole window | both pass | `--ignored --test-threads=1` with `HOME` and `KRANG_STATE_DIR` in throwaway folders |
+| Status bar bindings in the build | not there | `cargo tree -e features -i objc2-app-kit@0.3.2`: `NSMenu` and `NSMenuItem` are on, `NSStatusBar`, `NSStatusItem` and `NSStatusBarButton` are not |
+| Where `objc2-app-kit` comes from | only through `wry` | `cargo tree -i objc2-app-kit@0.3.2`. It is not a dependency of this crate |
+| Free shortcut keys | Cmd+J and Cmd+Shift+J were unused | read `src/app/shortcuts.rs` |
+| New pictures | `sessions` and `note-card`, dark and light | `scripts/visual-check.sh`, looked at |
+
+### Judgement
+
+- **The list is the dashboard's first section, not a fifth rail row.** The
+  dashboard already listed running chats under In progress, so there is
+  still one place to look. A new pane kind would also need a place in the
+  saved workspace. Moving the section into a pane of its own later is
+  small: `sessions::view` takes only the rows.
+- **Ready is drawn as a bar.** A ring, a square and a dot were taken. At
+  10 pixels a hollow square is too like the ring.
+- **Stricter than asked on what a hosted agent learns.** `kd_sessions`
+  gives a title and a project name only for a chat in the caller's own
+  project. A title is the first words of what the person asked, and a
+  hosted agent that learns one from another project may repeat it in a
+  commit there.
+- **The receiving agent is not sent the other chat's title**, only that
+  chat's agent. The card shows the title to the person.
+- **A waiting note makes a chat ready, not needs-you.** Otherwise one
+  agent could put another chat at the top of the list whenever it liked.
+- **The person's own note also waits as a card.** One path, and it lets a
+  note be left for a chat whose turn is still running.
+- `kd panes` gave the title of a local-only chat to any caller. It now
+  says `Title hidden`.
+
+### The menu bar item: not built
+
+It needs a feature that is not in the build, so by the rule set for this
+work nothing was added. What it would take:
+
+1. `objc2-app-kit` 0.3.2 as a direct dependency with the features
+   `NSStatusBar`, `NSStatusItem` and `NSStatusBarButton`, beside the menu
+   ones `wry` already turns on. The source is in the cargo cache, so no
+   download. `Cargo.lock` changes by one edge.
+2. In those bindings `NSStatusBar::systemStatusBar`, `statusItemWithLength`,
+   `removeStatusItem` and `setMenu` are safe functions, and `button` takes a
+   main-thread marker. Read in the cached source, not compiled.
+3. A menu row needs an object to send its click to. That is one small
+   class made with `define_class!`, which needs `unsafe impl`. It would put
+   the chat's pane id on a channel that the window reads like its other
+   feeds.
+4. Made on the main thread at start unless `KRANG_QUIET` is set or a
+   `[menu_bar] enabled = false` setting says no. Removed on the close
+   request. macOS drops a status item when its process ends, so a crash
+   leaves none. Not tested.
+
+`tray-icon` 0.25.1 is in the cargo cache but not in `Cargo.lock`.
+
+### Got wrong, first try
+
+- A made-up running chat was given process group 0. Stopping it would
+  have signalled the app's own group, and the script that started it. It
+  now gets a sleeping process of its own. Found by reading `stop_group`
+  before the scene was ever run.
+- A test of Send on a card would have started the real Claude Code
+  program. It now runs in a chat the local-only rule refuses, so the
+  message is written and no program starts.
+- A timer in `Subscription::map` captured a value, which iced refuses
+  when the program is built for tests, not when it is linted.
+- The first window test said a hidden title was nowhere on screen. The
+  rail's recent chats showed it once an earlier test had saved history.
+  The test now checks the list's own row.
+- A throwaway `HOME` for a test run also moved the toolchain's home, and
+  rustup fetched a toolchain into the scratch folder. It was deleted.
+
+### Not verified
+
+- No real agent has called `kd_sessions` or `kd_note`. The tools were
+  driven through the MCP server's tests and the window's handler. Whether
+  Claude Code, Codex and Qwen Code list the two new tools was not seen.
+- A question is guessed from a closing question mark. How often real
+  agents end a turn that way was not measured.
+- No person has pressed Cmd+J, clicked a row or pressed a card's buttons.
+  The simulator did each.
+- The rail still shows the tab name of a local-only chat, as before this
+  work. Only the sessions list and the `kd` tools hide it.
+- Ready depends on the window's focus events. A window opened with
+  `KRANG_QUIET` never gets one, and is treated as in front.
+- The times in the list move on a 30 second tick. Nobody watched one
+  change.
+- Notes that wait, and the refuse-notes setting, are lost when the app
+  closes.
+## 2026-12-15: the planner, a plan and nothing that runs
+
+The ask was a planner to scope and size work, queue it in batches inside
+usage windows, start tasks overnight and check in on them. This entry
+covers the planning half only. Nothing here starts an agent. The runner
+waits on three decisions that are the owner's to make, listed in
+`docs/planner.md`.
+
+Decided:
+
+- The plan is a section of the work pane, not a fifth always-on tab. The
+  queue is made from issues, and the one way to start an item is the work
+  pane's own **Start with ...** button, which needs the pane's project
+  folder. A plan in the same pane keeps both one click apart.
+- Krang Work stays the tracker. The queue file holds an id, an agent, a
+  note and where a session started. No title, status or estimate is
+  copied into it.
+- An estimate is scaled only by a ratio that at least five finished
+  issues stand behind. Five is a constant, `MIN_SAMPLE`, and a guess.
+- An agent whose CLI prints no allowance is not placed, unless the person
+  set their own cap on its hours. Then it is placed "on your cap alone".
+- The app does not turn tokens into a share of a limit. The plan says so
+  at its head, every time.
+- A started item stays in the queue under "Started by you" until the
+  person removes it, also after its issue closes.
+
+Measured:
+
+| Measure | Result |
+| --- | --- |
+| Tests in the library | 569 passed, 0 failed, 5 ignored (530 and 5 before) |
+| Of those, through the pane with the simulator | 7 new, in `src/app/work/plan_tests.rs` |
+| Visual scenes | 40 pictures: 4 new (`plan`, `plan-end`), 8 changed by the Plan and Queue buttons |
+| `git log --since=@<seconds> +0000` | counts commits at or after the moment, tried on a scratch repository |
+
+The self-test `KRANG_SELFTEST_SHOW=plan` drew the plan in a real window
+from a made-up queue file, a made-up reading and `scripts/fake-krang`.
+The window showed: one item sized from seven finished issues and placed
+23:00 to 02:12, one on Codex that could not be placed, one started item
+with two commits read from a real worktree, and one that became blocked.
+
+Judgement, not measured: the honest plan says less than a person might
+hope. For Codex and OpenCode it can only say "cannot be placed" or lay
+items against a cap the person typed. That is the true state of what
+those CLIs print.
+
+Got wrong:
+
+- The first check-in line ended "Added notes.." because a commit subject
+  may end in a full stop. The picture showed it, no test did. A test
+  holds it now.
+- A refusal, such as a sensitive issue offered to a hosted agent, was
+  cleared by the next click on anything. It now stays until the queue
+  next changes.
+- Three wait loops in the build shell matched their own command line and
+  never ended. They were stopped by hand. No product code was involved.
+- Two commits add files that the build does not compile until the commit
+  that wires the plan into the pane. Each commit builds and passes alone,
+  but the compiler does not check those two files on their own.
+
+Unverified, and it matters:
+
+- The real `krang` program was never run for this work. The reader
+  assumes the listing prints `labels`, `estimate_agent_hours`,
+  `estimate_tokens`, `appetite_days` and `runs` with `actor`, `model`,
+  `agent_minutes`, `cost_usd` and four token counts, and that
+  `krang issue ls --json --status done` lists finished issues. The names
+  come from the tracker's connector. `docs/planner.md` has the table.
+- No person has clicked anything in the plan. Tests and the self-test
+  drove it.
+- No real history was sized. Whether the owner's finished issues carry
+  both an estimate and logged runs often enough to reach five for any
+  agent is not known.
+- A plan was never compared with what a night took.
+- The check-in was never seen with a chat open in a real window. The
+  match of a chat to an item, by its folder, is tested without a window.
+- The ledger line counts turns in the pane's project folder and in
+  worktrees under `.krang-worktrees`. A worktree root set elsewhere in
+  `settings.toml` is not matched.
+- Summer time: the window is worked out on the wall clock, and a night
+  the clocks change was not tried.
+| Library tests | 530 before, 604 after, 5 ignored as before | `cargo test --locked --offline --all-targets` |
+| `git log --since=@<seconds> --until=@<seconds>` | takes seconds since 1970 as written | a throwaway repository with commits at fixed dates |
+| A worktree's own commits | `git -C <worktree> log -g --format=%H%x09%gs HEAD` lists them as `commit:` lines | the same repository with one extra worktree |
+| The output scene's made-up repository: two commits, one in a session worktree | "2 (1 in sessions)", 2 files, "+4 -1" | read off `worklog-output-dark.png` |
+| Three made-up turns with lengths of 1260 s, 540 s and 95 s, and three older lines with none | "31 min" in all, "6 (3 with no length)" | the same picture |
+| Load average while this was built | between 45 and about 210 | `uptime`, with other streams building |
+
+### What forcing a break means here
+
+The cover is a layer over the app's own window. It holds back clicks,
+shortcuts, the palette and typing into a terminal. Agents run on, and a
+permission request waits under it. There are three ways out: 3 skips a
+day, one 5 minute postponement per break, and typing `exit`. Each is a
+line in `breaks.jsonl`.
+
+A cover over every screen was looked into and not built. iced 0.14 can
+open a window and set it always on top. Three things stopped it:
+
+- `iced::application` draws the same view in every window, so a second
+  window shows the whole app. A cover of its own needs `iced::daemon` and
+  a rewrite of the shared window code.
+- iced gives the size of a window's own screen and no list of screens.
+  The list is in AppKit, and no AppKit crate is a direct dependency.
+- Nothing here could show that such a window always lets go of the
+  keyboard. A break the person cannot leave is the one thing ruled out.
+
+This was read from the vendored iced source. No such window was opened.
+
+### The ledger line
+
+A line of `ledger.jsonl` may now hold `"seconds"`: whole seconds from the
+moment the agent's process was started for a turn to its done event.
+Older lines do not have the key and are read as "length not recorded".
+Such a turn counts as a turn and adds nothing to agent run time.
+
+### Judgement, not measured
+
+- Start and Stop do not end a break here. In Tráth they did. A break that
+  one press of Start ends is not a break.
+- An eye prompt is a notice and covers nothing. A cover every 20 minutes
+  would be skipped by habit within a day.
+- The table shows one ratio, agent run time for each hour of the person's
+  time, and rows in name order. Lines of code are shown as counts and
+  called nothing else.
+
+### Got wrong
+
+- The output rows were first ordered by hours, most first. That is a
+  ranking, which the table was meant not to be. They are in name order now.
+- The first commit of the timer was 549 changed lines, over the limit of
+  400. It was undone before anything was built on it and split in two.
+- The break's three buttons were first in the timer's own row and ran off
+  the side column, so the last could not be pressed. A pane test caught it.
+- A test wrote its expected text for a line of 30 minutes on the timeline.
+  The timeline leaves a short block's note out, so the test now reads the
+  entries list.
+
+### Unverified, and it matters
+
+- No person has sat through a break. Tests, the self-test and two pictures
+  drove the cover. Nobody has typed `exit` into a real window.
+- No notification from the timer was seen on screen. The tests check the
+  words, and the send goes through the same code as a chat's notice.
+- The cover was drawn with no agent running. The line that counts running
+  and waiting agents is checked by tests only.
+- Git was read in a window against one made-up repository of two commits.
+  A large repository's read time is not known. It runs off the window's
+  thread.
+- A session worktree that was removed takes its reflog with it, so its
+  commits fall back to "not attributed". The count of commits "in
+  sessions" is a floor.
+- A turn's length includes the CLI's start-up and any wait on a permission
+  request. It is wall clock, not model time.
+- Tráth's file layout was taken from its README and its source. The import
+  ran on a made-up file of that shape only.

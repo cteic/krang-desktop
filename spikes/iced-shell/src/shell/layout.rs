@@ -73,6 +73,10 @@ pub enum PaneKind {
     },
     /// What each agent used, read from the token ledger.
     Usage,
+    /// The hours worked on each project, and the day's calendar.
+    Worklog,
+    /// Local branches and open pull requests, for review.
+    Reviews,
     /// A project's Krang Work issues.
     Work {
         #[serde(default)]
@@ -184,6 +188,8 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             },
         },
         "usage" => PaneKind::Usage,
+        "worklog" => PaneKind::Worklog,
+        "reviews" => PaneKind::Reviews,
         "dashboard" => PaneKind::Dashboard,
         "work" => PaneKind::Work {
             directory: text(table, "directory"),
@@ -392,6 +398,8 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
             set("directory", directory.as_deref());
         }
         PaneKind::Usage => set("type", Some("usage")),
+        PaneKind::Worklog => set("type", Some("worklog")),
+        PaneKind::Reviews => set("type", Some("reviews")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
         PaneKind::Work { directory, .. } => {
             set("type", Some("work"));
@@ -912,6 +920,18 @@ mode = "edit"
         assert!(matches!(
             kinds[..],
             [PaneKind::Work { .. }, PaneKind::Usage]
+        ));
+        // A worklog pane is written and read back by its own name.
+        let worklog = PaneSpec {
+            title: None,
+            kind: PaneKind::Worklog,
+        };
+        let json = serde_json::to_string(&worklog).unwrap_or_default();
+        assert!(json.contains("\"worklog\""), "{json}");
+        let read: Option<PaneSpec> = serde_json::from_str(&json).ok();
+        assert!(matches!(
+            read.map(|spec| spec.kind),
+            Some(PaneKind::Worklog)
         ));
     }
 }

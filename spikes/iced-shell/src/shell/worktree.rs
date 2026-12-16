@@ -44,7 +44,8 @@ pub struct Settings {
 /// The `root` that `settings.toml` names under `[worktrees]`. Any other
 /// key there is an error, so a typo is not silently ignored.
 pub fn configured(text: &str) -> Result<Settings, String> {
-    let file: SettingsFile = toml::from_str(text).map_err(|error| error.to_string())?;
+    let file: SettingsFile =
+        toml::from_str(text).map_err(|error| crate::shell::store::settings_refusal(&error))?;
     let root = file.worktrees.root.as_deref().map(str::trim);
     Ok(Settings {
         root: root
@@ -207,6 +208,13 @@ fn worktrees_folder(
         (None, None) => return Err(format!("no home folder was found. Set {ENV_ROOT}.")),
     };
     Ok(root.join(name))
+}
+
+/// The folder that holds a project's session worktrees, whether or not
+/// any has been made yet.
+pub fn sessions_folder(project_dir: &Path, settings: &Settings) -> Result<PathBuf, String> {
+    let main = main_checkout(project_dir)?;
+    worktrees_folder(&main, settings, dirs::home_dir().as_deref())
 }
 
 /// True when a folder shows nothing but `main`, so it is a project folder

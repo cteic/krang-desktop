@@ -33,8 +33,20 @@
 //! on screen. `KRANG_SELFTEST_SHOW=palette` then opens the command palette
 //! and `KRANG_SELFTEST_SHOW=switcher` the first editor's quick switcher.
 //! `KRANG_SELFTEST_SHOW=allowance` presses Refresh allowance in a usage pane.
+//! `KRANG_SELFTEST_SHOW=worklog` goes to the Worklog tab.
+//! `KRANG_SELFTEST_SHOW=sessions` opens a made-up chat in every state and
+//! shows the sessions list on the dashboard. `KRANG_SELFTEST_SHOW=note`
+//! shows one of those chats with a note from another waiting as a card.
+//! `KRANG_SELFTEST_SHOW=break` puts the work timer on a break, so the
+//! cover is over the window. `KRANG_SELFTEST_SHOW=output` shows the first
+//! worklog pane's view of hours beside agent run time.
 //! `KRANG_SELFTEST_SHOW=work` opens the first ready issue in a work pane,
-//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=permit`
+//! and `work-start` also starts a chat on it. `KRANG_SELFTEST_SHOW=plan`
+//! shows a work pane's plan and `plan-end` the end of it.
+//! `KRANG_SELFTEST_SHOW=reviews`
+//! shows the Reviews tab, `reviews-pull` opens its first pull request with
+//! a failed check, `reviews-branch` its first local branch, and
+//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
@@ -663,6 +675,16 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("palette") => Task::done(Message::Shortcut(Shortcut::Palette)),
         Ok("usage") => Task::done(Message::Pinned(super::Pinned::Usage)),
         Ok("dashboard") => Task::done(Message::Pinned(super::Pinned::Dashboard)),
+        Ok("worklog") => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        // Opens a made-up chat in every state and shows the sessions list.
+        Ok("sessions") => super::sessions::scene(app),
+        // The same chats, with a note from one waiting as a card in another.
+        Ok("note") => super::sessions::note_scene(app),
+        Ok("break") => Task::done(Message::Break(super::breaks::BreakMessage::Show)),
+        Ok("output") => match find_pane(app, |pane| matches!(pane.body, Body::Worklog(_))) {
+            Some(id) => Task::done(Message::Worklog(id, super::worklog::show_output())),
+            None => Task::done(Message::Pinned(super::Pinned::Worklog)),
+        },
         // Opens the first chat's list of agents.
         Ok("agents") => match find_pane(app, |pane| matches!(pane.body, Body::Chat(_))) {
             Some(id) => Task::done(Message::Chat(id, super::chat::ChatMessage::Agents)),
@@ -724,6 +746,57 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 // The issues have not loaded yet.
                 Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
                 None => Task::none(),
+            }
+        }
+        // Shows the plan of the first work pane, once its issues are read.
+        // `plan-end` then scrolls the plan to its end.
+        Ok(show @ ("plan" | "plan-end")) => {
+            use super::work::{PlanMessage, WorkPane};
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Work(work) => Some((*id, work.first_ready().is_some(), work.plan.showing)),
+                _ => None,
+            });
+            match found {
+                Some((id, true, false)) => {
+                    let plan = WorkMessage::Plan(PlanMessage::Show(true));
+                    let again = after(Duration::from_millis(600), Step::Show(number));
+                    Task::batch([Task::done(Message::Work(id, plan)), again])
+                }
+                Some((id, true, true)) if show == "plan-end" => iced::widget::operation::scroll_to(
+                    WorkPane::scroll_id(id),
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(1e6),
+                    },
+                ),
+                Some((_, false, _)) => after(Duration::from_millis(200), Step::Show(number)),
+                _ => Task::none(),
+            }
+        }
+        // Shows the Reviews tab. `reviews-pull` then opens the first pull
+        // request with a failed check, `reviews-branch` the first local
+        // branch, and `reviews-review` also reviews that branch.
+        Ok(show @ ("reviews" | "reviews-pull" | "reviews-branch" | "reviews-review")) => {
+            use super::reviews::ReviewsMessage;
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Reviews(reviews) => Some((*id, reviews.first(show != "reviews-pull"))),
+                _ => None,
+            });
+            let again = after(Duration::from_millis(200), Step::Show(number));
+            match found {
+                None if show == "reviews" => Task::done(Message::Pinned(super::Pinned::Reviews)),
+                None => Task::batch([Task::done(Message::Pinned(super::Pinned::Reviews)), again]),
+                Some(_) if show == "reviews" => Task::none(),
+                Some((id, Some(selected))) => {
+                    let send = |message| Task::done(Message::Reviews(id, message));
+                    let review = match show {
+                        "reviews-review" => send(ReviewsMessage::ConfirmReview),
+                        _ => Task::none(),
+                    };
+                    Task::batch([send(ReviewsMessage::Select(selected)), review])
+                }
+                // Nothing has loaded yet.
+                Some((_, None)) => again,
             }
         }
         Ok("switcher") => {
@@ -810,8 +883,10 @@ fn report_panes(app: &App, name: &str) {
             Body::Terminal(_) => String::from("terminal"),
             Body::Chat(_) => String::from("chat"),
             Body::Usage(_) => String::from("usage"),
+            Body::Worklog(_) => String::from("worklog"),
             Body::Work(_) => String::from("work"),
             Body::Dashboard(_) => String::from("dashboard"),
+            Body::Reviews(_) => String::from("reviews"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(
@@ -1417,6 +1492,191 @@ mod tests {
         }
         let mut ui = iced_test::simulator(app.view());
         assert!(ui.find("Close the tab").is_ok(), "the palette did not open");
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+    }
+
+    /// The sessions list in the real window, with a made-up chat in every
+    /// state. Run it as the test above is run:
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored sessions_list
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn the_sessions_list_goes_to_a_chat_and_reading_it_clears_ready() {
+        use crate::chat::state::State;
+        assert!(
+            std::env::var_os("KRANG_STATE_DIR").is_some(),
+            "set KRANG_STATE_DIR to a throwaway folder"
+        );
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: Vec::new(),
+            fresh: true,
+            selftest: None,
+        });
+        app.persist = false;
+        let _ = super::super::sessions::scene(&mut app);
+        let _ = app.update(Message::WindowFocus(true));
+        let states: Vec<State> = app.live.rows.iter().map(|row| row.state).collect();
+        let mut sorted = states.clone();
+        sorted.sort();
+        assert_eq!(states, sorted, "the rows are not in priority order");
+        assert_eq!(app.live.headline(), Some((State::NeedsInput, 1)));
+        let ready = app.live.rows.iter().find(|row| row.state == State::Ready);
+        let Some(ready) = ready.map(|row| row.pane) else {
+            panic!("no chat is ready");
+        };
+
+        // The list is on show, with the hidden chat's title held back.
+        let mut ui = iced_test::simulator(app.view());
+        for words in ["Sessions", "1 needs you", "2 running", "Title hidden"] {
+            assert!(ui.find(words).is_ok(), "the window does not show {words}");
+        }
+        let held = app.live.rows.iter().find(|row| row.local_only);
+        assert_eq!(held.map(|row| row.title.as_str()), Some("Title hidden"));
+        assert_eq!(held.map(|row| row.last_line.is_none()), Some(true));
+        assert!(
+            ui.click("The columns are renamed and the tests pass.")
+                .is_ok()
+        );
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(message);
+        }
+        // The click went to the chat, and looking at it made it idle.
+        assert_eq!(app.focused_id(), Some(ready));
+        let row = app.live.rows.iter().find(|row| row.pane == ready);
+        assert_eq!(row.map(|row| row.state), Some(State::Idle));
+
+        // The shortcut goes to the chat that asked a question, then on.
+        let _ = app.update(Message::Shortcut(Shortcut::UrgentChat));
+        let asked = app.focused_id();
+        let row = app.live.rows.iter().find(|row| Some(row.pane) == asked);
+        assert_eq!(row.map(|row| row.state), Some(State::NeedsInput));
+        let _ = app.update(Message::Shortcut(Shortcut::UrgentChat));
+        assert_ne!(app.focused_id(), asked);
+        let _ = app.update(Message::Shortcut(Shortcut::Sessions));
+        assert_eq!(
+            app.pinned_of(app.tab()),
+            Some(super::super::Pinned::Dashboard)
+        );
+
+        for id in app.panes.keys().copied().collect::<Vec<_>>() {
+            app.drop_pane(id);
+        }
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+    }
+
+    /// Notes through the real window's `kd` handler, between the made-up
+    /// chats. No agent is started: Send is clicked but not carried out.
+    ///
+    ///   KRANG_STATE_DIR=$(mktemp -d) cargo test -- --ignored a_note_from
+    #[test]
+    #[ignore = "opens the kd socket: run it with KRANG_STATE_DIR set to a throwaway folder"]
+    fn a_note_from_one_chat_waits_in_another_until_the_person_sends_it() {
+        use crate::chat::Agent;
+        use crate::kd::protocol::{Command, pane_name};
+        assert!(std::env::var_os("KRANG_STATE_DIR").is_some());
+        let (mut app, _unrun) = App::boot(super::super::Options {
+            layouts: Vec::new(),
+            fresh: true,
+            selftest: None,
+        });
+        app.persist = false;
+        let _ = super::super::sessions::scene(&mut app);
+        let _ = app.update(Message::WindowFocus(true));
+        let pane_of = |app: &App, agent: Agent| {
+            let row = app.live.rows.iter().find(|row| row.agent == agent);
+            row.map_or(0, |row| row.pane)
+        };
+        let (codex, qwen, held) = (
+            pane_of(&app, Agent::Codex),
+            pane_of(&app, Agent::Qwen),
+            pane_of(&app, Agent::Local),
+        );
+        let note = |to: u64, text: &str| Command::Note {
+            to: pane_name(to),
+            text: text.to_string(),
+        };
+
+        // What a calling agent is told about the others.
+        let (listed, _) = app.run_tool(codex, Command::Sessions);
+        let listed = listed.data.map(|data| data.to_string()).unwrap_or_default();
+        assert!(listed.contains("Stream the export in pages"), "{listed}");
+        for hidden in ["payroll", "tide table", "/src/", "Reading the export"] {
+            assert!(!listed.contains(hidden), "{hidden} is in {listed}");
+        }
+
+        // Every refusal comes back with its reason, and leaves no card.
+        let long = "a".repeat(501);
+        for (to, text, why) in [
+            (held, "what are the totals?", "local only"),
+            (9999, "hello", "another window"),
+            (codex, "hello", "for itself"),
+            (qwen, long.as_str(), "at most 500"),
+        ] {
+            let (answer, _) = app.run_tool(codex, note(to, text));
+            let said = answer.error.unwrap_or_default();
+            assert!(!answer.ok && said.contains(why), "{why}: {said}");
+        }
+        let (answer, _) = app.run_tool(held, note(codex, "the totals differ"));
+        assert!(answer.error.is_some_and(|said| said.contains("local only")));
+        if let Some(Body::Chat(chat)) = app.panes.get_mut(&qwen).map(|pane| &mut pane.body) {
+            chat.refuses_notes = true;
+        }
+        let (answer, _) = app.run_tool(codex, note(qwen, "hello"));
+        assert!(
+            answer
+                .error
+                .is_some_and(|said| said.contains("takes no notes"))
+        );
+
+        // A note that passes waits as a card and starts nothing.
+        let claude = app.live.rows.first().map_or(0, |row| row.pane);
+        let said = |app: &App| match app.panes.get(&claude).map(|pane| &pane.body) {
+            Some(Body::Chat(chat)) => (chat.transcript.items.len(), chat.is_running()),
+            _ => (0, true),
+        };
+        let before = said(&app);
+        let (answer, _) = app.run_tool(codex, note(claude, "The reader is ported."));
+        assert!(answer.ok, "{:?}", answer.error);
+        assert_eq!(said(&app), before, "the receiving agent was told");
+        let _ = app.update(Message::Sessions(
+            super::super::sessions::SessionsMessage::Jump(claude),
+        ));
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("From Port the importer to streams, Codex:").is_ok());
+        assert!(ui.find("The reader is ported.").is_ok());
+        assert!(ui.click("Send to this agent").is_ok());
+        let sent: Vec<Message> = ui.into_messages().collect();
+        let pressed = |message: &Message| matches!(message, Message::Chat(id, ChatMessage::NoteSend(1)) if *id == claude);
+        assert!(sent.iter().any(pressed), "{sent:?}");
+        // The person's own note passes where an agent's is refused, and
+        // one that is too long says so and stays in the form.
+        use super::super::sessions::SessionsMessage;
+        // A notice starts a timer, which needs a runtime to be made in.
+        let timers = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build();
+        let _timers = timers.as_ref().map(tokio::runtime::Runtime::enter);
+        for (to, text, waits) in [(qwen, "Use ISO dates.", true), (held, long.as_str(), false)] {
+            let _ = app.update(Message::Sessions(SessionsMessage::Compose(to)));
+            let _ = app.update(Message::Sessions(SessionsMessage::Draft(text.to_string())));
+            let _ = app.update(Message::Sessions(SessionsMessage::Leave));
+            assert_eq!(app.live.draft.is_none(), waits, "{text}");
+            let notice = app.notice.as_ref().map(|(_, said)| said.clone());
+            let notice = notice.unwrap_or_default();
+            assert_eq!(notice.contains("waits in that chat"), waits, "{notice}");
+        }
+        // Dismiss is carried out: the card goes and no turn starts.
+        let _ = app.update(Message::Chat(claude, ChatMessage::NoteDismiss(1)));
+        assert_eq!(said(&app), (before.0 + 1, false));
+        assert!(iced_test::simulator(app.view()).find("Dismiss").is_err());
+
+        for id in app.panes.keys().copied().collect::<Vec<_>>() {
+            app.drop_pane(id);
+        }
         if let Some(tool) = &app.tool {
             tool.close();
         }

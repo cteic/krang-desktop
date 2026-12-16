@@ -12,6 +12,10 @@ pub enum Action {
     NewChat,
     /// Open the list of projects.
     Projects,
+    /// Show the sessions list, on the dashboard.
+    Sessions,
+    /// Go to the chat that most needs the person.
+    UrgentChat,
     SplitRight,
     SplitDown,
     Magnify,
@@ -63,6 +67,8 @@ pub fn action(key: &Key, modifiers: Modifiers) -> Option<Action> {
             ("k", _) | ("p", true) => Action::Palette,
             ("o", false) => Action::QuickSwitcher,
             ("o", true) => Action::Projects,
+            ("j", false) => Action::UrgentChat,
+            ("j", true) => Action::Sessions,
             ("f", true) => Action::VaultSearch,
             ("f", false) => Action::Find,
             ("s", false) => Action::Save,
@@ -135,6 +141,8 @@ mod tests {
             Some(Action::Magnify)
         );
         assert_eq!(press("3", cmd), Some(Action::GoToTab(2)));
+        assert_eq!(press("j", cmd), Some(Action::UrgentChat));
+        assert_eq!(press("J", cmd_shift), Some(Action::Sessions));
     }
 
     #[test]

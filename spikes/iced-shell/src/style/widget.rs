@@ -876,6 +876,43 @@ pub fn guide<'a, Message: 'a>() -> Element<'a, Message> {
         .into()
 }
 
+/// What a block on the day's timeline is. Each kind also says what it is
+/// in words, so the fills are not the only difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// An event from a calendar.
+    Event,
+    /// Time that was worked.
+    Worked,
+    /// A block planned for later.
+    Planned,
+}
+
+/// A block of time on the day's timeline.
+pub fn block(kind: Block) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        let background = match kind {
+            Block::Event => tokens.line,
+            Block::Worked => tokens.ok_soft,
+            Block::Planned => tokens.accent_soft,
+        };
+        container::Style::default()
+            .background(background)
+            .color(tokens.ink)
+            .border(border::rounded(radius::S))
+    }
+}
+
+/// The line across the day's timeline at the time now.
+pub fn now_line<'a, Message: 'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(Length::Fill)
+        .height(measure::GUIDE)
+        .style(fill(|tokens| tokens.accent))
+        .into()
+}
+
 /// The accent bar beside what the person asked and beside the current pane.
 pub fn mark<'a, Message: 'a>() -> Element<'a, Message> {
     container(Space::new())
@@ -897,11 +934,29 @@ pub enum Step {
     Quiet,
     /// The agent has stopped to ask the person something.
     Waiting,
+    /// A turn ended and the person has not looked at it yet.
+    Ready,
 }
 
 /// The marker in front of a step: a dot, or a square for a failure, so the
 /// two differ by more than colour.
 pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
+    if step == Step::Ready {
+        // A bar, so it differs from a running dot and a waiting ring by
+        // more than colour. It keeps a dot's place in a row.
+        let bar = container(Space::new())
+            .width(measure::DOT)
+            .height(measure::DOT * 0.4)
+            .style(|theme: &Theme| {
+                container::Style::default()
+                    .background(tokens(theme).ok)
+                    .border(border::rounded(radius::XS / 2.0))
+            });
+        return container(bar)
+            .height(measure::DOT)
+            .align_y(iced::alignment::Vertical::Center)
+            .into();
+    }
     container(Space::new())
         .width(measure::DOT)
         .height(measure::DOT)
@@ -913,6 +968,7 @@ pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
                 Step::Running => (tokens.accent, radius::FULL),
                 Step::Quiet => (tokens.muted, radius::FULL),
                 Step::Waiting => (tokens.wait, radius::FULL),
+                Step::Ready => (tokens.ok, radius::XS / 2.0),
             };
             if step == Step::Waiting {
                 // A ring, so it differs from a running dot by more than

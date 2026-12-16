@@ -318,6 +318,7 @@ pub(crate) mod tests {
             agent,
             model: None,
             directory: None,
+            seconds: None,
             usage: Usage {
                 cost_usd: cost,
                 input_tokens: Some(input),

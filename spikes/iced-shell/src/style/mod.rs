@@ -129,6 +129,12 @@ pub mod measure {
     pub const INDENT: f32 = 18.0;
     pub const SIDEBAR: f32 = 184.0;
     pub const PROPERTY_KEY: f32 = 88.0;
+    /// One hour on the day's timeline, so a quarter of an hour is 12.
+    pub const HOUR: f32 = 48.0;
+    /// The least height of a block on the timeline: one line of `META`.
+    pub const BLOCK: f32 = 18.0;
+    /// The column of hour names beside the timeline.
+    pub const HOUR_NAME: f32 = 44.0;
     /// The widest a column of prose gets.
     pub const READING: f32 = 660.0;
     pub const PALETTE: f32 = 520.0;
