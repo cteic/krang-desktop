@@ -1862,3 +1862,31 @@ that is what the CLI loads before the question, not the question.
 Got wrong: a first try used `--fresh`, which opens a chat in the home folder.
 The agent looked for a README there and listed folder names. Use a layout
 file that names the folder for any real turn.
+
+## 2026-12-16: the top bar, themes and a dashboard to tick off
+
+Pete tested the app and sent pictures. What he said decided the work:
+
+- The scrollbar lay over the close marks and the left panel could not be
+  sized. Both are fixed.
+- A first answer to "separate chats from code" was a switch above the list.
+  It was built and tested, then removed the same morning: Pete sent pictures
+  of Kraken Desktop and asked for a tab per project along the top. Home holds
+  the chats with no project, so the tabs do what the switch did.
+- The text looked "weird and clanky". The cause was hinting, not the typeface.
+- The dashboard was one long list of old issues. It now has filters and a box
+  to tick, with an undo.
+
+Caught in review:
+
+- The Stale filter read `created_at` and `updated_at`. The made-up tracker had
+  those names, so every test passed. The real one has `created` and
+  `updated`. Reading the tracker's source found it. The made-up tracker now
+  uses the real names.
+- The app added Codex's cached tokens to its input, which already holds them.
+  Older lines in the ledger keep the higher figure.
+- Claude Code prints a `utilization` with no unit. It is not shown as a
+  percentage.
+
+Not checked by hand: dragging the window by the bar, sizing the rail with a
+mouse, and a press on the menu bar mark.
