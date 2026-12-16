@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::Task;
 
+use crate::chat::Agent;
 use crate::shell::chat_search::scan::{self, Found, Hit, Request, Speaker};
 use crate::shell::chat_search::{Query, Unread, index};
 use crate::shell::projects::name_of;
@@ -28,7 +29,10 @@ pub enum SearchMessage {
     Typed(String),
     /// Only the project on show, or every project.
     OnlyHere(bool),
+    Agent(Option<Agent>),
     Speaker(Speaker),
+    /// Show the chats held to this Mac, or hide them again.
+    Reveal(bool),
     /// What search number so-and-so has found so far.
     Found(u64, Found),
     /// Open the result at this place in the list. None is the selected one.
@@ -50,23 +54,30 @@ pub struct Search {
     /// The name of the project on show when the panel opened. None at Home.
     pub(super) here: Option<String>,
     pub only_here: bool,
+    pub agent: Option<Agent>,
     pub speaker: Speaker,
+    pub reveal_held: bool,
     state: State,
     pub selected: usize,
     /// The number of the newest search, which the threads read.
     latest: Arc<AtomicU64>,
+    /// The agents the history has chats with, for the agent filter.
+    pub(super) agents: Vec<Agent>,
 }
 
 impl Search {
-    pub fn new(here: Option<&str>) -> Self {
+    pub fn new(here: Option<&str>, agents: Vec<Agent>) -> Self {
         Self {
             typed: String::new(),
             here: here.map(name_of),
             only_here: here.is_some(),
+            agent: None,
             speaker: Speaker::Anyone,
+            reveal_held: false,
             state: State::Waiting,
             selected: 0,
             latest: Arc::new(AtomicU64::new(0)),
+            agents,
         }
     }
 
@@ -80,9 +91,9 @@ impl Search {
         Ok(Request {
             query,
             project: self.here.clone().filter(|_| self.only_here),
-            agent: None,
+            agent: self.agent,
             speaker: self.speaker,
-            reveal_held: false,
+            reveal_held: self.reveal_held,
         })
     }
 
@@ -142,6 +153,9 @@ impl Search {
                 if self.only_here && self.here.is_some() {
                     wider.push("Every project");
                 }
+                if self.agent.is_some() {
+                    wider.push("Any agent");
+                }
                 if self.speaker != Speaker::Anyone {
                     wider.push("Anyone");
                 }
@@ -193,7 +207,14 @@ impl App {
     pub(super) fn open_search(&mut self) -> Task<Message> {
         self.palette = None;
         self.switcher = None;
-        self.search = Some(Search::new(self.place()));
+        let mut agents: Vec<Agent> = Vec::new();
+        for entry in &self.recent {
+            if !agents.contains(&entry.agent) {
+                agents.push(entry.agent);
+            }
+        }
+        agents.sort_by_key(|agent| Agent::ALL.iter().position(|known| known == agent));
+        self.search = Some(Search::new(self.place(), agents));
         // The word index is brought up to date while the first words are
         // typed, so the first search does not wait for it.
         if let Some(dir) = self.state_dir.clone() {
@@ -240,7 +261,9 @@ impl App {
         match message {
             SearchMessage::Typed(typed) => search.typed = typed,
             SearchMessage::OnlyHere(only) => search.only_here = only,
+            SearchMessage::Agent(agent) => search.agent = agent,
             SearchMessage::Speaker(speaker) => search.speaker = speaker,
+            SearchMessage::Reveal(reveal) => search.reveal_held = reveal,
             SearchMessage::Found(asked, found) => {
                 search.take(asked, found);
                 return Task::none();

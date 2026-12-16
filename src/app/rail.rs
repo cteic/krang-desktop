@@ -310,6 +310,15 @@ impl App {
                 act(Action::NewTab)
             ),
         ]
+        .extend((!self.recent.is_empty()).then(|| {
+            self.rail_row(
+                Icon::Search,
+                "Search chats",
+                keys("Cmd+Y"),
+                false,
+                act(Action::SearchChats),
+            )
+        }))
         .extend(self.is_native().then(|| {
             self.rail_row(
                 Icon::Phone,

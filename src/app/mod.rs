@@ -3158,6 +3158,7 @@ impl App {
                     Some(Command::SaveLayout) => self.save_layout(),
                     Some(Command::OpenProject) => self.open_switcher(),
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
+                    Some(Command::SearchChats) => self.open_search(),
                     Some(Command::Settings) => self.shortcut(Action::Settings),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
