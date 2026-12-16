@@ -11,7 +11,7 @@ use std::io::{BufRead, Result};
 use std::sync::LazyLock;
 
 use crate::chat::Agent;
-use crate::shell::spend::history::utc_seconds;
+use crate::shell::spend::history::{Meter, utc_seconds};
 use regex::bytes::Regex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -70,12 +70,22 @@ impl App {
             _ => App::ClaudeOther,
         }
     }
+
+    pub(super) fn codex(originator: &str) -> Self {
+        match originator {
+            "Codex Desktop" | "codex_work_desktop" => App::CodexDesktop,
+            "codex-tui" => App::CodexCli,
+            "codex_exec" => App::CodexProgram,
+            _ => App::CodexOther,
+        }
+    }
 }
 
 /// Which shape a file has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     Claude,
+    Codex,
     Qwen,
     /// The app, or its command line when true.
     Antigravity(bool),
@@ -142,6 +152,9 @@ pub struct Found {
     pub parts: Vec<Part>,
     /// Lines that are damaged or of a shape this build does not know.
     pub skipped: u64,
+    /// The newest allowance Codex wrote, and when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<(u64, Vec<Meter>)>,
 }
 
 /// FNV-1a. It is written out here because a hash that is kept in a file
@@ -156,11 +169,14 @@ pub fn hash(text: &str) -> u64 {
 /// damage, because most of a record is what was said and what tools gave.
 fn wanted(shape: Shape) -> &'static Regex {
     static CLAUDE: LazyLock<Regex> = LazyLock::new(|| words("assistant|user"));
+    static CODEX: LazyLock<Regex> =
+        LazyLock::new(|| words("session_meta|task_started|token_count"));
     static QWEN: LazyLock<Regex> = LazyLock::new(|| words("assistant|user"));
     static ANTIGRAVITY: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#""USER_INPUT"|"input_tokens""#).expect("a fixed pattern"));
     match shape {
         Shape::Claude => &CLAUDE,
+        Shape::Codex => &CODEX,
         Shape::Qwen => &QWEN,
         Shape::Antigravity(_) => &ANTIGRAVITY,
     }
@@ -204,6 +220,9 @@ pub(super) struct Reader {
     pub(super) session: u64,
     /// The message being answered, hashed, or zero.
     pub(super) turn: u64,
+    pub(super) app: Option<App>,
+    /// Whether this whole file is a helper agent's.
+    pub(super) helper: bool,
     /// Where each reply is, by its id.
     seen: HashMap<u64, (usize, usize)>,
 }
@@ -221,6 +240,7 @@ impl Reader {
     fn take(&mut self, shape: Shape, name: &str, line: &[u8]) -> Option<()> {
         match shape {
             Shape::Claude => self.claude(line),
+            Shape::Codex => self.codex(name, line),
             Shape::Qwen => self.qwen(line),
             Shape::Antigravity(cli) => self.antigravity(cli, name, line),
         }

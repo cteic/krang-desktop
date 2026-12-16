@@ -3,5 +3,6 @@
 
 mod antigravity;
 mod claude;
+mod codex;
 mod qwen;
 pub mod records;
