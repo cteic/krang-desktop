@@ -1,6 +1,9 @@
 //! The window: tabs of tiling panes, the command palette, and the routing
 //! of every message to the pane it is for.
 
+mod alerts;
+#[cfg(test)]
+mod alerts_tests;
 mod breaks;
 mod calendar;
 mod chat;
@@ -250,6 +253,8 @@ pub struct App {
     live: sessions::Board,
     /// The note the person is writing in the sessions list, and for which chat.
     note_draft: Option<(u64, String)>,
+    /// What the alerts remember between updates.
+    alerts: alerts::Watch,
     persist: bool,
     saver: Option<Saver>,
     /// The agents that run, as the state folder has them.
@@ -464,6 +469,7 @@ impl App {
             window_focused: true,
             live: sessions::Board::default(),
             note_draft: None,
+            alerts: alerts::Watch::default(),
             recent: state_dir.as_deref().map(history::list).unwrap_or_default(),
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
@@ -1058,8 +1064,9 @@ impl App {
             return;
         }
         let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
-        let waiting =
-            self.live.rows.iter().filter(|row| waits(row.state)).count() + self.commands.len();
+        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count()
+            + self.commands.len()
+            + self.live.calls.len();
         crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
     }
 
@@ -1111,6 +1118,13 @@ impl App {
             Set::MenuBar(on) => {
                 self.choose(|prefs| prefs.menu_bar = on);
                 self.show_in_menu_bar();
+            }
+            Set::Alert(choice, on) => self.choose(|prefs| prefs.alerts.set(choice, on)),
+            Set::TestAlert => self.test_alerts(),
+            Set::CopyGuide(index) => {
+                if let Some((_, _, line)) = alerts::GUIDE.get(index) {
+                    return iced::clipboard::write(String::from(*line));
+                }
             }
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
@@ -2073,7 +2087,6 @@ impl App {
     /// looking elsewhere. The note names the chat and the agent, never
     /// what was said.
     fn note_turn_end(&mut self, id: u64) {
-        let visible = self.tab_of(id) == Some(self.active);
         let looking = self.looking_at(id);
         let Some(Pane {
             body: Body::Chat(chat),
@@ -2091,8 +2104,10 @@ impl App {
             Some(crate::chat::transcript::Item::Error { text }) => Some(text.as_str()),
             _ => None,
         };
+        // A turn that ended on a question waits on the person.
         let kind = match failure {
             Some(_) => notify::Kind::Failed,
+            None if state::asked(&chat.transcript) => notify::Kind::NeedsYou,
             None => notify::Kind::Done,
         };
         // The usage pane counts how often an agent's limit was reached.
@@ -2102,12 +2117,20 @@ impl App {
             let _ =
                 crate::shell::spend::history::record_hit(&dir, chat.agent, ledger::now_seconds());
         }
-        let settings = notify::settings();
-        if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
-            let title = history::title_of(&chat.transcript, None);
-            let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
-            let _ = notify::send(&note);
-        }
+        let title = history::title_of(&chat.transcript, None);
+        let (agent, folder, local_only) = (chat.agent, chat.directory.as_deref(), chat.local_only);
+        let note = notify::chat_note(kind, agent, &title, folder, failure, local_only);
+        let what = match kind {
+            notify::Kind::Done => crate::shell::alerts::What::Finished,
+            notify::Kind::Failed | notify::Kind::NeedsYou => crate::shell::alerts::What::NeedsYou,
+        };
+        self.raise(
+            id,
+            what,
+            crate::shell::alerts::Source::Chat,
+            Some(note),
+            seconds,
+        );
     }
 
     /// Whether the person is looking at a pane: the window is in front
@@ -2215,6 +2238,7 @@ impl App {
         }
         let mut board = sessions::Board::new(rows);
         board.draft.clone_from(&self.note_draft);
+        board.calls = self.terminal_calls();
         board
     }
 
@@ -2861,6 +2885,7 @@ impl App {
         self.note_running();
         self.live = self.sessions();
         self.show_in_menu_bar();
+        self.watch_alerts();
         task
     }
 
@@ -2881,7 +2906,10 @@ impl App {
             }
             Message::Quit => self.shut(),
             Message::Shortcut(action) => return self.shortcut(action),
-            Message::Term(TermEvent { id, event }) => {
+            Message::Term(TermEvent { id, event, call }) => {
+                if let TermSignal::Bell = event {
+                    return self.terminal_called(id, call);
+                }
                 let visible = self.is_visible(id);
                 let Some(Pane {
                     body: Body::Terminal(terminal),
@@ -3226,6 +3254,7 @@ impl App {
     }
 
     fn terminal_input(&mut self, id: u64, input: Input) -> Task<Message> {
+        self.terminal_answered(id, &input);
         if let Input::Focus = input {
             let pane = self
                 .tab()
@@ -3679,11 +3708,17 @@ impl App {
         let (kind, context, note) = match &pane.body {
             Body::Terminal(terminal) => (
                 "Terminal",
-                terminal
-                    .working_directory()
-                    .map(|directory| style::tilde(&directory))
-                    .or_else(|| terminal.title.clone())
-                    .unwrap_or_default(),
+                {
+                    let place = terminal
+                        .working_directory()
+                        .map(|directory| style::tilde(&directory))
+                        .or_else(|| terminal.title.clone())
+                        .unwrap_or_default();
+                    match &terminal.called {
+                        Some(called) => alerts::context_words(called, &place),
+                        None => place,
+                    }
+                },
                 TerminalPane::shell_name(),
             ),
             Body::Editor(editor) => (
@@ -3770,13 +3805,7 @@ impl App {
 
     /// The most urgent state among the chats in a tab, as its marker.
     fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
-        let states = tab
-            .grid
-            .iter()
-            .filter_map(|(_, id)| match &self.panes.get(id)?.body {
-                Body::Chat(chat) => Some(chat.state()),
-                _ => None,
-            });
+        let states = tab.grid.iter().filter_map(|(_, id)| self.pane_state(*id));
         chat::marker(state::most_urgent(states))
     }
 
@@ -3812,7 +3841,10 @@ impl App {
                 Some((name, activity)) => {
                     (style::clip_end(&name, measure::TAB_TITLE_CHARS), activity)
                 }
-                None => (kind.to_string(), None),
+                None => (
+                    kind.to_string(),
+                    self.pane_state(*id).and_then(chat::marker),
+                ),
             };
             let mut label = row![].spacing(space::M).align_y(iced::Alignment::Center);
             if current {
@@ -4123,7 +4155,7 @@ impl App {
             .style(style::status_line(line));
             pane_grid::Content::new(body)
                 .title_bar(title_bar)
-                .style(style::pane(focused))
+                .style(alerts::pane_style(focused, self.terminal_waits(id)))
         })
         .spacing(space::L)
         .style(style::splits)

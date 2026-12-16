@@ -115,6 +115,12 @@ state command - "$api" <<JSON
 $(tab "Tests" "$api" "{\"pane\":{\"type\":\"terminal\",\"directory\":\"$api\"}}"),$dashboard
 JSON
 
+# Two terminals side by side: one is asked to call, the other is typed in.
+term="{\"pane\":{\"type\":\"terminal\",\"directory\":\"$api\"}}"
+state alerts - "$api" <<JSON
+$(tab "Build" "$api" "$(beside 0.5 "$term" "$term")"),$dashboard
+JSON
+
 state permission - "$api" <<JSON
 $(tab "Blank dates on import" "$api" "{\"pane\":{\"type\":\"chat\",\"agent\":\"claude\",\"directory\":\"$api\",\"trusted\":true,\"mode\":\"edit\"}}"),$dashboard
 JSON

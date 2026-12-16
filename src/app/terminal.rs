@@ -7,6 +7,7 @@ use iced::{Element, Length, Padding};
 
 use crate::style::{self, Mode};
 use crate::term::events::Sender;
+use crate::term::gate::Gate;
 use crate::term::palette::Scheme;
 use crate::term::session::{GridSize, Session, Spawn};
 use crate::term::view::TerminalView;
@@ -20,6 +21,10 @@ pub struct TerminalPane {
     pub error: Option<String>,
     pub title: Option<String>,
     pub start_directory: Option<PathBuf>,
+    /// The program in it asked for the person, who has not answered yet.
+    pub called: Option<super::alerts::Called>,
+    /// How often it may sound or post.
+    pub gate: Gate,
 }
 
 impl TerminalPane {
@@ -57,6 +62,8 @@ impl TerminalPane {
             error,
             title: None,
             start_directory: directory,
+            called: None,
+            gate: Gate::default(),
         }
     }
 

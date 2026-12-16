@@ -45,6 +45,12 @@ The agent asks in its own chat. Nothing runs until you answer, and no answer in 
 
 ![A terminal asks to run a command, Allow once is pressed, and a second terminal opens and runs the tests](images/demos/command.gif)
 
+## A terminal calls you
+
+A program in one terminal asks for you while you type in the other. Its edge and its marks show, the Dashboard row counts it, Cmd+J goes back there, and the first key clears it. See [alerts](alerts.md).
+
+![A build in the right terminal sends a notification, the pane gets a waiting edge and a ring in the rail, the Dashboard row counts it, Cmd+J goes back, and typing clears it](images/demos/alerts.gif)
+
 ## One question, two agents
 
 Pick who a chat goes to, then hand it to another agent. The brief is typed in, and you send it.

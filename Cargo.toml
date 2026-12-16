@@ -20,6 +20,9 @@ iced = { version = "0.14.0", features = ["tokio", "advanced", "markdown", "highl
 # Already built for `iced`. Named for the quit patch, see vendor/README.md.
 iced_winit = { version = "0.14.0", default-features = false }
 alacritty_terminal = "0.26.0"
+# Already built for `alacritty_terminal`. Named so the terminal's output
+# can be read through a scanner, see src/term/tap.rs.
+polling = "3.11.0"
 wry = "0.57.2"
 raw-window-handle = "0.6.2"
 serde = { version = "1", features = ["derive"] }
@@ -37,7 +40,7 @@ tokio = { version = "1", features = ["sync", "time", "process", "io-util", "rt",
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSArray", "NSData", "NSError", "NSGeometry", "NSString"] }
 # Already built for `wry`. Named for the menu bar icon.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSControl", "NSImage", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSControl", "NSDockTile", "NSImage", "NSResponder", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 block2 = "0.6.2"
 
