@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 
+pub mod index;
 pub mod scan;
 #[cfg(test)]
 mod search_tests;

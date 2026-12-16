@@ -382,6 +382,15 @@ fn two_thousand_chats_cost() {
         start.elapsed().as_secs_f64() * 1e3
     );
     println!("peak memory after the history's index: {:.0} MB", peak_mb());
+    let start = Instant::now();
+    let words = super::index::may_hold(&folder.0, &Query::parse("anything").unwrap_or_default());
+    let size = std::fs::metadata(chats.join("search.idx")).map_or(0, |about| about.len());
+    println!(
+        "the word index, built from nothing: {:.0} ms, {} kB, {} chats may hold 'anything'",
+        start.elapsed().as_secs_f64() * 1e3,
+        size / 1000,
+        words.len()
+    );
     for n in 0..2_000 {
         evict(&chats.join(format!("c-{n}.json")));
     }
@@ -409,4 +418,45 @@ fn two_thousand_chats_cost() {
     time("rare words, warm", "zanzibar ledger");
     time("in every chat, warm", "importer cafe");
     time("found nowhere, warm", "\"not in any\"");
+}
+
+#[test]
+fn the_word_index_is_put_right_and_matches_the_chats_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new("index");
+    three(&folder.0);
+    let chats = history::chats_dir(&folder.0);
+    let words = chats.join("search.idx");
+    for id in ["c-old", "c-new", "c-blog"] {
+        let file = chats.join(format!("{id}.json"));
+        let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+    }
+    assert_eq!(ids(&ask(&folder.0, "slow")), ["c-old"]);
+    let mode = std::fs::metadata(&words).map(|about| about.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600));
+    // Deleting a chat takes it out of the index at once.
+    assert!(
+        std::fs::read_to_string(&words)
+            .unwrap_or_default()
+            .contains("c-old")
+    );
+    assert_eq!(history::delete(&folder.0, "c-old").ok(), Some(true));
+    let text = std::fs::read_to_string(&words).unwrap_or_default();
+    assert!(!text.contains("c-old") && !text.contains("slow"), "{text}");
+    // A damaged index is read as empty and built again.
+    let _ = std::fs::write(&words, "junk\tc-new\n");
+    assert_eq!(ids(&ask(&folder.0, "ledger")), ["c-new"]);
+    assert!(
+        std::fs::read_to_string(&words)
+            .unwrap_or_default()
+            .starts_with("krang-chat-words")
+    );
+    // A chat changed behind the index's back is read again.
+    keep(
+        &folder.0,
+        &chat("c-blog", 500, &[("Draft a post", "About tides now.")]),
+    );
+    assert_eq!(ids(&ask(&folder.0, "tides")), ["c-blog"]);
+    assert_eq!(ids(&ask(&folder.0, "cafe")), Vec::<&str>::new());
 }

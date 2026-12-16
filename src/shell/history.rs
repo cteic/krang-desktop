@@ -464,6 +464,12 @@ fn scan(dir: &Path) -> Vec<(String, u64, u64)> {
     found
 }
 
+/// Every conversation file in the folder: its id, size and the time it
+/// was written, in nanoseconds.
+pub fn files(dir: &Path) -> Vec<(String, u64, u64)> {
+    scan(dir)
+}
+
 /// The index brought into line with the files, and written back when it
 /// was missing, unreadable or out of date. Only files that are new or
 /// changed are read. The caller holds the lock.
@@ -625,6 +631,7 @@ pub fn delete(dir: &Path, id: &str) -> std::io::Result<bool> {
     std::fs::create_dir_all(trash_dir(dir))?;
     std::fs::rename(file, trash_file(dir, id))?;
     refresh(dir);
+    super::chat_search::index::forget(dir, id);
     Ok(true)
 }
 

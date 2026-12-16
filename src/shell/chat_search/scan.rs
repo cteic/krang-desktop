@@ -75,23 +75,25 @@ pub struct Found {
 
 /// What a file is read as for a search: the messages and nothing else.
 #[derive(Deserialize, Default)]
-struct Light<'a> {
+pub(super) struct Light<'a> {
     #[serde(borrow, default)]
-    transcript: LightTranscript<'a>,
+    pub title: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    pub transcript: LightTranscript<'a>,
 }
 
 #[derive(Deserialize, Default)]
-struct LightTranscript<'a> {
+pub(super) struct LightTranscript<'a> {
     #[serde(borrow, default)]
-    items: Vec<LightItem<'a>>,
+    pub items: Vec<LightItem<'a>>,
 }
 
 #[derive(Deserialize)]
-struct LightItem<'a> {
+pub(super) struct LightItem<'a> {
     #[serde(borrow, default)]
     kind: Cow<'a, str>,
     #[serde(borrow, default)]
-    text: Option<Cow<'a, str>>,
+    pub text: Option<Cow<'a, str>>,
 }
 
 /// How well one message, or the title, holds the query.
@@ -211,6 +213,12 @@ pub fn search(
         .into_iter()
         .filter(|entry| request.project.is_none() || entry.project == request.project)
         .filter(|entry| request.agent.is_none_or(|agent| entry.agent == agent))
+        .collect();
+    // The index leaves out the chats that lack a word, unread.
+    let may = super::index::may_hold(dir, &request.query);
+    let entries: Vec<Entry> = entries
+        .into_iter()
+        .filter(|entry| may.contains(&entry.id))
         .collect();
     let mut found = Found {
         damaged,
