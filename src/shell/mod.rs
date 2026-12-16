@@ -7,6 +7,7 @@ pub mod ledger;
 pub mod notify;
 pub mod only;
 pub mod paths;
+pub mod prefs;
 pub mod projects;
 pub mod saver;
 pub mod spend;
