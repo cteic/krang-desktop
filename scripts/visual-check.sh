@@ -295,6 +295,60 @@ JSON
 done
 done
 
+# The calendar at the worklog's time, with its entries and its plan. One
+# calendar is named in the settings and one was added in the app. The setup
+# scene has neither.
+cat > "$work/made-up-home.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:pool@example.com
+SUMMARY:Pool
+DTSTART:20260303T173000Z
+DTEND:20260303T183000Z
+RRULE:FREQ=WEEKLY;BYDAY=TU,TH
+END:VEVENT
+BEGIN:VEVENT
+UID:dentist@example.com
+SUMMARY:Dentist
+DTSTART:20260306T111500Z
+DTEND:20260306T120000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:visit@example.com
+SUMMARY:Visitors
+DTSTART;VALUE=DATE:20260305
+DTEND;VALUE=DATE:20260309
+END:VEVENT
+BEGIN:VEVENT
+UID:bins@example.com
+SUMMARY:Bins out
+DTSTART;VALUE=DATE:20260305
+END:VEVENT
+BEGIN:VEVENT
+UID:card@example.com
+SUMMARY:Post the card
+DTSTART;VALUE=DATE:20260305
+END:VEVENT
+END:VCALENDAR
+ICS
+for scene in calendar calendar-narrow calendar-list calendar-setup; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  cp -R "$work/state-worklog-$theme" "$state"
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Calendar","named":true,"tree":{"pane":{"type":"calendar"}}}]}
+JSON
+  if [ "$scene" = calendar-setup ]; then
+    rm "$state/settings.toml"
+  else
+    cat > "$state/calendar-links.json" <<JSON
+{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"}]}
+JSON
+  fi
+done
+done
+
 # The plan at the dashboard's time, so tonight's window is 23:00 to 07:00
 # UTC. The queue holds an item that fits, one of another project on an
 # agent that prints no allowance, one that became blocked, and one started
@@ -446,6 +500,13 @@ scene usage-share usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-s
 scene usage-end usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=usage-end $usage
 scene dashboard - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$dashboard_now TZ=UTC
 scene worklog - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_NOW=$worklog_now TZ=UTC
+# The same week in the Calendar tab, a day of it in a narrow window, the
+# list of calendars, and the way to add one when there is none.
+calendar="KRANG_NOW=$worklog_now TZ=UTC"
+scene calendar - 4 KRANG_SELFTEST_PROMPTS=' ' $calendar
+scene calendar-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=640x700 $calendar
+scene calendar-list - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=calendar $calendar
+scene calendar-setup - 3 KRANG_SELFTEST_PROMPTS=' ' $calendar
 # A made-up chat in every state, listed on the dashboard and marked in the rail.
 scene sessions - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=sessions KRANG_NOW=$dashboard_now TZ=UTC
 scene note-card - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=note KRANG_NOW=$dashboard_now TZ=UTC
