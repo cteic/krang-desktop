@@ -11,6 +11,7 @@ pub mod gh;
 pub mod local;
 pub mod marks;
 pub mod noise;
+pub mod post;
 pub mod rabbit;
 pub mod repo;
 pub mod rules;

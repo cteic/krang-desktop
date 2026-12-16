@@ -6,11 +6,13 @@
 #   KRANG_GH_BIN=scripts/fake-gh
 #
 # It answers what the app asks: a page of a repository's open pull requests,
-# named by `-f owner=`, `-f name=` and `-f after=`; and the diff of pull
-# request 41 and a whole file of it. A repository it does not know fails as a
-# missing one does on GitHub.
+# named by `-f owner=`, `-f name=` and `-f after=`; one pull request, with
+# `-F number=` as well; the diff of pull request 41 and a whole file of it;
+# and the one write the app has, a review. A review goes nowhere: the body is
+# added to the file KRANG_FAKE_GH_LOG names, when it names one. A repository
+# it does not know fails as a missing one does on GitHub.
 data=$(dirname "$0")/fake-gh-data
-owner="" name="" after=""
+owner="" name="" after="" number=""
 refuse() { echo "gh: $1" >&2; exit 1; }
 if [ "${1:-} ${2:-}" = "api -H" ]; then
   # A commit's name is its pull request's number, in 40 digits.
@@ -21,15 +23,37 @@ if [ "${1:-} ${2:-}" = "api -H" ]; then
   esac
   exit 0
 fi
+if [ "${1:-} ${2:-} ${3:-}" = "api --method POST" ]; then
+  [ "$5 $6" = "--input -" ] || { echo "fake-gh: the body must come on standard input" >&2; exit 2; }
+  body=$(cat)
+  number=${4#repos/cteic/demo-api/pulls/} number=${number%/reviews}
+  [ -z "${KRANG_FAKE_GH_LOG:-}" ] || printf '%s %s\n' "$4" "$body" >> "$KRANG_FAKE_GH_LOG"
+  case "$number:$body" in
+    46:*) echo '{"message":"Unprocessable Entity","errors":["Line could not be resolved"]}'; refuse "Unprocessable Entity (HTTP 422)" ;;
+    *) echo "{\"id\":1,\"html_url\":\"https://github.com/cteic/demo-api/pull/$number#pullrequestreview-1\"}" ;;
+  esac
+  exit 0
+fi
 [ "${1:-} ${2:-}" = "api graphql" ] || { echo "fake-gh: '$*' is not answered" >&2; exit 2; }
 for argument in "$@"; do
   case "$argument" in
     owner=*) owner=${argument#owner=} ;;
     name=*) name=${argument#name=} ;;
     after=*) after=${argument#after=} ;;
+    number=*) number=${argument#number=} ;;
     query=*mutation*) echo "fake-gh: the app must never send a mutation" >&2; exit 2 ;;
   esac
 done
+
+if [ -n "$number" ]; then
+  # One pull request, as it is now: 42 has a newer commit than the list
+  # says, 44 is closed, and 45 and 46 were opened by someone else.
+  head=$number author=demo-owner state=OPEN
+  case $number in 42) head=99 ;; 44) state=CLOSED ;; 45|46) author=demo-helper ;; esac
+  printf '{"data":{"viewer":{"login":"demo-owner"},"repository":{"pullRequest":{"title":"Pull request %s","url":"https://github.com/%s/pull/%s","state":"%s","author":{"login":"%s"},"headRefOid":"%040d"}}}}\n' \
+    "$number" "$owner/$name" "$number" "$state" "$author" "$head"
+  exit 0
+fi
 
 # pull <number> <title> <draft> <base> <head> <added> <deleted> <mergeable>
 #      <merge state> <decision> <committed> <checks> <reviews> <threads>
