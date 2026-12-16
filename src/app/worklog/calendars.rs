@@ -61,7 +61,7 @@ pub fn fetched(dir: &Path, zone: &Zone, now: u64, ask: Ask) -> Fetched {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     // A settings file that is refused names no calendar to fetch.
     let failures = (ask != Ask::Read).then(|| {
-        let mut calendars = feeds::load(dir).unwrap_or_default();
+        let (mut calendars, _) = feeds::load(dir);
         if ask == Ask::Old {
             calendars.retain(|calendar| !fresh(feeds::fetched_at(dir, calendar), now));
         }
