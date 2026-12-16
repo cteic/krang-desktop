@@ -2,14 +2,17 @@
 
 pub mod antigravity;
 pub mod attach;
+pub mod billing;
 pub mod claude;
 pub mod codex;
+pub mod deepseek;
 pub mod event;
 pub mod failure;
 pub mod gemini;
 pub mod guard;
 pub mod handoff;
 pub mod harness;
+pub mod keycheck;
 pub mod leftover;
 pub mod local;
 pub mod note;
@@ -37,18 +40,22 @@ pub enum Agent {
     Qwen,
     /// OpenCode, an agent with tools. Its own config names the model.
     OpenCode,
+    /// OpenCode on DeepSeek's hosted models, paid with the person's own
+    /// DeepSeek API key. Its own choice, so it is never taken for local.
+    DeepSeek,
     /// A model on the local Ollama, run by this app's own binary.
     Local,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 7] = [
+    pub const ALL: [Agent; 8] = [
         Agent::Claude,
         Agent::Codex,
         Agent::Gemini,
         Agent::Antigravity,
         Agent::Qwen,
         Agent::OpenCode,
+        Agent::DeepSeek,
         Agent::Local,
     ];
 
@@ -61,7 +68,7 @@ impl Agent {
             Agent::Gemini => "gemini",
             Agent::Antigravity => "agy",
             Agent::Qwen => "qwen",
-            Agent::OpenCode => "opencode",
+            Agent::OpenCode | Agent::DeepSeek => "opencode",
             Agent::Local => "krang-desktop",
         }
     }
@@ -75,6 +82,7 @@ impl Agent {
             Agent::Antigravity => "KRANG_ANTIGRAVITY_BIN",
             Agent::Qwen => "KRANG_QWEN_BIN",
             Agent::OpenCode => "KRANG_OPENCODE_BIN",
+            Agent::DeepSeek => "KRANG_DEEPSEEK_BIN",
             Agent::Local => "KRANG_LOCAL_BIN",
         }
     }
@@ -87,6 +95,7 @@ impl Agent {
             Agent::Antigravity => antigravity::args(request),
             Agent::Qwen => qwen::args(request),
             Agent::OpenCode => opencode::args(request),
+            Agent::DeepSeek => deepseek::args(request),
             Agent::Local => local::args(request),
         }
     }
@@ -98,7 +107,7 @@ impl Agent {
             Agent::Gemini => gemini::parse_line(line),
             Agent::Antigravity => antigravity::parse_line(line),
             Agent::Qwen => qwen::parse_line(line),
-            Agent::OpenCode => opencode::parse_line(line),
+            Agent::OpenCode | Agent::DeepSeek => opencode::parse_line(line),
             Agent::Local => local::parse_line(line),
         }
     }
@@ -111,6 +120,7 @@ impl Agent {
             Agent::Antigravity => "Antigravity",
             Agent::Qwen => "Qwen Code (local)",
             Agent::OpenCode => "OpenCode",
+            Agent::DeepSeek => "OpenCode on DeepSeek",
             Agent::Local => "Local (text only)",
         }
     }
@@ -124,6 +134,7 @@ impl Agent {
             Agent::Antigravity => "antigravity",
             Agent::Qwen => "qwen",
             Agent::OpenCode => "opencode",
+            Agent::DeepSeek => "deepseek",
             Agent::Local => "local",
         }
     }
@@ -162,6 +173,7 @@ impl Agent {
             Agent::Antigravity => Some("KRANG_ANTIGRAVITY_MODELS"),
             // `opencode models` prints the `provider/model` names it takes.
             Agent::OpenCode => Some("KRANG_OPENCODE_MODELS"),
+            Agent::DeepSeek => Some("KRANG_DEEPSEEK_MODELS"),
             // Gemini has no picker yet; Qwen Code and Local take their
             // Ollama model from `KRANG_QWEN_MODEL` and `KRANG_LOCAL_MODEL`.
             Agent::Gemini | Agent::Qwen | Agent::Local => None,
@@ -174,6 +186,7 @@ impl Agent {
     pub fn default_models(self) -> &'static [&'static str] {
         match self {
             Agent::Claude => &["haiku", "sonnet", "opus"],
+            Agent::DeepSeek => &deepseek::MODELS,
             _ => &[],
         }
     }
@@ -197,6 +210,20 @@ impl Agent {
             Agent::Qwen => "qwen-code",
             other => other.name(),
         }
+    }
+
+    /// Variables the agent needs for a run, beside `kd`'s. None is a key.
+    pub fn env(self, request: &RunRequest) -> Vec<(String, String)> {
+        match self {
+            Agent::DeepSeek => deepseek::env(request),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A line for the agent picker when the agent sends chats somewhere
+    /// the person may not expect.
+    pub fn caution(self) -> Option<&'static str> {
+        (self == Agent::DeepSeek).then_some(deepseek::CAUTION)
     }
 
     /// The prompt as an argument, for an agent that does not read it on
@@ -353,7 +380,9 @@ mod tests {
         );
         assert_eq!(Agent::Codex.prompt_arg("hi"), None);
         assert_eq!(Agent::Qwen.next(), Agent::OpenCode);
-        assert_eq!(Agent::OpenCode.next(), Agent::Local);
+        assert_eq!(Agent::OpenCode.next(), Agent::DeepSeek);
+        assert_eq!(Agent::DeepSeek.next(), Agent::Local);
+        assert_eq!(Agent::DeepSeek.program(), "opencode");
         assert_eq!(Agent::from_name("opencode"), Some(Agent::OpenCode));
         assert_eq!(Agent::OpenCode.override_env(), "KRANG_OPENCODE_BIN");
         assert_eq!(Agent::Local.next(), Agent::Claude);

@@ -25,7 +25,10 @@ use super::{Message, scroll};
 
 mod asking;
 mod choosing;
+mod finding;
 mod noting;
+
+pub use finding::FindMessage;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -65,6 +68,8 @@ pub enum ChatMessage {
     NoteSend(u64),
     /// Dismiss on a note's card: drop it, and the agent never sees it.
     NoteDismiss(u64),
+    /// The find bar over the transcript.
+    Find(FindMessage),
 }
 
 struct Run {
@@ -122,6 +127,10 @@ pub struct ChatPane {
     note_numbers: u64,
     /// The person set this chat to take no notes. Not saved.
     pub(super) refuses_notes: bool,
+    /// Who pays for the turn now running, or the last one. Not saved.
+    billed: crate::chat::billing::Billing,
+    /// What the find bar looks for, while it is open. Not saved.
+    finding: Option<finding::Finding>,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -181,6 +190,8 @@ impl ChatPane {
             notes: Vec::new(),
             note_numbers: 0,
             refuses_notes: false,
+            billed: crate::chat::billing::Billing::Login,
+            finding: None,
         };
         pane.refresh();
         pane
@@ -382,7 +393,35 @@ impl ChatPane {
     fn ledger_entry(&self, usage: Usage) -> ledger::Entry {
         let model = self.runtime_model().map(String::from);
         let seconds = self.turn_began.map(|began| began.elapsed().as_secs());
-        ledger::Entry::now(self.agent, model, self.directory.clone(), usage).lasting(seconds)
+        ledger::Entry::now(self.agent, model, self.directory.clone(), usage)
+            .lasting(seconds)
+            .billed(self.billed)
+    }
+
+    /// Reads which key Claude Code says it uses, from its first line. A key
+    /// in a chat set to the login stops the run before the prompt is sent
+    /// to the model. True when the run was stopped.
+    fn watch_key_source(&mut self, line: &str) -> bool {
+        use crate::chat::billing::{self, Verdict};
+        if self.agent != Agent::Claude {
+            return false;
+        }
+        let Some(source) = billing::key_source(line) else {
+            return false;
+        };
+        match billing::judge(self.billed, &source) {
+            Verdict::Fine => false,
+            Verdict::Note(note) => {
+                eprintln!("krang-desktop: {note}");
+                self.transcript.apply(AgentEvent::Note(note));
+                false
+            }
+            Verdict::Stop(why) => {
+                self.stop();
+                self.transcript.start_failed(why);
+                true
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -400,6 +439,7 @@ impl ChatPane {
                 *slot = Some((text.len(), markdown::Content::parse(text)));
             }
         }
+        self.refind();
     }
 
     /// Keeps the limits Claude Code prints after a reply, as printed.
@@ -482,6 +522,14 @@ impl ChatPane {
             self.refresh();
             return;
         }
+        let pay = match crate::chat::billing::pay_now(self.agent, self.local_only) {
+            Ok(pay) => pay,
+            Err(error) => {
+                self.transcript.start_failed(error);
+                self.refresh();
+                return;
+            }
+        };
         let directory: Option<PathBuf> = self.directory.as_deref().map(expand_home);
         let args = self.agent.args(&request);
         // Files named with @ go to the agent the way it takes them. A chat
@@ -534,8 +582,14 @@ impl ChatPane {
             self.agent,
             runner::Launch {
                 args,
-                env: kd.map(|(_, env)| env).unwrap_or_default(),
+                env: kd
+                    .map(|(_, env)| env)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(self.agent.env(&request))
+                    .collect(),
                 stay: self.local_only.then(|| request.model.clone()),
+                pay: pay.clone(),
             },
             directory.as_deref(),
             typed,
@@ -549,6 +603,10 @@ impl ChatPane {
                     group: started.group,
                 });
                 self.turn_began = Some(std::time::Instant::now());
+                self.billed = pay.billing;
+                if let Some(note) = pay.note().filter(|_| !self.local_only) {
+                    self.transcript.apply(AgentEvent::Note(note));
+                }
             }
             Err(error) => self.transcript.start_failed(error),
         }
@@ -592,6 +650,10 @@ impl ChatPane {
         }
         let ended = match event.output {
             RunOutput::Line(line) => {
+                if self.watch_key_source(&line) {
+                    self.refresh();
+                    return true;
+                }
                 self.keep_allowance(&line);
                 for agent_event in self.agent.parse_line(&line) {
                     if let AgentEvent::Done(usage) = &agent_event {
@@ -1023,7 +1085,15 @@ impl ChatPane {
             items = items.push(self.welcome());
         }
         for (index, item) in self.transcript.items.iter().enumerate() {
-            items = items.push(self.item_view(index, item, settings, focused));
+            items = items.push(match self.marks_of(index) {
+                Some((marks, current)) => {
+                    container(self.found_view(item, marks, current, mode, focused))
+                        .id(Self::item_id(id, index))
+                        .width(Length::Fill)
+                        .into()
+                }
+                None => self.item_view(index, item, settings, focused),
+            });
         }
         if self.retryable().is_some() {
             let failure = self
@@ -1141,14 +1211,22 @@ impl ChatPane {
                 .height(Length::FillPortion(3))
                 .into()
         });
-        let page: Element<'_, ChatMessage> = column![
-            said,
-            container(foot.max_width(measure::READING))
+        let find = self.find_bar(id).map(|bar| {
+            container(container(bar).max_width(measure::READING))
                 .center_x(Length::Fill)
-                .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
-        ]
-        .extend(below)
-        .into();
+                .padding(Padding::from([space::M, space::HUGE]).bottom(space::NONE))
+                .into()
+        });
+        let page: Element<'_, ChatMessage> = column![]
+            .extend(find)
+            .push(said)
+            .push(
+                container(foot.max_width(measure::READING))
+                    .center_x(Length::Fill)
+                    .padding(Padding::from([space::NONE, space::HUGE]).bottom(space::L)),
+            )
+            .extend(below)
+            .into();
         page.map(move |message| Message::Chat(id, message))
     }
 }
@@ -1216,6 +1294,58 @@ impl<'a> markdown::Viewer<'a, ChatMessage> for ProseViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pane on Claude Code with a turn running in a group of its own, so
+    /// stopping it stops only a made-up sleep.
+    fn running_claude(billed: crate::chat::billing::Billing) -> (ChatPane, std::process::Child) {
+        use std::os::unix::process::CommandExt;
+        let mut pane = ChatPane::new(Agent::Claude, None, Mode::Edit, true, Transcript::default());
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        pane.transcript.send(String::from("hello"));
+        pane.run = Some(Run { id: 1, group });
+        pane.billed = billed;
+        (pane, child)
+    }
+
+    fn init(source: &str) -> RunEvent {
+        let line = format!(
+            r#"{{"type":"system","subtype":"init","session_id":"s-1","apiKeySource":"{source}"}}"#
+        );
+        RunEvent {
+            pane: 1,
+            run: 1,
+            output: RunOutput::Line(line),
+        }
+    }
+
+    #[test]
+    fn a_key_reported_on_the_login_stops_the_turn_and_says_why() {
+        use crate::chat::billing::Billing;
+        let (mut pane, mut child) = running_claude(Billing::Login);
+        assert!(pane.receive(init("apiKeyHelper")));
+        assert!(pane.run.is_none());
+        assert!(child.wait().is_ok_and(|status| !status.success()));
+        assert!(matches!(
+            pane.transcript.items.last(),
+            Some(Item::Error { text }) if text.starts_with("Stopped") && text.contains("apiKeyHelper")
+        ));
+        // The login itself goes on, and so does a source this app does not know.
+        let (mut pane, mut child) = running_claude(Billing::Login);
+        assert!(!pane.receive(init("none")));
+        assert!(!pane.receive(init("keyring")));
+        assert!(pane.run.is_some());
+        assert!(matches!(
+            pane.transcript.items.last(),
+            Some(Item::Note { text }) if text.contains("keyring")
+        ));
+        pane.stop();
+        let _ = child.wait();
+    }
 
     #[test]
     fn a_chat_has_one_state_and_each_state_its_own_marker() {

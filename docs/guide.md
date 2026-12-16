@@ -399,7 +399,9 @@ cannot read is left out of the list and not touched.
 | Delete | The file moves to `chats/trash`. Nothing is removed until the trash is emptied |
 
 The files are plain JSON and are not encrypted. The storage is in
-`src/shell/history.rs`. Showing the list in the window is not built yet.
+`src/shell/history.rs`. **Search chats** (Cmd+Y) finds a kept chat by what
+was said in it and opens it at the message: see
+[chat-search.md](chat-search.md).
 
 A new editor pane opens the folder in `KRANG_VAULT`, or else the folder the
 app was started in.
@@ -492,6 +494,8 @@ Cmd is the Super key on Linux.
 | Shift+Enter in a terminal | A new line without sending, for agent prompts |
 | Cmd+C, Cmd+V in a terminal | Copy the selection, paste                    |
 | Cmd+O                    | Open a note, or a document of the tab's project, by name |
+| Cmd+Y                    | Search chats: find a kept chat by what was said |
+| Cmd+F                    | Chat: find in the chat, Up and Down to move    |
 | Cmd+F, Cmd+Shift+F       | Editor: find in the note, search the vault     |
 | Cmd+E                    | Editor: from reading to editing and back       |
 | Cmd+Z, Cmd+Shift+Z       | Editor: undo, redo                             |
@@ -613,6 +617,13 @@ A running iOS simulator or Android emulator, live, beside the code. **Add a
 preview pane** in the palette opens it, and `type = "preview"` in a layout.
 An emulator takes presses, drags and typing. A simulator is to look at.
 `docs/preview.md` says what works on iOS, Android and the web, and why.
+
+## The plugins page
+
+What each agent's CLI has installed, what it adds, what it costs in tokens
+each turn by that CLI's own figure, and buttons that ask before they switch
+one off. It is the quiet **Plugins** row under Home's tabs in the rail.
+`docs/plugins.md` has every rule.
 
 ## The reviews pane
 

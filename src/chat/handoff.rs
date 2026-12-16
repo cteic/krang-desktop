@@ -620,6 +620,37 @@ mod tests {
     }
 
     #[test]
+    fn a_sensitive_chat_is_never_handed_to_deepseek() {
+        let local = r#"{"model":"ollama/m","enabled_providers":["ollama"],
+            "provider":{"ollama":{"options":{"baseURL":"http://127.0.0.1:11434/v1"}}}}"#;
+        let endpoints = crate::chat::harness::Endpoints {
+            opencode_config: Some(String::from(local)),
+            ..crate::chat::harness::Endpoints::default()
+        };
+        let here = |agent| crate::chat::harness::runs_here(agent, &endpoints);
+        let installed = [Agent::OpenCode, Agent::DeepSeek, Agent::Local];
+        assert_eq!(
+            targets(Agent::Local, &installed, true, here),
+            [Agent::OpenCode]
+        );
+        assert!(!allowed(
+            Agent::OpenCode,
+            Agent::DeepSeek,
+            &installed,
+            true,
+            here
+        ));
+        // A chat that is not held to this Mac may go there.
+        assert!(allowed(
+            Agent::OpenCode,
+            Agent::DeepSeek,
+            &installed,
+            false,
+            here
+        ));
+    }
+
+    #[test]
     fn a_local_only_chat_with_no_local_agent_has_no_target() {
         let hosted = [
             Agent::Claude,

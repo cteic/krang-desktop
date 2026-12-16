@@ -58,6 +58,8 @@
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
+//! `KRANG_SELFTEST_SHOW=search` keeps made-up chats and searches them,
+//! `search-none` finds nothing, and `search-open` opens the first result.
 //!
 //! `chat-scroll` opens a chat in a new tab, sends it messages until the
 //! transcript is taller than the pane, and prints how much of it is out of
@@ -746,6 +748,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("sessions") => super::sessions::scene(app),
         // The same chats, with a note from one waiting as a card in another.
         Ok("note") => super::sessions::note_scene(app),
+        // Terminals that asked for the person: `alerts`, the same on the
+        // dashboard, and the Alerts settings.
+        Ok("alerts") => super::alerts::scene(app, ""),
+        Ok("alerts-list") => super::alerts::scene(app, "list"),
+        Ok("alerts-settings") => super::alerts::scene(app, "settings"),
         Ok("break") => Task::done(Message::Break(super::breaks::BreakMessage::Show)),
         Ok("output") => match find_pane(app, |pane| matches!(pane.body, Body::Worklog(_))) {
             Some(id) => Task::done(Message::Worklog(id, super::worklog::show_output())),
@@ -770,6 +777,10 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             None => Task::none(),
         },
         Ok("permit") => permit(app, number),
+        // Search chats over made-up chats: results, none, or one opened.
+        Ok(show @ ("search" | "search-none" | "search-open")) => {
+            super::search_scene::scene(app, show)
+        }
         // Presses "Refresh allowance" in the first usage pane.
         // `usage-plans` scrolls the pane down to its subscriptions,
         // `usage-share` to its breakdowns and `usage-end` to its end.
@@ -823,6 +834,8 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             super::topbar::Drawer::Usage,
         ))),
         Ok("settings") => Task::done(Message::Shortcut(super::shortcuts::Action::Settings)),
+        // The Billing section of Settings, `billing-key` with a key saved.
+        Ok(show @ ("billing" | "billing-key")) => super::billing::scene(app, show),
         // Shows the plan of the first work pane, once its issues are read.
         // `plan-end` then scrolls the plan to its end.
         Ok(show @ ("plan" | "plan-end")) => {
@@ -937,6 +950,7 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 Some((_, None)) => again,
             }
         }
+        Ok(show) if show.starts_with("plugins") => super::plugins::scene::show(app, show, number),
         // `read-41]n` opens the review of pull request 41 and presses keys.
         Ok(show) if show.starts_with("read-") => {
             super::reviews::selftest::show(app, &show["read-".len()..], number)
@@ -1053,6 +1067,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
             Body::Preview(_) => String::from("preview"),
+            Body::Plugins(_) => String::from("plugins"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(

@@ -252,7 +252,9 @@ pub fn runs_here(agent: Agent, endpoints: &Endpoints) -> bool {
         }
         Agent::Qwen => qwen_runs_here(endpoints),
         Agent::OpenCode => opencode_runs_here(endpoints),
-        Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity => false,
+        Agent::Claude | Agent::Codex | Agent::Gemini | Agent::Antigravity | Agent::DeepSeek => {
+            false
+        }
     }
 }
 

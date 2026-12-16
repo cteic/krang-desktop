@@ -17,6 +17,7 @@ use alacritty_terminal::tty;
 use super::events::{EventProxy, Sender};
 use super::palette::Scheme;
 use super::snapshot::{Snapshot, grid_point};
+use super::tap::Tapped;
 
 /// Lines of history kept per terminal. This bounds a terminal's memory
 /// however much a program prints.
@@ -108,6 +109,9 @@ impl Session {
             &dimensions,
             proxy.clone(),
         )));
+        // The output is read through a scanner that hears a program ask
+        // for the person, see `tap.rs`.
+        let pty = Tapped::new(pty, proxy.clone())?;
         let event_loop = EventLoop::new(Arc::clone(&term), proxy.clone(), pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         // The loop thread owns the pty. It ends on `Msg::Shutdown`, and
@@ -147,6 +151,11 @@ impl Session {
         } else {
             self.stale = true;
         }
+    }
+
+    /// Takes a call from the reader thread, so the next one is sent.
+    pub fn call_taken(&self) {
+        self.proxy.call_taken();
     }
 
     /// Brings the copy up to date for a terminal that has come on screen.

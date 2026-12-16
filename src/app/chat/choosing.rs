@@ -133,6 +133,10 @@ impl ChatPane {
                 Choice::Current => format!("{} (this chat)", agent.label()),
                 _ => String::from(agent.label()),
             };
+            let caution = agent
+                .caution()
+                .filter(|_| choice != Choice::Unavailable)
+                .map(|caution| text(caution).size(size::META).style(style::wait));
             let words = column![
                 text(name)
                     .size(size::LABEL)
@@ -143,6 +147,7 @@ impl ChatPane {
                     }),
                 text(note).size(size::META).style(style::muted),
             ]
+            .push(caution)
             .spacing(space::XXS)
             .width(Length::Fill);
             let line = row![style::dot(step), words]

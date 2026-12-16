@@ -87,6 +87,8 @@ pub enum PaneKind {
     Calendar,
     /// Local branches and open pull requests, for review.
     Reviews,
+    /// The plugins each agent's CLI has installed.
+    Plugins,
     /// A running simulator or emulator, for the app in this folder.
     Preview {
         #[serde(default)]
@@ -212,6 +214,7 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
         "worklog" => PaneKind::Worklog,
         "calendar" => PaneKind::Calendar,
         "reviews" => PaneKind::Reviews,
+        "plugins" => PaneKind::Plugins,
         "preview" => PaneKind::Preview {
             directory: text(table, "directory"),
             platform: text(table, "platform"),
@@ -429,6 +432,7 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         PaneKind::Worklog => set("type", Some("worklog")),
         PaneKind::Calendar => set("type", Some("calendar")),
         PaneKind::Reviews => set("type", Some("reviews")),
+        PaneKind::Plugins => set("type", Some("plugins")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
         PaneKind::Preview {
             directory,

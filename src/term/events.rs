@@ -14,11 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use alacritty_terminal::event::{Event, EventListener};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-/// An event from one terminal, tagged with the terminal's id.
+use super::alert::Call;
+
+/// An event from one terminal, tagged with the terminal's id. A bell
+/// carries what the terminal asked: a plain bell or a notification.
 #[derive(Debug, Clone)]
 pub struct TermEvent {
     pub id: u64,
     pub event: Event,
+    pub call: Option<Call>,
 }
 
 pub type Sender = UnboundedSender<TermEvent>;
@@ -34,6 +38,9 @@ pub struct EventProxy {
     id: u64,
     sender: Sender,
     wakeup_pending: Arc<AtomicBool>,
+    /// A call waits for the UI. Calls fold like redraws, so a program
+    /// that rings in a loop sends one event, not thousands.
+    call_pending: Arc<AtomicBool>,
 }
 
 impl EventProxy {
@@ -42,7 +49,27 @@ impl EventProxy {
             id,
             sender,
             wakeup_pending: Arc::new(AtomicBool::new(false)),
+            call_pending: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Called by the UI when it takes a call. The next one is sent.
+    pub fn call_taken(&self) {
+        self.call_pending.store(false, Ordering::Release);
+    }
+
+    /// A terminal asks for the person. Dropped while another call waits.
+    pub fn call(&self, call: Call) {
+        if self.call_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let event = Event::Bell;
+        let call = Some(call);
+        let _ = self.sender.send(TermEvent {
+            id: self.id,
+            event,
+            call,
+        });
     }
 
     /// Called by the UI when it takes a redraw request, before it reads the
@@ -57,8 +84,16 @@ impl EventListener for EventProxy {
         if matches!(event, Event::Wakeup) && self.wakeup_pending.swap(true, Ordering::AcqRel) {
             return;
         }
+        if matches!(event, Event::Bell) {
+            return self.call(Call::Bell);
+        }
         // A closed queue means the window is gone; the event has nowhere to go.
-        let _ = self.sender.send(TermEvent { id: self.id, event });
+        let call = None;
+        let _ = self.sender.send(TermEvent {
+            id: self.id,
+            event,
+            call,
+        });
     }
 }
 
@@ -114,6 +149,23 @@ mod tests {
         drop(receiver);
         // With the reader gone the send is dropped, not an error or a hang.
         proxy.send_event(Event::Exit);
+    }
+
+    #[test]
+    fn a_bell_in_a_loop_is_one_event_until_the_ui_takes_it() {
+        let (sender, mut receiver) = queue();
+        let proxy = EventProxy::new(3, sender);
+        for _ in 0..10_000 {
+            proxy.send_event(Event::Bell);
+            proxy.call(Call::Message(String::from("again")));
+        }
+        let first = receiver.try_recv().map(|event| event.call);
+        assert_eq!(first.ok(), Some(Some(Call::Bell)));
+        assert!(receiver.try_recv().is_err());
+        proxy.call_taken();
+        proxy.call(Call::Message(String::from("next")));
+        let next = receiver.try_recv().map(|event| event.call);
+        assert_eq!(next.ok(), Some(Some(Call::Message(String::from("next")))));
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! The window: tabs of tiling panes, the command palette, and the routing
 //! of every message to the pane it is for.
 
+mod alerts;
+#[cfg(test)]
+mod alerts_tests;
+mod billing;
 mod breaks;
 mod calendar;
 mod chat;
@@ -14,6 +18,7 @@ mod keeping_tests;
 mod palette;
 #[cfg(test)]
 mod places_tests;
+mod plugins;
 mod preview;
 mod probe;
 mod projects;
@@ -21,6 +26,9 @@ mod rail;
 mod reviews;
 mod running;
 mod scroll;
+mod search;
+mod search_scene;
+mod search_view;
 pub mod selftest;
 mod sessions;
 mod settings;
@@ -122,11 +130,14 @@ pub enum Message {
     PreviewBothFound(crate::preview::tools::Tools),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
+    /// The panel that searches the chat history.
+    Search(search::SearchMessage),
     /// The window came to the front, or left it.
     WindowFocus(bool),
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
+    Plugins(u64, plugins::PluginsMessage),
     Worklog(u64, worklog::WorklogMessage),
     Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
@@ -170,6 +181,7 @@ pub enum Message {
     Rail(rail::RailMessage),
     Bar(topbar::BarMessage),
     Settings(settings::SettingsMessage),
+    Billing(billing::BillingMessage),
     /// Show the documents of the tab's project.
     Documents,
     /// Up or down in whichever list is open: the palette or the quick switcher.
@@ -191,6 +203,7 @@ enum Body {
     Dashboard(Box<DashboardPane>),
     Reviews(Box<ReviewsPane>),
     Preview(Box<PreviewPane>),
+    Plugins(Box<plugins::PluginsPane>),
 }
 
 struct Pane {
@@ -234,6 +247,8 @@ pub struct App {
     /// The projects the person has opened, and the list that opens one.
     projects: Projects,
     switcher: Option<Switcher>,
+    /// The panel that searches the chat history, while it is open.
+    search: Option<search::Search>,
     /// The chat history, newest first, read again after each save.
     recent: Vec<history::Entry>,
     /// Whether the window is in front, which decides if a turn's end is
@@ -243,6 +258,8 @@ pub struct App {
     live: sessions::Board,
     /// The note the person is writing in the sessions list, and for which chat.
     note_draft: Option<(u64, String)>,
+    /// What the alerts remember between updates.
+    alerts: alerts::Watch,
     persist: bool,
     saver: Option<Saver>,
     /// The agents that run, as the state folder has them.
@@ -258,6 +275,7 @@ pub struct App {
     theme: Theme,
     /// What the person chose in the app, as it is kept.
     prefs: Prefs,
+    billing: billing::Panel,
     rail_state: rail::Rail,
     bar: topbar::Bar,
     /// The pane last shown at each place of the top bar.
@@ -465,9 +483,11 @@ impl App {
                 .map(Projects::load)
                 .unwrap_or_default(),
             switcher: None,
+            search: None,
             window_focused: true,
             live: sessions::Board::default(),
             note_draft: None,
+            alerts: alerts::Watch::default(),
             recent: state_dir.as_deref().map(history::list).unwrap_or_default(),
             breaks: breaks::Breaks::open(state_dir.clone(), worklog::zone(), None),
             persist,
@@ -480,6 +500,7 @@ impl App {
             mode: Mode::choose(theme_setting, iced::theme::Mode::None),
             theme_setting,
             theme: Mode::choose(theme_setting, iced::theme::Mode::None).theme(),
+            billing: billing::Panel::load(&prefs),
             prefs,
             rail_state: rail::Rail::default(),
             bar: topbar::Bar::default(),
@@ -655,7 +676,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) | Body::Calendar(_) => None,
+            Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => None,
             Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
@@ -748,6 +769,11 @@ impl App {
                 let (pane, load) = DashboardPane::new(id, self.state_dir.clone());
                 task = load;
                 Body::Dashboard(Box::new(pane))
+            }
+            PaneKind::Plugins => {
+                let (pane, load) = plugins::PluginsPane::new(id);
+                task = load;
+                Body::Plugins(Box::new(pane))
             }
             PaneKind::Reviews => {
                 let (pane, load) = ReviewsPane::new(id, self.review_folders());
@@ -913,6 +939,7 @@ impl App {
             Body::Calendar(_) => PaneKind::Calendar,
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
+            Body::Plugins(_) => PaneKind::Plugins,
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
                 platform: preview.platform.map(|platform| platform.word().to_string()),
@@ -1065,8 +1092,9 @@ impl App {
             return;
         }
         let waits = |state| matches!(state, State::NeedsInput | State::Blocked | State::Ready);
-        let waiting =
-            self.live.rows.iter().filter(|row| waits(row.state)).count() + self.commands.len();
+        let waiting = self.live.rows.iter().filter(|row| waits(row.state)).count()
+            + self.commands.len()
+            + self.live.calls.len();
         crate::shell::menu_bar::show(self.prefs.menu_bar.then_some(waiting));
     }
 
@@ -1077,6 +1105,7 @@ impl App {
                 .iter()
                 .map(|agent| (agent.label(), self.available.contains(agent)))
                 .collect(),
+            billing: self.billing.facts(&self.prefs),
         }
     }
 
@@ -1118,6 +1147,13 @@ impl App {
             Set::MenuBar(on) => {
                 self.choose(|prefs| prefs.menu_bar = on);
                 self.show_in_menu_bar();
+            }
+            Set::Alert(choice, on) => self.choose(|prefs| prefs.alerts.set(choice, on)),
+            Set::TestAlert => self.test_alerts(),
+            Set::CopyGuide(index) => {
+                if let Some((_, _, line)) = alerts::GUIDE.get(index) {
+                    return iced::clipboard::write(String::from(*line));
+                }
             }
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
@@ -1175,6 +1211,7 @@ impl App {
             Body::Dashboard(_) => String::from("dashboard"),
             Body::Reviews(_) => String::from("reviews"),
             Body::Preview(_) => String::from("preview"),
+            Body::Plugins(_) => String::from("plugins"),
         })
     }
 
@@ -1190,8 +1227,8 @@ impl App {
 
     fn sync_web(&mut self) {
         let drawer = self.bar.drawer.is_some() && self.width < measure::NARROW;
-        let covered =
-            self.palette.is_some() || self.switcher.is_some() || drawer || self.breaks.blocking();
+        let covered = self.palette.is_some() || self.switcher.is_some() || self.search.is_some();
+        let covered = covered || drawer || self.breaks.blocking();
         let shown: Vec<u64> = if covered {
             Vec::new()
         } else {
@@ -1731,7 +1768,7 @@ impl App {
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
                 Body::Preview(preview) => self.close_preview(id, preview),
-                Body::Reviews(_) | Body::Calendar(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => {}
             }
             self.note_hubs();
         }
@@ -1769,6 +1806,7 @@ impl App {
                             Body::Dashboard(_) => "dashboard",
                             Body::Reviews(_) => "reviews",
                             Body::Preview(_) => "preview",
+                            Body::Plugins(_) => "plugins",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2087,7 +2125,6 @@ impl App {
     /// looking elsewhere. The note names the chat and the agent, never
     /// what was said.
     fn note_turn_end(&mut self, id: u64) {
-        let visible = self.tab_of(id) == Some(self.active);
         let looking = self.looking_at(id);
         let Some(Pane {
             body: Body::Chat(chat),
@@ -2105,8 +2142,10 @@ impl App {
             Some(crate::chat::transcript::Item::Error { text }) => Some(text.as_str()),
             _ => None,
         };
+        // A turn that ended on a question waits on the person.
         let kind = match failure {
             Some(_) => notify::Kind::Failed,
+            None if state::asked(&chat.transcript) => notify::Kind::NeedsYou,
             None => notify::Kind::Done,
         };
         // The usage pane counts how often an agent's limit was reached.
@@ -2116,12 +2155,20 @@ impl App {
             let _ =
                 crate::shell::spend::history::record_hit(&dir, chat.agent, ledger::now_seconds());
         }
-        let settings = notify::settings();
-        if notify::should_notify(kind, self.window_focused, visible, seconds, &settings) {
-            let title = history::title_of(&chat.transcript, None);
-            let note = notify::note(kind, chat.agent, &title, chat.directory.as_deref(), failure);
-            let _ = notify::send(&note);
-        }
+        let title = history::title_of(&chat.transcript, None);
+        let (agent, folder, local_only) = (chat.agent, chat.directory.as_deref(), chat.local_only);
+        let note = notify::chat_note(kind, agent, &title, folder, failure, local_only);
+        let what = match kind {
+            notify::Kind::Done => crate::shell::alerts::What::Finished,
+            notify::Kind::Failed | notify::Kind::NeedsYou => crate::shell::alerts::What::NeedsYou,
+        };
+        self.raise(
+            id,
+            what,
+            crate::shell::alerts::Source::Chat,
+            Some(note),
+            seconds,
+        );
     }
 
     /// Whether the person is looking at a pane: the window is in front
@@ -2167,6 +2214,7 @@ impl App {
             Some(Body::Worklog(_)) => Some(Pinned::Worklog),
             Some(Body::Calendar(_)) => Some(Pinned::Calendar),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
+            Some(Body::Plugins(_)) => Some(Pinned::Plugins),
             _ => None,
         }
     }
@@ -2228,6 +2276,7 @@ impl App {
         }
         let mut board = sessions::Board::new(rows);
         board.draft.clone_from(&self.note_draft);
+        board.calls = self.terminal_calls();
         board
     }
 
@@ -2647,9 +2696,15 @@ impl App {
                 if self.renaming.take().is_some() {
                     return self.focus_task();
                 }
-                if self.palette.take().is_some() || self.switcher.take().is_some() {
+                if self.palette.take().is_some()
+                    || self.switcher.take().is_some()
+                    || self.search.take().is_some()
+                {
                     self.sync_web();
                     return self.focus_task();
+                }
+                if let Some(id) = self.finding_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Close));
                 }
                 return self.with_editor(|editor, _, _| {
                     editor.escape();
@@ -2666,6 +2721,7 @@ impl App {
                 return iced::widget::operation::focus(PALETTE_INPUT);
             }
             Action::Projects => return self.open_switcher(),
+            Action::SearchChats => return self.open_search(),
             Action::Sessions => return self.show_pinned(Pinned::Dashboard),
             Action::UrgentChat => {
                 return self.sessions_message(sessions::SessionsMessage::Urgent);
@@ -2735,7 +2791,12 @@ impl App {
             Action::Undo | Action::Redo => {
                 return self.with_editor(|editor, id, _| editor.undo(id, action == Action::Redo));
             }
-            Action::Find => return self.with_editor(|editor, id, _| editor.open_find(id)),
+            Action::Find => {
+                if let Some(id) = self.focused_chat() {
+                    return self.chat(id, ChatMessage::Find(chat::FindMessage::Open));
+                }
+                return self.with_editor(|editor, id, _| editor.open_find(id));
+            }
             Action::QuickSwitcher => {
                 let editing = self
                     .focused_id()
@@ -2862,6 +2923,7 @@ impl App {
         self.note_running();
         self.live = self.sessions();
         self.show_in_menu_bar();
+        self.watch_alerts();
         task
     }
 
@@ -2882,7 +2944,10 @@ impl App {
             }
             Message::Quit => self.shut(),
             Message::Shortcut(action) => return self.shortcut(action),
-            Message::Term(TermEvent { id, event }) => {
+            Message::Term(TermEvent { id, event, call }) => {
+                if let TermSignal::Bell = event {
+                    return self.terminal_called(id, call);
+                }
                 let visible = self.is_visible(id);
                 let Some(Pane {
                     body: Body::Terminal(terminal),
@@ -2980,6 +3045,7 @@ impl App {
             Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Preview(id, message) => return self.preview(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
+            Message::Search(message) => return self.search_update(message),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
             Message::WindowFocus(focused) => {
                 self.window_focused = focused;
@@ -2997,6 +3063,13 @@ impl App {
             Message::PreviewBoth => return self.preview_both(),
             Message::PreviewBothFound(tools) => return self.preview_both_found(&tools),
             Message::RunAnswer(answer) => return self.answer_command(answer),
+            Message::Plugins(id, message) => {
+                if let Some(Body::Plugins(plugins)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    return plugins.update(id, message);
+                }
+            }
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
                 {
@@ -3173,6 +3246,7 @@ impl App {
                     Some(Command::SaveLayout) => self.save_layout(),
                     Some(Command::OpenProject) => self.open_switcher(),
                     Some(Command::NewChat) => self.shortcut(Action::NewChat),
+                    Some(Command::SearchChats) => self.open_search(),
                     Some(Command::Settings) => self.shortcut(Action::Settings),
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
@@ -3182,6 +3256,12 @@ impl App {
                 };
             }
             Message::Step(by) => {
+                if let Some(search) = self.search.as_mut() {
+                    return search.step(by);
+                }
+                if let Some(id) = self.finding_chat() {
+                    return self.find_step(id, by);
+                }
                 if let Some(palette) = self.palette.as_mut() {
                     palette.step(by);
                 } else if let Some(switcher) = self.switcher.as_mut() {
@@ -3203,6 +3283,7 @@ impl App {
             Message::Rail(message) => return self.rail_update(message),
             Message::Bar(message) => return self.bar_update(message),
             Message::Settings(message) => return self.settings(message),
+            Message::Billing(message) => return self.billing_update(message),
             Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
                 if let Some(selftest) = self.selftest.as_mut() {
@@ -3215,6 +3296,7 @@ impl App {
     }
 
     fn terminal_input(&mut self, id: u64, input: Input) -> Task<Message> {
+        self.terminal_answered(id, &input);
         if let Input::Focus = input {
             let pane = self
                 .tab()
@@ -3357,6 +3439,7 @@ impl App {
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
             }
             ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
+            ChatMessage::Find(find) => return chat.find(id, find),
             ChatMessage::Send | ChatMessage::Retry | ChatMessage::NoteSend(_) => {
                 self.next_id += 1;
                 let link = self
@@ -3667,11 +3750,17 @@ impl App {
         let (kind, context, note) = match &pane.body {
             Body::Terminal(terminal) => (
                 "Terminal",
-                terminal
-                    .working_directory()
-                    .map(|directory| style::tilde(&directory))
-                    .or_else(|| terminal.title.clone())
-                    .unwrap_or_default(),
+                {
+                    let place = terminal
+                        .working_directory()
+                        .map(|directory| style::tilde(&directory))
+                        .or_else(|| terminal.title.clone())
+                        .unwrap_or_default();
+                    match &terminal.called {
+                        Some(called) => alerts::context_words(called, &place),
+                        None => place,
+                    }
+                },
                 TerminalPane::shell_name(),
             ),
             Body::Editor(editor) => (
@@ -3722,6 +3811,11 @@ impl App {
             ),
             Body::Worklog(worklog) => ("Worklog", worklog.context(), worklog.status_note()),
             Body::Preview(preview) => ("Preview", preview.context(), preview.status_note()),
+            Body::Plugins(plugins) => (
+                "Plugins",
+                String::from("installed in each agent"),
+                plugins.status_note(),
+            ),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -3753,13 +3847,7 @@ impl App {
 
     /// The most urgent state among the chats in a tab, as its marker.
     fn tab_activity(&self, tab: &Tab) -> Option<style::Step> {
-        let states = tab
-            .grid
-            .iter()
-            .filter_map(|(_, id)| match &self.panes.get(id)?.body {
-                Body::Chat(chat) => Some(chat.state()),
-                _ => None,
-            });
+        let states = tab.grid.iter().filter_map(|(_, id)| self.pane_state(*id));
         chat::marker(state::most_urgent(states))
     }
 
@@ -3795,7 +3883,10 @@ impl App {
                 Some((name, activity)) => {
                     (style::clip_end(&name, measure::TAB_TITLE_CHARS), activity)
                 }
-                None => (kind.to_string(), None),
+                None => (
+                    kind.to_string(),
+                    self.pane_state(*id).and_then(chat::marker),
+                ),
             };
             let mut label = row![].spacing(space::M).align_y(iced::Alignment::Center);
             if current {
@@ -4037,6 +4128,7 @@ impl App {
                 Some(Body::Chat(chat)) => chat.view(id, self.mode, focused),
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
+                Some(Body::Plugins(plugins)) => plugins.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
@@ -4105,7 +4197,7 @@ impl App {
             .style(style::status_line(line));
             pane_grid::Content::new(body)
                 .title_bar(title_bar)
-                .style(style::pane(focused))
+                .style(alerts::pane_style(focused, self.terminal_waits(id)))
         })
         .spacing(space::L)
         .style(style::splits)
@@ -4191,6 +4283,9 @@ impl App {
         if let Some(switcher) = &self.switcher {
             layers = layers.push(self.switcher_view(switcher));
         }
+        if let Some(search) = &self.search {
+            layers = layers.push(self.search_view(search));
+        }
         let states: Vec<crate::chat::state::State> =
             self.live.rows.iter().map(|row| row.state).collect();
         if let Some(cover) = self.breaks.overlay(&states) {
@@ -4258,6 +4353,8 @@ pub enum Pinned {
     Calendar,
     Worklog,
     Reviews,
+    /// Reached from a quiet row of its own, not from [`Pinned::ALL`].
+    Plugins,
 }
 
 impl Pinned {
@@ -4276,6 +4373,7 @@ impl Pinned {
             Pinned::Calendar => "Calendar",
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
+            Pinned::Plugins => "Plugins",
         }
     }
 
@@ -4286,6 +4384,7 @@ impl Pinned {
             Pinned::Calendar => PaneKind::Calendar,
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
+            Pinned::Plugins => PaneKind::Plugins,
         }
     }
 
@@ -4296,6 +4395,7 @@ impl Pinned {
             Pinned::Calendar => Icon::Calendar,
             Pinned::Worklog => Icon::Clock,
             Pinned::Reviews => Icon::Review,
+            Pinned::Plugins => Icon::Tasks,
         }
     }
 }

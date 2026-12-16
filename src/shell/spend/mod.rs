@@ -14,6 +14,7 @@ pub mod standing;
 use std::path::Path;
 
 use crate::chat::Agent;
+use crate::chat::billing::{Billing, KEY_LABEL};
 
 use super::ledger::Entry;
 
@@ -187,9 +188,15 @@ fn grouped(entries: &[&Entry], key: impl Fn(&Entry) -> (String, Option<Agent>)) 
     lines
 }
 
+/// A turn billed to an API key is a line of its own, never summed with
+/// the same agent's turns on a subscription.
 pub fn by_agent(entries: &[&Entry]) -> Vec<Line> {
     grouped(entries, |entry| {
-        (entry.agent.label().to_string(), Some(entry.agent))
+        let name = match entry.billing {
+            Billing::Key => String::from(KEY_LABEL),
+            Billing::Login => entry.agent.label().to_string(),
+        };
+        (name, Some(entry.agent))
     })
 }
 
@@ -198,7 +205,11 @@ pub fn by_agent(entries: &[&Entry]) -> Vec<Line> {
 pub fn by_model(entries: &[&Entry]) -> Vec<Line> {
     grouped(entries, |entry| {
         let model = entry.model.as_deref().unwrap_or("its default model");
-        (model.to_string(), Some(entry.agent))
+        let name = match entry.billing {
+            Billing::Key => format!("{model}, {KEY_LABEL}"),
+            Billing::Login => model.to_string(),
+        };
+        (name, Some(entry.agent))
     })
 }
 
@@ -349,12 +360,25 @@ pub(crate) mod tests {
             model: None,
             directory: None,
             seconds: None,
+            billing: crate::chat::billing::Billing::Login,
             usage: Usage {
                 cost_usd: cost,
                 input_tokens: Some(input),
                 output_tokens: Some(output),
             },
         }
+    }
+
+    #[test]
+    fn key_billed_turns_are_their_own_line() {
+        let login = turn(1, Agent::Claude, 10, 10, Some(0.5));
+        let keyed = turn(2, Agent::Claude, 10, 10, Some(0.25)).billed(Billing::Key);
+        let lines = by_agent(&[&login, &keyed]);
+        assert_eq!(lines.len(), 2);
+        let key = lines.iter().find(|line| line.name == KEY_LABEL).unwrap();
+        assert_eq!((key.tally.turns, key.tally.cost), (1, Some(0.25)));
+        let models = by_model(&[&login, &keyed]);
+        assert!(models.iter().any(|line| line.name.ends_with(KEY_LABEL)));
     }
 
     /// Noon UTC on 15 December 2026, one hour ahead of UTC.
