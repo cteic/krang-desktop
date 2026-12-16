@@ -11,6 +11,7 @@ pub mod gemini;
 pub mod guard;
 pub mod handoff;
 pub mod harness;
+pub mod keycheck;
 pub mod leftover;
 pub mod local;
 pub mod note;
