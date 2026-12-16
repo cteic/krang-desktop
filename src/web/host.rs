@@ -15,7 +15,7 @@ use raw_window_handle::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{PageLoadEvent, Rect, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
 use super::local;
 
@@ -101,6 +101,15 @@ fn rect(bounds: Rectangle) -> Rect {
         )
         .into(),
     }
+}
+
+/// Whether a page locked to `origin` may go to `url`: only to its own
+/// origin, or to an empty page.
+pub fn within(origin: &str, url: &str) -> bool {
+    url == "about:blank"
+        || url
+            .strip_prefix(origin)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
 fn bridge_event(pane: u64, body: &str) -> Option<WebEvent> {
@@ -218,6 +227,44 @@ impl WebHost {
         Ok(())
     }
 
+    /// Builds a web view for a pane whose page may go nowhere but `origin`:
+    /// no other site, no new window, no download, no local file, and
+    /// nothing kept on disk. Its address is not reported to the app, since
+    /// it may hold a token.
+    pub fn create_locked(&mut self, pane: u64, url: &str, origin: &str) -> Result<(), String> {
+        let parent = self.parent.ok_or("the window is not ready")?;
+        let ipc = self.sender.clone();
+        let origin = origin.to_string();
+        let webview = WebViewBuilder::new()
+            .with_visible(false)
+            .with_bounds(rect(Rectangle::new(
+                iced::Point::ORIGIN,
+                iced::Size::new(1.0, 1.0),
+            )))
+            .with_incognito(true)
+            .with_initialization_script(BRIDGE)
+            .with_navigation_handler(move |to| within(&origin, &to))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_ipc_handler(move |request| {
+                if let Some(event) = bridge_event(pane, request.body()) {
+                    let _ = ipc.send(event);
+                }
+            })
+            .with_url(url)
+            .build_as_child(&parent)
+            .map_err(|error| error.to_string())?;
+        self.views.insert(
+            pane,
+            View {
+                webview,
+                bounds: None,
+                visible: false,
+            },
+        );
+        Ok(())
+    }
+
     pub fn close(&mut self, pane: u64) {
         self.views.remove(&pane);
     }
@@ -313,6 +360,30 @@ pub fn pump() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locked_page_stays_on_its_origin() {
+        let origin = "http://127.0.0.1:3611";
+        for url in [
+            "http://127.0.0.1:3611",
+            "http://127.0.0.1:3611/?token=abc",
+            "http://127.0.0.1:3611/sim/stream",
+            "about:blank",
+        ] {
+            assert!(within(origin, url), "{url}");
+        }
+        for url in [
+            "https://example.org/",
+            "http://127.0.0.1:36110/",
+            "http://127.0.0.1:3611.example.org/",
+            "http://localhost:3611/",
+            "localfile://localhost/etc/hosts",
+            "file:///etc/hosts",
+            "javascript:alert(1)",
+        ] {
+            assert!(!within(origin, url), "{url}");
+        }
+    }
 
     #[test]
     fn reads_bridge_messages() {
