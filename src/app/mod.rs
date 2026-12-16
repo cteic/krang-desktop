@@ -4207,6 +4207,7 @@ impl Pinned {
         match self {
             Pinned::Dashboard => Icon::Dashboard,
             Pinned::Usage => Icon::Chart,
+            Pinned::Calendar => Icon::Calendar,
             Pinned::Worklog => Icon::Clock,
             Pinned::Reviews => Icon::Review,
         }

@@ -120,7 +120,14 @@ impl Glance {
                     .map_or(0, ledger::Row::tokens),
                 elsewhere: elsewhere(*agent),
                 share: standing::share(*agent, &readings, now),
-                says: standing::of(*agent, &readings, &hits, now, *agent == Agent::Qwen).text,
+                says: standing::of(
+                    *agent,
+                    &readings,
+                    &hits,
+                    now,
+                    matches!(agent, Agent::Qwen | Agent::Local),
+                )
+                .text,
             })
             .collect();
         // Those with a figure first, the tightest at the top.
@@ -544,7 +551,19 @@ fn usage_panel(glance: &Glance) -> Element<'_, Message> {
         text(split).size(size::META).style(style::muted),
     ]
     .spacing(space::XS);
-    let lines = glance.lines.iter().map(|line| {
+    // An agent with no share and nothing used today is only named.
+    let (told, silent): (Vec<&Line>, Vec<&Line>) = glance
+        .lines
+        .iter()
+        .partition(|line| line.share.is_some() || line.tokens + line.elsewhere > 0);
+    let silent = (!silent.is_empty()).then(|| {
+        let names: Vec<&str> = silent.iter().map(|line| line.agent.label()).collect();
+        text(format!("Nothing today: {}.", names.join(", ")))
+            .size(size::META)
+            .style(style::muted)
+            .into()
+    });
+    let lines = told.into_iter().map(|line| {
         let tokens = match line.tokens + line.elsewhere {
             0 => String::new(),
             tokens => format!("{} today", short(tokens)),
@@ -596,6 +615,7 @@ fn usage_panel(glance: &Glance) -> Element<'_, Message> {
     .on_press(Message::Pinned(Pinned::Usage));
     let page = column![total]
         .push(column(lines).spacing(space::XXL))
+        .extend(silent)
         .push(more)
         .spacing(space::XXL);
     iced::widget::scrollable(page)
