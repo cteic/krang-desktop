@@ -525,6 +525,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sensitive_issue_never_goes_to_deepseek_even_beside_a_local_opencode() {
+        let issues = issues();
+        let local = r#"{"model":"ollama/m","enabled_providers":["ollama"],
+            "provider":{"ollama":{"options":{"baseURL":"http://127.0.0.1:11434/v1"}}}}"#;
+        let endpoints = crate::chat::harness::Endpoints {
+            opencode_config: Some(String::from(local)),
+            ..crate::chat::harness::Endpoints::default()
+        };
+        let here = |agent| crate::chat::harness::runs_here(agent, &endpoints);
+        let installed = [Agent::OpenCode, Agent::DeepSeek];
+        assert_eq!(
+            agents_where(&issues[1], &installed, here),
+            [Agent::OpenCode]
+        );
+        assert_eq!(agents_where(&issues[0], &installed, here), installed);
+    }
+
+    #[test]
     fn the_brief_names_the_issue_the_criteria_the_actor_and_the_owner_only_steps() {
         let issues = issues();
         let brief = brief(&issues[0], Agent::Codex);

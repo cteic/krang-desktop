@@ -78,6 +78,7 @@ pub fn key_var(agent: Agent) -> Option<&'static str> {
         Agent::Claude => Some("ANTHROPIC_API_KEY"),
         Agent::Codex => Some("CODEX_API_KEY"),
         Agent::Antigravity => Some("GEMINI_API_KEY"),
+        Agent::DeepSeek => Some("DEEPSEEK_API_KEY"),
         _ => None,
     }
 }
@@ -100,13 +101,22 @@ pub fn provider(agent: Agent) -> Option<Provider> {
         Agent::Claude => Some(Provider::Anthropic),
         Agent::Codex => Some(Provider::OpenAi),
         Agent::Antigravity => Some(Provider::Google),
+        Agent::DeepSeek => Some(Provider::DeepSeek),
         _ => None,
     }
+}
+
+/// Whether the agent can only run on a key: it has no login of its own.
+pub fn key_only(agent: Agent) -> bool {
+    agent == Agent::DeepSeek
 }
 
 /// One line on who is billed for an agent's turns.
 pub fn explain(agent: Agent, billing: Billing) -> &'static str {
     match (agent, billing) {
+        (Agent::DeepSeek, _) => {
+            "DeepSeek bills your API key for each token. Sends your chat to DeepSeek's servers, in China."
+        }
         (Agent::Qwen | Agent::OpenCode | Agent::Local, _) => {
             "Runs on your own models, so nobody bills these turns."
         }
@@ -214,7 +224,8 @@ pub fn pay_for(
     choice: Choice,
     load: impl FnOnce(Agent) -> Result<Option<Secret>, String>,
 ) -> Result<Pay, String> {
-    if local_only || choice.billing == Billing::Login || !offers_key(agent) {
+    let wanted = key_only(agent) || choice.billing == Billing::Key;
+    if local_only || !wanted || !offers_key(agent) {
         return Ok(Pay::default());
     }
     let missing = || {
@@ -374,6 +385,23 @@ mod tests {
         // Qwen Code runs on local models and has no key mode.
         let qwen = pay_for(Agent::Qwen, false, key_mode, saved).unwrap();
         assert!(qwen.key.is_none());
+        // DeepSeek has no login: it needs a key whatever is chosen, and a
+        // local-only chat still never gets one.
+        let deepseek = pay_for(Agent::DeepSeek, false, Choice::default(), saved).unwrap();
+        assert_eq!(deepseek.billing, Billing::Key);
+        let mut command = Command::new("/usr/bin/true");
+        deepseek.apply(Agent::DeepSeek, &mut command);
+        assert!(
+            changes(&command)
+                .contains(&(String::from("DEEPSEEK_API_KEY"), Some(String::from(KEY))))
+        );
+        assert!(
+            pay_for(Agent::DeepSeek, true, key_mode, saved)
+                .unwrap()
+                .key
+                .is_none()
+        );
+        assert!(pay_for(Agent::DeepSeek, false, Choice::default(), |_| Ok(None)).is_err());
     }
 
     #[test]
@@ -403,6 +431,7 @@ mod tests {
         }
         assert!(offers_key(Agent::Claude) && offers_key(Agent::Codex));
         assert!(!offers_key(Agent::Qwen) && !offers_key(Agent::OpenCode));
+        assert!(offers_key(Agent::DeepSeek) && key_only(Agent::DeepSeek));
         assert!(!offers_key(Agent::Gemini) && !offers_key(Agent::Local));
     }
 }

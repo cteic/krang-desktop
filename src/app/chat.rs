@@ -573,7 +573,12 @@ impl ChatPane {
             self.agent,
             runner::Launch {
                 args,
-                env: kd.map(|(_, env)| env).unwrap_or_default(),
+                env: kd
+                    .map(|(_, env)| env)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(self.agent.env(&request))
+                    .collect(),
                 stay: self.local_only.then(|| request.model.clone()),
                 pay: pay.clone(),
             },
