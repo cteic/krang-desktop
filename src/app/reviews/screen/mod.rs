@@ -17,8 +17,10 @@ use crate::review::repo::Repo;
 use crate::review::source::Reading;
 use crate::review::words::{fresh, line_prints};
 
+mod about;
 mod fetch;
 mod keys;
+mod list;
 mod paint;
 mod sheet;
 mod state;
