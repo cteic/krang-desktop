@@ -97,6 +97,11 @@ impl Search {
         })
     }
 
+    /// The search the panel is waiting on, and its number.
+    pub fn pending(&self) -> Option<(Request, u64)> {
+        Some((self.request().ok()?, self.latest.load(Ordering::Relaxed)))
+    }
+
     pub fn found(&self) -> Option<&Found> {
         match &self.state {
             State::Searching(found) | State::Done(found) => Some(found),

@@ -58,6 +58,8 @@
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
+//! `KRANG_SELFTEST_SHOW=search` keeps made-up chats and searches them,
+//! `search-none` finds nothing, and `search-open` opens the first result.
 //!
 //! `chat-scroll` opens a chat in a new tab, sends it messages until the
 //! transcript is taller than the pane, and prints how much of it is out of
@@ -770,6 +772,10 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             None => Task::none(),
         },
         Ok("permit") => permit(app, number),
+        // Search chats over made-up chats: results, none, or one opened.
+        Ok(show @ ("search" | "search-none" | "search-open")) => {
+            super::search_scene::scene(app, show)
+        }
         // Presses "Refresh allowance" in the first usage pane.
         // `usage-plans` scrolls the pane down to its subscriptions,
         // `usage-share` to its breakdowns and `usage-end` to its end.

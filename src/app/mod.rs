@@ -22,6 +22,7 @@ mod reviews;
 mod running;
 mod scroll;
 mod search;
+mod search_scene;
 mod search_view;
 pub mod selftest;
 mod sessions;
