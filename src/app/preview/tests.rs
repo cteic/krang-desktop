@@ -221,3 +221,23 @@ fn a_device_that_is_off_is_started_only_by_a_press() {
     let start = |sent: &Message| matches!(sent, Message::Preview(1, PreviewMessage::Start(_)));
     assert!(sent.iter().any(start));
 }
+
+#[test]
+fn a_pane_kept_to_one_platform_shows_its_first_running_device() {
+    let (mut pane, _) = PreviewPane::new(1, None);
+    pane.platform = Some(Platform::Android);
+    let found = Found {
+        devices: vec![
+            device(Platform::Ios, "A", Power::On),
+            device(Platform::Android, "B", Power::On),
+        ],
+        problems: Vec::new(),
+    };
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found.clone()));
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    assert_eq!(watching(&pane).as_deref(), Some("B"));
+    // The person may still choose the other one, and it stays.
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("A")));
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
+    assert_eq!(watching(&pane).as_deref(), Some("A"));
+}

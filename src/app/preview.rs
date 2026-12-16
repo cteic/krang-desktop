@@ -29,7 +29,7 @@ use crate::preview::project::{self, Metro, Project};
 use crate::preview::tools::Tools;
 use crate::preview::touch::{self, Act};
 use crate::preview::watch::{Seen, Watch};
-use crate::preview::{Device, Power};
+use crate::preview::{Device, Platform, Power};
 use crate::shell::layout::expand_home;
 
 use super::Message;
@@ -82,6 +82,8 @@ pub enum PreviewMessage {
 
 pub struct PreviewPane {
     pub directory: Option<String>,
+    /// Only devices of this platform. None for any.
+    pub platform: Option<Platform>,
     /// None until the first look is done.
     tools: Option<Tools>,
     found: Found,
@@ -150,6 +152,7 @@ impl PreviewPane {
     pub fn new(id: u64, directory: Option<String>) -> (Self, Task<Message>) {
         let pane = Self {
             directory,
+            platform: None,
             tools: None,
             found: Found::default(),
             looking: true,
@@ -262,7 +265,11 @@ impl PreviewPane {
                 .iter()
                 .any(|up| Some(&up.id) == self.watched.as_ref())
         {
-            self.show(running.first().map(|up| up.id.clone()));
+            let platform = self.platform;
+            let first = running
+                .iter()
+                .find(|up| platform.is_none_or(|only| up.platform == only));
+            self.show(first.map(|up| up.id.clone()));
         }
         self.follow_device(id)
     }

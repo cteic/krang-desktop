@@ -117,6 +117,9 @@ pub enum Message {
     Preview(u64, PreviewMessage),
     /// Go to the project's preview pane, or open one beside the pane in use.
     ShowPreview,
+    /// Open an iOS and an Android preview side by side.
+    PreviewBoth,
+    PreviewBothFound(crate::preview::tools::Tools),
     /// Open a conversation from the chat history, by its name there.
     Reopen(String),
     /// The window came to the front, or left it.
@@ -604,6 +607,7 @@ impl App {
             NewPane::Reviews => PaneKind::Reviews,
             NewPane::Preview => PaneKind::Preview {
                 directory: project.or_else(|| Some(directory?.to_string_lossy().into_owned())),
+                platform: None,
             },
             NewPane::Work => PaneKind::Work {
                 directory: project.clone(),
@@ -750,8 +754,14 @@ impl App {
                 task = load;
                 Body::Reviews(Box::new(pane))
             }
-            PaneKind::Preview { directory } => {
-                let (body, look) = self.new_preview(id, directory);
+            PaneKind::Preview {
+                directory,
+                platform,
+            } => {
+                let platform = platform
+                    .as_deref()
+                    .and_then(crate::preview::Platform::from_word);
+                let (body, look) = self.new_preview(id, directory, platform);
                 task = look;
                 body
             }
@@ -905,6 +915,7 @@ impl App {
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
+                platform: preview.platform.map(|platform| platform.word().to_string()),
             },
             Body::Work(work) => PaneKind::Work {
                 directory: work.directory.clone(),
@@ -2983,6 +2994,8 @@ impl App {
                 self.hold_command(call);
             }
             Message::ShowPreview => return self.show_preview(),
+            Message::PreviewBoth => return self.preview_both(),
+            Message::PreviewBothFound(tools) => return self.preview_both_found(&tools),
             Message::RunAnswer(answer) => return self.answer_command(answer),
             Message::Usage(id, message) => {
                 if let Some(Body::Usage(usage)) = self.panes.get_mut(&id).map(|pane| &mut pane.body)
@@ -3164,6 +3177,7 @@ impl App {
                     Some(Command::Show(pinned)) => self.update(Message::Pinned(pinned)),
                     Some(Command::OpenDocument) => self.open_documents(true),
                     Some(Command::RescuedEdits) => self.open_rescued(),
+                    Some(Command::PreviewBoth) => self.preview_both(),
                     None => self.focus_task(),
                 };
             }

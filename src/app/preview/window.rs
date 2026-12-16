@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use iced::{Subscription, Task};
 
 use crate::chat::{Agent, Mode, attach, leftover};
-use crate::preview::hub;
 use crate::preview::picture::{self, Picture};
+use crate::preview::tools::Tools;
 use crate::preview::watch;
+use crate::preview::{Platform, hub};
 use crate::shell::layout::{self, PaneKind, PaneSpec};
 
 use super::super::{App, Body, Message, NewPane};
@@ -68,6 +69,52 @@ impl App {
         Task::batch([self.focus_id(id), self.show_tab()])
     }
 
+    /// Looks for Xcode and the Android tools first, away from the window,
+    /// to know which of the two panes this Mac can have.
+    pub(in crate::app) fn preview_both(&mut self) -> Task<Message> {
+        Task::perform(Tools::find(), Message::PreviewBothFound)
+    }
+
+    /// An iOS preview, and an Android one beside it taking half its room.
+    /// A Mac with only one of the two gets that one, and a line saying why.
+    pub(in crate::app) fn preview_both_found(&mut self, tools: &Tools) -> Task<Message> {
+        let (ios, android) = (tools.xcrun.is_some(), tools.adb.is_some());
+        let platforms: Vec<Platform> = [(Platform::Ios, ios), (Platform::Android, android)]
+            .into_iter()
+            .filter_map(|(platform, here)| here.then_some(platform))
+            .collect();
+        let mut beside = self
+            .focused_id()
+            .or_else(|| self.tab().grid.iter().next().map(|(_, id)| *id));
+        let mut tasks = Vec::new();
+        for platform in platforms.iter().copied() {
+            let Some(next) = beside else { break };
+            let mut spec = self.new_pane_spec(NewPane::Preview);
+            if let PaneKind::Preview { platform: only, .. } = &mut spec.kind {
+                *only = Some(platform.word().to_string());
+            }
+            let id = self.next_id;
+            tasks.push(self.split_beside(next, spec, false, false));
+            beside = self.panes.contains_key(&id).then_some(id);
+        }
+        let missing = match (ios, android) {
+            (true, true) => None,
+            (true, false) => Some(
+                "Android is left out: this Mac has no adb from the Android SDK, so the iOS simulator is shown alone.",
+            ),
+            (false, true) => Some(
+                "iOS is left out: this Mac has no Xcode with simulators, so the Android emulator is shown alone.",
+            ),
+            (false, false) => Some(
+                "Neither is shown: this Mac has no Xcode with simulators and no adb from the Android SDK.",
+            ),
+        };
+        if let Some(why) = missing {
+            tasks.push(self.say(why.to_string()));
+        }
+        Task::batch(tasks)
+    }
+
     fn preview_pane(&mut self, id: u64) -> Option<&mut PreviewPane> {
         match self.panes.get_mut(&id).map(|pane| &mut pane.body) {
             Some(Body::Preview(preview)) => Some(preview),
@@ -85,6 +132,7 @@ impl App {
         &self,
         id: u64,
         directory: Option<String>,
+        platform: Option<Platform>,
     ) -> (Body, Task<Message>) {
         let open = |pane: &super::super::Pane| matches!(pane.body, Body::Preview(_));
         if !self.panes.values().any(open) {
@@ -92,6 +140,7 @@ impl App {
         }
         let (mut pane, task) = PreviewPane::new(id, directory);
         pane.state_dir = Some(self.preview_dir());
+        pane.platform = platform;
         (Body::Preview(Box::new(pane)), task)
     }
 

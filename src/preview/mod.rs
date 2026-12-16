@@ -19,6 +19,22 @@ pub enum Platform {
     Android,
 }
 
+impl Platform {
+    /// How a saved layout names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ios => "ios",
+            Self::Android => "android",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        [Self::Ios, Self::Android]
+            .into_iter()
+            .find(|platform| platform.word() == word)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Power {
     On,
