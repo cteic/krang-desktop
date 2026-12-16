@@ -3549,36 +3549,13 @@ impl App {
             Subscription::run_with(self.web_feed.clone(), feed::stream).map(Message::WebEvent),
             Subscription::run_with(self.tool_feed.clone(), feed::stream).map(Message::Tool),
             iced::event::listen_with(|event, status, _window| match event {
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(keyboard::key::Named::ArrowUp),
-                    ..
-                }) => Some(Message::Step(-1)),
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(keyboard::key::Named::ArrowDown),
-                    ..
-                }) => Some(Message::Step(1)),
-                // The keys that move through a list, when no field took
-                // them and no modifier makes them a shortcut.
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(named),
-                    modifiers,
-                    ..
-                }) if status == iced::event::Status::Ignored
-                    && modifiers.is_empty()
-                    && shortcuts::nav(named).is_some() =>
-                {
-                    shortcuts::nav(named).map(Message::Nav)
-                }
-                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    shortcuts::action(&key, modifiers).map(Message::Shortcut)
-                }
                 iced::Event::Window(iced::window::Event::Focused) => {
                     Some(Message::WindowFocus(true))
                 }
                 iced::Event::Window(iced::window::Event::Unfocused) => {
                     Some(Message::WindowFocus(false))
                 }
-                _ => None,
+                event => key_message(&event, status),
             }),
             window::close_requests().map(Message::CloseRequested),
             window::resize_events().map(|(_, size)| Message::Resized(size)),
@@ -3592,28 +3569,14 @@ impl App {
         subscriptions.extend(self.review_keys());
         if self.rail_state.held {
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
-                use iced::mouse::{Button, Event};
-                use rail::RailMessage;
-                Some(Message::Rail(match event {
-                    iced::Event::Mouse(Event::CursorMoved { position }) => {
-                        RailMessage::To(position.x)
-                    }
-                    iced::Event::Mouse(Event::ButtonReleased(Button::Left)) => RailMessage::Drop,
-                    _ => return None,
-                }))
+                rail::held_message(&event)
             }));
         }
         if self.tab_drag.is_some() {
             // The pointer may come up anywhere, so the window listens for
             // it, and only while a tab is held.
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
-                matches!(
-                    event,
-                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                        iced::mouse::Button::Left
-                    ))
-                )
-                .then_some(Message::TabReleased)
+                is_release(&event).then_some(Message::TabReleased)
             }));
         }
         if cfg!(target_os = "linux") && !self.web.is_empty() {
@@ -4198,6 +4161,35 @@ impl App {
         }
         layers.into()
     }
+}
+
+/// What a key means to the window, whichever pane has the keyboard.
+fn key_message(event: &iced::Event, status: iced::event::Status) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
+    };
+    match key {
+        keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(Message::Step(-1)),
+        keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(Message::Step(1)),
+        // The keys that move through a list, when no field took
+        // them and no modifier makes them a shortcut.
+        keyboard::Key::Named(named)
+            if status == iced::event::Status::Ignored
+                && modifiers.is_empty()
+                && shortcuts::nav(*named).is_some() =>
+        {
+            shortcuts::nav(*named).map(Message::Nav)
+        }
+        key => shortcuts::action(key, *modifiers).map(Message::Shortcut),
+    }
+}
+
+fn is_release(event: &iced::Event) -> bool {
+    use iced::mouse::{Button, Event};
+    matches!(
+        event,
+        iced::Event::Mouse(Event::ButtonReleased(Button::Left))
+    )
 }
 
 fn leaf_panes(node: &pane_grid::Node) -> Vec<pane_grid::Pane> {
