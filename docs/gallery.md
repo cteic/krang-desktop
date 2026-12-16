@@ -1,6 +1,6 @@
 # Gallery
 
-Fourteen recordings of the app, each made again by one command:
+Fifteen recordings of the app, each made again by one command:
 `scripts/record-demos.sh`.
 
 The projects, issues, calendars and figures are made up. The agents, the
@@ -92,3 +92,9 @@ A running emulator. Taps go to the device, and its screen can be attached to a q
 Krang, Midnight, Graphite and Clay, dark and light.
 
 ![The settings panel going through four themes, in dark and then in light](images/demos/themes.gif)
+
+## Search chats
+
+Two words typed, the results with the words marked, and the chat opened at the match. Up and Down move between the matches in it.
+
+![Search chats finds the chats that say blank date, opens one at the message, then steps between its matches](images/demos/search.gif)

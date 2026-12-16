@@ -1,0 +1,23 @@
+# Old chats found by what was said, and one opened at the words.
+cut
+await "Search chats"
+point @760,560
+wait 600
+roll
+wait 700
+key cmd+y
+wait 500
+type blank date
+wait 1400
+key down
+wait 600
+key up
+wait 500
+key enter
+wait 1600
+key up
+wait 900
+key down
+wait 900
+key escape
+wait 900
