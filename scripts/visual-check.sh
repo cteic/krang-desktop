@@ -174,4 +174,15 @@ scene preview-android - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_FAKE_DEVICES=android
 scene preview-none - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_FAKE_DEVICES=none
 # The picture goes into a chat that is typed and not sent.
 scene preview-ask - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=preview-ask KRANG_FAKE_DEVICES=android
+# Touch on a simulator, with stand-ins for npm, Node.js and the hub. The
+# hub's page is a system web view, which the app's own pictures leave out,
+# so these show the question, the start and a failure.
+hub="KRANG_NPM_BIN=$PWD/scripts/fake-npm KRANG_NODE_BIN=$PWD/scripts/fake-node"
+scene preview-control-ask - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=preview-control $hub
+for theme in dark light; do
+  folder="$work/state-preview-control-starting-$theme/device-hub"
+  mkdir -p "$folder" && (cd "$folder" && "$OLDPWD/scripts/fake-npm" install --ignore-scripts --save-exact expo-device-hub@0.28.0 >/dev/null && echo late > fake-mode)
+done
+scene preview-control-starting - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=preview-control $hub
+scene preview-control-no-node - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=preview-control KRANG_NODE_BIN=/nonexistent/node
 exit $failed

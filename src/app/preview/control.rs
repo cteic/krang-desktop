@@ -93,6 +93,11 @@ impl PreviewPane {
         }
     }
 
+    /// Where touch is: off, asking, starting, on or why not.
+    pub fn control(&self) -> &Control {
+        &self.control
+    }
+
     /// The hub's process group, from the moment it has one until it is
     /// stopped. The window notes it for the next start.
     pub fn hub_group(&self) -> Option<i32> {

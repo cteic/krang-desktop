@@ -224,3 +224,69 @@ fn the_token_is_in_no_text_the_pane_gives_out() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// The real window state with a preview pane, in a state folder of its own.
+#[test]
+fn the_window_keeps_no_token_and_closing_the_pane_stops_the_hub() {
+    use crate::app::{App, Body, Options};
+    let state = std::env::temp_dir().join(format!("krang-control-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    let layout = state.join("preview.toml");
+    let source = "title = \"demo-app\"\n[[panes]]\nid = \"phone\"\ntype = \"preview\"\n";
+    std::fs::write(&layout, source).unwrap();
+    let (mut app, _unrun) = App::boot(Options {
+        layouts: vec![layout],
+        fresh: true,
+        state_dir: Some(state.clone()),
+        ..Options::default()
+    });
+    app.persist = false;
+    let preview = |pane: &crate::app::Pane| matches!(pane.body, Body::Preview(_));
+    let id = app
+        .panes
+        .iter()
+        .find_map(|(id, pane)| preview(pane).then_some(*id))
+        .unwrap();
+    let (mut child, group) = sleeper();
+    let send = |app: &mut App, message| {
+        let _ = app.preview(id, message);
+    };
+    send(&mut app, found(vec![simulator("A", Power::On)]));
+    let control = |message| PreviewMessage::Control(message);
+    send(
+        &mut app,
+        control(ControlMessage::Checked(setup(), Ok(true))),
+    );
+    let start = match &app.panes[&id].body {
+        Body::Preview(preview) => preview.start,
+        _ => 0,
+    };
+    send(&mut app, control(ControlMessage::Spawned(start, group)));
+    let hubs = std::fs::read_to_string(state.join("running-hubs.json")).unwrap_or_default();
+    assert!(
+        hubs.contains(&group.to_string()),
+        "noted for the next start"
+    );
+    let hub = Hub::made_up(group, 3611, TOKEN);
+    send(&mut app, control(ControlMessage::Started(start, Ok(hub))));
+    let shown = |app: &App| match &app.panes[&id].body {
+        Body::Preview(preview) => preview.hub().is_some(),
+        _ => false,
+    };
+    assert!(shown(&app));
+
+    let saved = serde_json::to_string(&app.workspace()).unwrap();
+    let listed = serde_json::to_string(&app.panes_info()).unwrap();
+    for text in [saved, listed, app.pane_title(id).unwrap_or_default()] {
+        assert!(!text.contains(TOKEN) && !text.contains(":3611"), "{text}");
+    }
+
+    app.drop_pane(id);
+    assert!(ended(&mut child), "closing the pane stopped the hub");
+    assert!(!state.join("running-hubs.json").exists());
+    if let Some(tool) = &app.tool {
+        tool.close();
+    }
+    let _ = std::fs::remove_dir_all(state);
+}

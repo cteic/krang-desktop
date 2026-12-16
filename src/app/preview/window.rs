@@ -207,6 +207,16 @@ impl App {
         }
     }
 
+    /// Stops every preview pane's hub, as quitting does.
+    pub(in crate::app) fn stop_hubs(&mut self) {
+        for pane in self.panes.values_mut() {
+            if let Body::Preview(preview) = &mut pane.body {
+                preview.stop_hub();
+            }
+        }
+        self.note_hubs();
+    }
+
     /// Stops a closing pane's hub and takes its page away. The hub gets
     /// its minute to end in a process of its own: nothing waits here.
     pub(in crate::app) fn close_preview(&mut self, id: u64, preview: &mut PreviewPane) {

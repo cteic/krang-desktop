@@ -21,12 +21,19 @@ pub fn args() -> Vec<String> {
 }
 
 /// What the person is told before they press Install.
-pub fn question(setup: &Setup) -> String {
+pub fn question() -> String {
     format!(
-        "Installs {PACKAGE} {VERSION}, {SIZE}, from {} with npm, into {}. Its install scripts are not run. Nothing else on this Mac changes.",
-        REGISTRY.trim_end_matches('/'),
-        setup.folder.display(),
+        "Installs {PACKAGE} {VERSION}, {SIZE}, from {} with npm, into device-hub in this app's state folder. Its install scripts are not run. Nothing else on this Mac changes.",
+        REGISTRY
+            .trim_start_matches("https://")
+            .trim_end_matches('/'),
     )
+}
+
+/// The folder it goes in, when it is inside the home folder, written with
+/// `~`. Elsewhere, such as a test's made-up folder, it is not shown.
+pub fn folder_shown(setup: &Setup) -> Option<String> {
+    Some(crate::style::tilde(&setup.folder)).filter(|shown| shown.starts_with('~'))
 }
 
 /// Words npm uses when it could not reach the registry.
@@ -139,14 +146,18 @@ mod tests {
                 "expo-device-hub@0.28.0"
             ]
         );
-        let asked = question(&setup(Path::new("/demo/state/device-hub")));
-        for said in [
-            "0.28.0",
-            "80 MB",
-            "registry.npmjs.org",
-            "/demo/state/device-hub",
-        ] {
+        let asked = question();
+        for said in ["0.28.0", "80 MB", "from registry.npmjs.org", "device-hub"] {
             assert!(asked.contains(said), "{asked}");
+        }
+        let elsewhere = setup(Path::new("/demo/state/device-hub"));
+        assert_eq!(folder_shown(&elsewhere), None);
+        if let Some(home) = dirs::home_dir() {
+            let inside = setup(&home.join("Library/demo/device-hub"));
+            assert_eq!(
+                folder_shown(&inside).as_deref(),
+                Some("~/Library/demo/device-hub")
+            );
         }
     }
 

@@ -294,7 +294,8 @@ impl PreviewPane {
             Control::Checking => section.push(quiet("Looking for Node.js")),
             Control::Asking(setup) => section
                 .push(text("Install Expo Device Hub?").size(size::LABEL))
-                .push(quiet(crate::preview::hub::install::question(setup)))
+                .push(quiet(crate::preview::hub::install::question()))
+                .extend(crate::preview::hub::install::folder_shown(setup).map(|folder| quiet(folder).into()))
                 .push(
                     row![
                         press("Install", control(ControlMessage::Install)),
