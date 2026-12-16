@@ -22,6 +22,7 @@ mod fetch;
 mod keys;
 mod list;
 mod paint;
+mod posting;
 mod rows;
 mod sheet;
 mod state;
