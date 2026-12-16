@@ -35,6 +35,13 @@ pub struct Rail {
 }
 
 impl App {
+    /// Takes up what another part of the app wrote to the file since.
+    pub(super) fn reread_choices(&mut self) {
+        if let Some(dir) = self.state_dir.as_deref().filter(|_| self.persist) {
+            self.prefs = prefs::Prefs::load(dir);
+        }
+    }
+
     /// Changes a preference, here and in the file.
     pub(super) fn choose(&mut self, edit: impl Fn(&mut prefs::Prefs)) {
         edit(&mut self.prefs);

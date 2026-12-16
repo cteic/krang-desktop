@@ -11,7 +11,7 @@ use crate::chat::Agent;
 use crate::chat::state::{self, State};
 use crate::shell::ledger::{self, Summary};
 use crate::shell::projects as registry;
-use crate::shell::spend::{Clock, history, standing};
+use crate::shell::spend::{Clock, Span, history, outside, standing};
 use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::{self, ProjectMessage};
@@ -58,7 +58,9 @@ pub struct Bar {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     agent: Agent,
+    /// Tokens today in this app, and in the other apps on this Mac.
     tokens: u64,
+    elsewhere: u64,
     share: Option<standing::Share>,
     says: String,
 }
@@ -67,19 +69,46 @@ pub struct Line {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Glance {
     today: u64,
-    turns: u64,
+    elsewhere: u64,
     lines: Vec<Line>,
 }
 
 impl Glance {
-    fn read(dir: &std::path::Path, agents: &[Agent], now: u64, clock: Clock) -> Self {
+    /// Reads this app's own files and, when the person lets it, the token
+    /// counts in other apps' records.
+    fn read(
+        dir: &std::path::Path,
+        home: Option<PathBuf>,
+        agents: &[Agent],
+        now: u64,
+        clock: Clock,
+    ) -> Self {
+        let outside = home.map(|home| outside::read(&home, dir, clock));
+        let others = outside
+            .as_ref()
+            .map(|outside| outside.by_app(Span::Today, clock))
+            .unwrap_or_default();
+        let elsewhere = |agent: Agent| -> u64 {
+            let of = others.iter().filter(|used| used.app.agent() == agent);
+            of.map(outside::Used::fresh).sum()
+        };
         let entries = ledger::read(dir);
         let today: Vec<ledger::Entry> = entries
             .into_iter()
             .filter(|entry| clock.day(entry.at) == clock.today())
             .collect();
         let used = Summary::of(&today, ledger::Window::All, now);
-        let (readings, hits) = (history::read(dir), history::read_hits(dir));
+        let (mut readings, hits) = (history::read(dir), history::read_hits(dir));
+        // Codex writes its allowance in its records and nowhere else. It is
+        // kept with the others, so a chat and the planner see it too.
+        if let Some(limits) = outside.and_then(|outside| outside.limits)
+            && history::latest(&readings, limits.agent).is_none_or(|kept| kept.at < limits.at)
+        {
+            if let Err(error) = history::append(dir, &limits) {
+                eprintln!("krang-desktop: could not keep the Codex allowance: {error}");
+            }
+            readings.push(limits);
+        }
         let mut lines: Vec<Line> = agents
             .iter()
             .map(|agent| Line {
@@ -89,6 +118,7 @@ impl Glance {
                     .iter()
                     .find(|row| row.agent == *agent)
                     .map_or(0, ledger::Row::tokens),
+                elsewhere: elsewhere(*agent),
                 share: standing::share(*agent, &readings, now),
                 says: standing::of(*agent, &readings, &hits, now, *agent == Agent::Qwen).text,
             })
@@ -98,7 +128,7 @@ impl Glance {
         lines.sort_by(|a, b| tight(b).total_cmp(&tight(a)));
         Self {
             today: used.tokens(),
-            turns: used.rows.iter().map(|row| row.turns).sum(),
+            elsewhere: others.iter().map(outside::Used::fresh).sum(),
             lines,
         }
     }
@@ -115,7 +145,10 @@ impl Glance {
                 format!("{:.0}%", share.used * 100.0),
                 format!("of {}", agent.label()),
             ),
-            None => (short(self.today), String::from("tokens today")),
+            None => (
+                short(self.today + self.elsewhere),
+                String::from("tokens today"),
+            ),
         }
     }
 }
@@ -217,9 +250,10 @@ impl App {
             return Task::none();
         };
         let agents = self.available.clone();
+        let home = std::env::home_dir().filter(|_| self.prefs.outside_usage);
         let (now, clock) = (super::usage::now(), super::usage::clock());
         Task::perform(
-            async move { Box::new(Glance::read(&dir, &agents, now, clock)) },
+            async move { Box::new(Glance::read(&dir, home, &agents, now, clock)) },
             |glance| Message::Bar(BarMessage::Glance(glance)),
         )
     }
@@ -236,6 +270,7 @@ impl App {
             BarMessage::Toggle(drawer) => {
                 let open = self.bar.drawer != Some(drawer);
                 self.bar.drawer = open.then_some(drawer);
+                self.reread_choices();
                 self.sync_web();
                 if open && drawer == Drawer::Usage {
                     return self.read_glance();
@@ -245,7 +280,10 @@ impl App {
                 self.bar.drawer = None;
                 self.sync_web();
             }
-            BarMessage::Look => return self.read_glance(),
+            BarMessage::Look => {
+                self.reread_choices();
+                return self.read_glance();
+            }
             BarMessage::Glance(glance) => self.bar.glance = *glance,
             BarMessage::Close(path) => return self.close_project(path),
             BarMessage::Move => {
@@ -489,24 +527,25 @@ impl App {
 }
 
 fn usage_panel(glance: &Glance) -> Element<'_, Message> {
-    let turns = match glance.turns {
-        1 => String::from("1 turn in this app today"),
-        turns => format!("{turns} turns in this app today"),
-    };
+    let split = format!(
+        "Today: {} in this app, {} in other apps",
+        short(glance.today),
+        short(glance.elsewhere)
+    );
     let total = column![
         row![
-            text(short(glance.today))
+            text(short(glance.today + glance.elsewhere))
                 .size(size::FIGURE)
                 .font(style::ui_strong()),
             text("tokens").size(size::HEADING).style(style::muted),
         ]
         .spacing(space::S)
         .align_y(Alignment::End),
-        text(turns).size(size::META).style(style::muted),
+        text(split).size(size::META).style(style::muted),
     ]
     .spacing(space::XS);
     let lines = glance.lines.iter().map(|line| {
-        let tokens = match line.tokens {
+        let tokens = match line.tokens + line.elsewhere {
             0 => String::new(),
             tokens => format!("{} today", short(tokens)),
         };
@@ -581,12 +620,13 @@ mod tests {
         let line = |agent, share| Line {
             agent,
             tokens: 0,
+            elsewhere: 0,
             share,
             says: String::new(),
         };
         let mut glance = Glance {
             today: 12_640,
-            turns: 2,
+            elsewhere: 0,
             lines: vec![line(Agent::Codex, None)],
         };
         // No figure from any CLI: the bar does not make one up.

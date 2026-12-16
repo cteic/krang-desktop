@@ -234,6 +234,7 @@ pub fn of(agent: Agent, readings: &[Reading], hits: &[Hit], now: u64, local: boo
         let text = match agent {
             Agent::Claude => "No reading yet. Claude Code prints its limits with each reply.",
             Agent::Antigravity => "No reading yet.",
+            Agent::Codex => "No reading yet. Codex writes its limits in its own records.",
             _ => "Its CLI prints no allowance. Only a refused turn shows a limit.",
         };
         return Standing {

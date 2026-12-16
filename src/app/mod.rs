@@ -1035,7 +1035,10 @@ impl App {
                 let tell = |id| Message::Dashboard(id, DashboardMessage::Sensitive(show));
                 return Task::batch(open.into_iter().map(|id| Task::done(tell(id))));
             }
-            Set::Outside(count) => self.choose(|prefs| prefs.outside_usage = count),
+            Set::Outside(count) => {
+                self.choose(|prefs| prefs.outside_usage = count);
+                return self.read_glance();
+            }
             Set::MenuBar(on) => self.choose(|prefs| prefs.menu_bar = on),
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
