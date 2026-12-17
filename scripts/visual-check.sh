@@ -109,7 +109,16 @@ scene review-split - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]dn" KRANG_WINDOW_SIZE
 scene review-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]f" KRANG_WINDOW_SIZE=820x700 $reviews
 scene review-since - 4 KRANG_SELFTEST_PROMPTS=' ' "${read}S]s" $reviews
 scene review-note - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTnc" $reviews
+scene review-note-kind - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncK" $reviews
 scene review-post - 5 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTwL" $reviews
+# The PR feedback tab, over made-up notes posted before, in
+# scripts/fake-feedback.jsonl. It asks the stand-in for
+# GitHub what became of them.
+for theme in dark light; do
+  mkdir -p "$work/state-reviews-feedback-$theme"
+  cp scripts/fake-feedback.jsonl "$work/state-reviews-feedback-$theme/pr-feedback.jsonl"
+done
+scene reviews-feedback - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-feedback $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
