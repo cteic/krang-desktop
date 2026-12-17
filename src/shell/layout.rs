@@ -91,6 +91,11 @@ pub enum PaneKind {
     Plugins,
     /// One prompt to several agents, and eval sets.
     Compare,
+    /// A project's worktrees, and a way to remove the finished ones.
+    Worktrees {
+        #[serde(default)]
+        directory: Option<String>,
+    },
     /// A running simulator or emulator, for the app in this folder.
     Preview {
         #[serde(default)]
@@ -218,6 +223,9 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
         "reviews" => PaneKind::Reviews,
         "plugins" => PaneKind::Plugins,
         "compare" => PaneKind::Compare,
+        "worktrees" => PaneKind::Worktrees {
+            directory: text(table, "directory"),
+        },
         "preview" => PaneKind::Preview {
             directory: text(table, "directory"),
             platform: text(table, "platform"),
@@ -437,6 +445,10 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         PaneKind::Reviews => set("type", Some("reviews")),
         PaneKind::Plugins => set("type", Some("plugins")),
         PaneKind::Compare => set("type", Some("compare")),
+        PaneKind::Worktrees { directory } => {
+            set("type", Some("worktrees"));
+            set("directory", directory.as_deref());
+        }
         PaneKind::Dashboard => set("type", Some("dashboard")),
         PaneKind::Preview {
             directory,

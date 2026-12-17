@@ -299,6 +299,13 @@ impl WorkPane {
                     )),
             )
             .push(Space::new().width(Length::Fill))
+            .extend(self.directory.is_some().then(|| {
+                button(label("Worktrees").style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::quiet)
+                    .on_press(Message::ShowWorktrees(Some(id)))
+                    .into()
+            }))
             .push(
                 button(label("Refresh").style(style::inherit))
                     .padding(Padding::from([space::XXS, space::L]))
