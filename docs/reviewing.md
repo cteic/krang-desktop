@@ -74,8 +74,8 @@ branch's worktree when there is one.
 
 ## Posting to GitHub
 
-This is the only thing in the app that writes to GitHub. It posts one
-review on one pull request, and it takes two presses.
+It posts one review on one pull request, and it takes two presses. The
+other things that write to GitHub are in [reviews.md](reviews.md).
 
 1. Write the words and choose Comment, Approve or Request changes. Press
    **Show what will be posted**. The app asks GitHub who you are and how
