@@ -112,12 +112,17 @@ JSON
 done
 
 # The rail, with as many tabs as a working day leaves: each side of its
-# switch, and the settings.
-for scene in project home settings glance; do
-  case $scene in home) active=8 ;; *) active=1 ;; esac
+# switch, and the settings. rail-chat and rail-code set the Chat and Code
+# switch, each with a chat with no folder on show.
+for scene in project home settings glance rail-chat rail-code; do
+  case $scene in home|rail-code) active=8 ;; rail-chat) active=9 ;; *) active=1 ;; esac
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
+    case $scene in
+      rail-chat) echo '{"side":"chat"}' > "$state/preferences.json" ;;
+      rail-code) echo '{"side":"code"}' > "$state/preferences.json" ;;
+    esac
     api="$HOME/src/demo-api" tides="$HOME/src/tide-times"
     cat > "$state/workspace.json" <<JSON
 {"version":1,"active":$active,"tabs":[

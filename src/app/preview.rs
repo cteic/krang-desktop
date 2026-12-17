@@ -51,8 +51,8 @@ pub enum PreviewMessage {
     Project(Option<(Project, Metro)>),
     /// Show this device.
     Watch(String),
-    /// Show the devices that are off, or the picture again.
-    More,
+    /// Show this platform's devices only.
+    Platform(Platform),
     Start(Device),
     Started(Result<(), String>),
     /// From the device with this id.
@@ -88,7 +88,8 @@ pub struct PreviewPane {
     tools: Option<Tools>,
     found: Found,
     looking: bool,
-    /// The device on show, by its id.
+    /// The device chosen, by its id. It may be off: then the pane offers
+    /// to start it.
     watched: Option<String>,
     picture: Option<Picture>,
     /// Why the live picture stopped.
@@ -96,8 +97,6 @@ pub struct PreviewPane {
     turn: u32,
     tall: u32,
     poke: Arc<Notify>,
-    /// The person asked for the devices that are off.
-    more: bool,
     /// The device being started, and how many more times to look for it.
     starting: Option<(Device, u32)>,
     project: Option<(Project, Metro)>,
@@ -162,7 +161,6 @@ impl PreviewPane {
             turn: 0,
             tall: 0,
             poke: Arc::default(),
-            more: false,
             starting: None,
             project: None,
             typing: String::new(),
@@ -210,7 +208,7 @@ impl PreviewPane {
     pub fn watch(&self, pane: u64, front: bool, state_dir: &Path) -> Option<Watch> {
         let device = self.device().filter(|device| device.power == Power::On)?;
         // The hub's page shows the device meanwhile.
-        if self.lost.is_some() || self.tall == 0 || self.more || self.hub().is_some() {
+        if self.lost.is_some() || self.tall == 0 || self.hub().is_some() {
             return None;
         }
         Some(Watch {
@@ -248,7 +246,6 @@ impl PreviewPane {
                 .iter()
                 .find(|up| up.platform == device.platform && up.name == device.name);
             if let Some(up) = up {
-                self.more = false;
                 self.show(Some(up.id.clone()));
             } else if looks > 0 {
                 self.starting = Some((device, looks - 1));
@@ -260,18 +257,50 @@ impl PreviewPane {
                 self.problem = Some(format!("{} did not come up", device.name));
             }
         }
-        if !self.holds_device()
-            && !running
-                .iter()
-                .any(|up| Some(&up.id) == self.watched.as_ref())
-        {
-            let platform = self.platform;
-            let first = running
-                .iter()
-                .find(|up| platform.is_none_or(|only| up.platform == only));
-            self.show(first.map(|up| up.id.clone()));
+        if !self.holds_device() {
+            let platform = self.shown_platform();
+            let kept = self
+                .device()
+                .filter(|device| device.platform == platform)
+                .cloned();
+            let next = match kept {
+                // One that was off may have been started elsewhere: an
+                // emulator then has a new id.
+                Some(device) if device.power == Power::Off => running
+                    .iter()
+                    .find(|up| up.platform == device.platform && up.name == device.name)
+                    .map_or(Some(device.id), |up| Some(up.id.clone())),
+                Some(device) => Some(device.id),
+                None => self.first(platform),
+            };
+            self.show(next);
+            if self
+                .device()
+                .is_none_or(|device| device.power == Power::Off)
+            {
+                self.picture = None;
+            }
         }
         self.follow_device(id)
+    }
+
+    /// The platform whose devices the pane lists: the one chosen, else the
+    /// one of the device on show, else the first that runs.
+    fn shown_platform(&self) -> Platform {
+        self.platform
+            .or_else(|| self.device().map(|device| device.platform))
+            .or_else(|| self.found.devices.first().map(|device| device.platform))
+            .unwrap_or(Platform::Ios)
+    }
+
+    /// The first running device of this platform, else its first one.
+    fn first(&self, platform: Platform) -> Option<String> {
+        let of = |device: &&Device| device.platform == platform;
+        let mut devices = self.found.devices.iter().filter(of);
+        let running = devices.clone().find(|device| device.power == Power::On);
+        running
+            .or_else(|| devices.next())
+            .map(|device| device.id.clone())
     }
 
     /// Sends the next waiting touch, one at a time and in order.
@@ -309,10 +338,19 @@ impl PreviewPane {
             }
             PreviewMessage::Project(read) => self.project = read,
             PreviewMessage::Watch(device) => {
-                self.more = false;
+                let chosen = self.found.devices.iter().find(|found| found.id == device);
+                if let Some(chosen) = chosen {
+                    self.platform = Some(chosen.platform);
+                }
                 self.show(Some(device));
             }
-            PreviewMessage::More => self.more = !self.more,
+            PreviewMessage::Platform(platform) => {
+                self.platform = Some(platform);
+                if self.device().map(|device| device.platform) != Some(platform) {
+                    let first = self.first(platform);
+                    self.show(first);
+                }
+            }
             PreviewMessage::Start(device) => {
                 let Some(tools) = self.tools.clone() else {
                     return Task::none();

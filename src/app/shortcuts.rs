@@ -32,6 +32,8 @@ pub enum Action {
     VaultSearch,
     /// Search every chat in the history by what was said.
     SearchChats,
+    /// The rail's switch, to the side not shown: Chat or Code.
+    SwitchSide,
     Find,
     Save,
     TogglePreview,
@@ -76,6 +78,7 @@ pub fn action(key: &Key, modifiers: Modifiers) -> Option<Action> {
             ("j", true) => Action::Sessions,
             ("f", true) => Action::VaultSearch,
             ("y", false) => Action::SearchChats,
+            ("m", true) => Action::SwitchSide,
             ("f", false) => Action::Find,
             ("s", false) => Action::Save,
             ("e", false) => Action::TogglePreview,
@@ -150,6 +153,8 @@ mod tests {
         assert_eq!(press("j", cmd), Some(Action::UrgentChat));
         assert_eq!(press("J", cmd_shift), Some(Action::Sessions));
         assert_eq!(press("y", cmd), Some(Action::SearchChats));
+        assert_eq!(press("M", cmd_shift), Some(Action::SwitchSide));
+        assert_eq!(press("m", cmd), None);
     }
 
     #[test]

@@ -92,20 +92,66 @@ fn a_started_device_is_shown_once_it_is_up() {
 }
 
 #[test]
-fn another_can_be_started_while_one_runs_and_the_picture_waits() {
+fn choosing_a_device_that_is_off_offers_to_start_it_and_the_picture_waits() {
     let mut pane = pane(vec![
         device(Platform::Ios, "A", Power::On),
-        device(Platform::Android, "B", Power::Off),
+        device(Platform::Ios, "B", Power::Off),
     ]);
     let _ = pane.update(1, PreviewMessage::Height(400.0));
-    let _ = pane.update(1, PreviewMessage::More);
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("B")));
     assert_eq!(watching(&pane), None);
     let mut ui = iced_test::simulator(pane.view(1, &[]));
-    assert!(ui.find("B name").is_ok() && ui.find("A name").is_err());
-    assert!(ui.click("Back to the picture").is_ok());
+    assert!(ui.find("B name is off").is_ok());
     drop(ui);
-    let _ = pane.update(1, PreviewMessage::More);
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("A")));
     assert_eq!(watching(&pane).as_deref(), Some("A"));
+}
+
+#[test]
+fn the_switch_lists_one_platform_and_shows_its_first_running_device() {
+    let mut pane = pane(vec![
+        device(Platform::Ios, "A", Power::On),
+        device(Platform::Android, "emulator-1", Power::On),
+        device(Platform::Android, "Off_Phone", Power::Off),
+    ]);
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    assert_eq!(watching(&pane).as_deref(), Some("A"));
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
+    assert!(ui.click("Android").is_ok());
+    let sent: Vec<Message> = ui.into_messages().collect();
+    assert!(sent.iter().any(|sent| matches!(
+        sent,
+        Message::Preview(1, PreviewMessage::Platform(Platform::Android))
+    )));
+    let _ = pane.update(1, PreviewMessage::Platform(Platform::Android));
+    assert_eq!(watching(&pane).as_deref(), Some("emulator-1"));
+    // A new look keeps to the platform chosen.
+    let found = pane.found.clone();
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
+    assert_eq!(watching(&pane).as_deref(), Some("emulator-1"));
+}
+
+#[test]
+fn a_platform_with_no_device_says_where_to_get_one() {
+    let mut pane = pane(vec![device(Platform::Ios, "A", Power::On)]);
+    let _ = pane.update(1, PreviewMessage::Platform(Platform::Android));
+    assert_eq!(watching(&pane), None);
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
+    assert!(ui.find("No Android emulator was found").is_ok());
+}
+
+#[test]
+fn an_emulator_started_elsewhere_replaces_its_off_entry() {
+    let mut pane = pane(vec![device(Platform::Android, "Phone", Power::Off)]);
+    assert_eq!(pane.watched.as_deref(), Some("Phone"));
+    let mut up = device(Platform::Android, "emulator-5", Power::On);
+    up.name = String::from("Phone name");
+    let found = Found {
+        devices: vec![up],
+        problems: Vec::new(),
+    };
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
+    assert_eq!(pane.watched.as_deref(), Some("emulator-5"));
 }
 
 #[test]
@@ -215,7 +261,7 @@ fn a_simulator_says_it_takes_no_touches_and_an_emulator_has_keys() {
 fn a_device_that_is_off_is_started_only_by_a_press() {
     let pane = pane(vec![device(Platform::Ios, "A", Power::Off)]);
     let mut ui = iced_test::simulator(pane.view(1, &[]));
-    assert!(ui.find("None is running").is_ok());
+    assert!(ui.find("A name is off").is_ok());
     assert!(ui.click("Start").is_ok());
     let sent: Vec<Message> = ui.into_messages().collect();
     let start = |sent: &Message| matches!(sent, Message::Preview(1, PreviewMessage::Start(_)));
@@ -236,8 +282,9 @@ fn a_pane_kept_to_one_platform_shows_its_first_running_device() {
     let _ = pane.update(1, PreviewMessage::Looked(tools(), found.clone()));
     let _ = pane.update(1, PreviewMessage::Height(400.0));
     assert_eq!(watching(&pane).as_deref(), Some("B"));
-    // The person may still choose the other one, and it stays.
+    // Choosing the other one moves the pane to its platform, and it stays.
     let _ = pane.update(1, PreviewMessage::Watch(String::from("A")));
+    assert_eq!(pane.platform, Some(Platform::Ios));
     let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
     assert_eq!(watching(&pane).as_deref(), Some("A"));
 }
