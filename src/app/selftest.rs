@@ -54,7 +54,10 @@
 //! `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
 //! a failed check, `reviews-branch` its first local branch, and
-//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=permit`
+//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=ship-commit`,
+//! `ship-push` and `ship-open` show the page of that step for the same
+//! branch, and `ship-commit-shown` and `ship-open-shown` what it would do.
+//! None commits, pushes or opens anything. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
@@ -955,6 +958,11 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         // `read-41]n` opens the review of pull request 41 and presses keys.
         Ok(show) if show.starts_with("read-") => {
             super::reviews::selftest::show(app, &show["read-".len()..], number)
+        }
+        // `ship-commit-shown` shows what a commit of the first local branch
+        // would be. It commits nothing.
+        Ok(show) if show.starts_with("ship-") => {
+            super::reviews::selftest::ship(app, &show["ship-".len()..], number)
         }
         // Types into the first editor, then changes its file on disk before
         // the pause that saves, so the pane has to ask. The file is the
