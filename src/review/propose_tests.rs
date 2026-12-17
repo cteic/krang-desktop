@@ -145,7 +145,8 @@ async fn it_is_shown_with_its_checks_and_opened_to_the_letter() {
 #[tokio::test]
 async fn a_branch_that_is_not_pushed_or_already_has_one_is_not_shown() {
     let repository = Repository::new("refused");
-    let cases: [(&str, fn(&mut Draft)); 5] = [
+    type Change = fn(&mut Draft);
+    let cases: [(&str, Change); 5] = [
         ("Write a title first.", |draft| draft.title = " ".into()),
         ("GitHub has no branch named gone.", |draft| {
             draft.base = "gone".into()
