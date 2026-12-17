@@ -264,6 +264,19 @@ fn the_choice_is_offered_only_in_a_repository_and_only_before_the_first_message(
 }
 
 #[test]
+fn a_narrow_chat_keeps_the_choice_inside_its_edge() {
+    let mut window = Window::new("narrow");
+    let plan = session(&window.dir);
+    window.chat(&plan.repo, None);
+    let size = iced::Size::new(380.0, 700.0);
+    let mut ui = iced_test::Simulator::with_size(Default::default(), size, window.app.view());
+    let found = ui.find("Show worktrees").unwrap();
+    let bounds = found.bounds();
+    assert!(bounds.x + bounds.width <= size.width, "{bounds:?}");
+    assert!(bounds.height < 25.0, "on one line: {bounds:?}");
+}
+
+#[test]
 fn a_chat_held_to_this_mac_puts_none_of_its_words_in_a_branch_name() {
     let mut window = Window::new("held-name");
     let plan = session(&window.dir);

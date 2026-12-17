@@ -205,6 +205,7 @@ impl ChatPane {
         let list = button(
             text("Show worktrees")
                 .size(size::LABEL)
+                .wrapping(text::Wrapping::None)
                 .style(style::inherit),
         )
         .padding(Padding::from([space::XS, space::L]))
@@ -214,6 +215,8 @@ impl ChatPane {
             row![meta(String::from("Where it works")), choice, list]
                 .spacing(space::L)
                 .align_y(iced::Alignment::Center)
+                .wrap()
+                .vertical_spacing(space::XS)
         ]
         .spacing(space::M);
         if own {
