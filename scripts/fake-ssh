@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for `ssh`, so git can push to an address on GitHub without a
+# network. Git is told to connect with it in one made-up repository:
+#
+#   git config core.sshCommand "'scripts/fake-ssh' '/path/to/there.git'"
+#   git config ssh.variant simple
+#
+# Git adds the host and the command it wants run there. This runs that
+# command here, on the folder it was given, whatever repository git named.
+there=$1
+case "${3:-}" in
+  "git-receive-pack "*) exec git receive-pack "$there" ;;
+  "git-upload-pack "*) exec git upload-pack "$there" ;;
+  *) echo "fake-ssh: '${3:-}' is not answered" >&2; exit 2 ;;
+esac

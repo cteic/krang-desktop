@@ -6,17 +6,21 @@
 use serde::Deserialize;
 
 pub mod checks;
+pub mod commit;
 pub mod diff;
 pub mod gh;
 pub mod local;
 pub mod marks;
 pub mod noise;
 pub mod post;
+pub mod propose;
+pub mod push;
 pub mod rabbit;
 pub mod repo;
 pub mod rules;
 pub mod source;
 pub mod words;
+mod write;
 
 /// The variable that names another program to run as `gh`.
 pub const ENV_BIN: &str = "KRANG_GH_BIN";
