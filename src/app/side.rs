@@ -32,12 +32,12 @@ pub(super) fn has_folder(
     !loose.is_some_and(|loose| path.starts_with(loose))
 }
 
-/// The side an always-on tab is listed on. Usage is on both.
+/// The side an always-on tab is listed on. Usage and Graph are on both.
 pub(super) fn pinned_side(pinned: Pinned) -> Option<Side> {
     match pinned {
         Pinned::Dashboard | Pinned::Calendar | Pinned::Worklog => Some(Side::Chat),
         Pinned::Reviews | Pinned::Compare | Pinned::Plugins => Some(Side::Code),
-        Pinned::Usage => None,
+        Pinned::Usage | Pinned::Graph => None,
     }
 }
 
@@ -176,5 +176,6 @@ mod tests {
         assert_eq!(pinned_side(Pinned::Compare), Some(Side::Code));
         assert_eq!(pinned_side(Pinned::Plugins), Some(Side::Code));
         assert_eq!(pinned_side(Pinned::Usage), None);
+        assert_eq!(pinned_side(Pinned::Graph), None);
     }
 }

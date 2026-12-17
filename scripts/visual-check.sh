@@ -133,6 +133,9 @@ for theme in dark light; do
 done
 scene reviews-feedback - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-feedback $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+# The graph's Code side, then a node opened whose link crosses to Chat.
+scene graph graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
+scene graph-open graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
 plan="KRANG_NOW=$dashboard_now TZ=UTC"

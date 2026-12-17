@@ -391,7 +391,7 @@ impl WorkPane {
 }
 
 /// The `krang` program to ask, or why there is none.
-fn krang() -> Result<std::path::PathBuf, String> {
+pub(super) fn krang() -> Result<std::path::PathBuf, String> {
     let path = crate::chat::runner::agent_path(
         dirs::home_dir().as_deref(),
         std::env::var("PATH").ok().as_deref(),

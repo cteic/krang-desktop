@@ -50,13 +50,17 @@ pub enum Command {
     Worktrees,
 }
 
-pub const COMMANDS: [(Command, &str); 58] = [
+pub const COMMANDS: [(Command, &str); 59] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
+    (
+        Command::Show(Pinned::Graph),
+        "Go to the graph: questions, claims and evidence",
+    ),
     (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),

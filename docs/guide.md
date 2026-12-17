@@ -642,6 +642,12 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 - **Worktrees** lists the project's worktrees: see
   [Worktrees](#worktrees).
 
+## The graph
+
+**Graph** in the rail lists Krang's questions, claims, evidence and
+decisions, and how they link your projects. Chat and Code are two views of
+one store, so a link may cross between them. `docs/graph.md` has the rules.
+
 ## The planner
 
 **Plan** in a work pane lays the issues you mean to start out in a window
@@ -1339,7 +1345,7 @@ mode = "split"              # edit, split or preview
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
 | `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
 | `worktrees` | `directory`                                | the list of the project's worktrees |
-| `graph`    | `directory`                                 | opens the folder as a vault in an editor pane; there is no graph pane |
+| `graph`    | `view`: `chat`, `code` or `both`            | the graph pane; with a `directory`, as in the first version, the folder opens as a vault in an editor pane |
 
 Every pane also takes `title` and `is_focused`.
 

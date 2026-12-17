@@ -833,6 +833,26 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 None => Task::none(),
             }
         }
+        // Opens the graph, then a node whose link crosses sides.
+        Ok(show @ ("graph" | "graph-open")) => {
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Graph(graph) => {
+                    Some((*id, graph.first_crossing().map(|node| node.id.clone())))
+                }
+                _ => None,
+            });
+            match found {
+                Some((id, Some(node))) if show == "graph-open" => {
+                    Task::done(Message::Graph(id, super::graph::GraphMessage::Open(node)))
+                }
+                Some((_, Some(_))) => Task::none(),
+                Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
+                None => Task::batch([
+                    Task::done(Message::Pinned(super::Pinned::Graph)),
+                    after(Duration::from_millis(200), Step::Show(number)),
+                ]),
+            }
+        }
         // Opens a panel of the top bar.
         Ok("glance") => Task::done(Message::Bar(super::topbar::BarMessage::Toggle(
             super::topbar::Drawer::Usage,
@@ -1102,6 +1122,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Plugins(_) => String::from("plugins"),
             Body::Compare(_) => String::from("compare"),
             Body::Worktrees(_) => String::from("worktrees"),
+            Body::Graph(_) => String::from("graph"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(

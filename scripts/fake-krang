@@ -1,6 +1,7 @@
 #!/bin/sh
-# A stand-in for `krang issue ls --json`, `krang issue set` and `krang
-# briefing`, for showing the work pane and the dashboard without a tracker. Every issue and every
+# A stand-in for `krang issue ls --json`, `krang issue set`, `krang node ls
+# --json` and `krang briefing`, for showing the work pane, the graph and the
+# dashboard without a tracker. Every issue and every
 # word of the briefing here is made up. Point the app at it:
 #
 #   KRANG_WORK_BIN=scripts/fake-krang
@@ -13,6 +14,7 @@
 # `issue set <id> --status <status>` then changes. Without it `issue set`
 # fails. As in the real tracker, leaving in_progress or in_review ends the
 # claim. FAKE_KRANG_SET=fail makes every `issue set` fail, naming the title.
+# FAKE_KRANG_NODES=fail makes `node ls` fail as a missing store does.
 # FAKE_KRANG_LIST=long adds enough issues for a long, partly old list.
 #
 # `issue add <title> ...` prints a new made-up issue, DEMO-20 and up. With
@@ -57,6 +59,49 @@ JSON
   exit 0
   ;;
 esac
+if [ "${1:-} ${2:-}" = "node ls" ]; then
+  if [ "${FAKE_KRANG_NODES:-}" = "fail" ]; then
+    echo "not_found: no work directory at /Users/demo/.krang/work; run krang work init" >&2
+    exit 1
+  fi
+  cat <<'JSON'
+[
+  {"id":"20260301T090000","kind":"question","title":"Which model should read scanned tide tables?","status":"confirmed",
+   "domain":"engineering","project":"tide-times","sensitivity":"normal","issues":["TIDE-3"],"version":2,
+   "text":"Harbours publish their tables as pictures. A model has to turn each one into rows."},
+  {"id":"20260301T090100","kind":"claim","title":"The small model reads tide tables well enough.","status":"proposed",
+   "domain":"engineering","project":"tide-times","sensitivity":"normal","addresses":["20260301T090000"],"version":3,
+   "text":"Well enough means no more than 2 wrong heights in 100, checked by hand."},
+  {"id":"20260301T090200","kind":"evidence","title":"It read 48 of 50 printed tables with no wrong height.","status":"proposed",
+   "domain":"engineering","project":"tide-times","sensitivity":"normal","supports":["20260301T090100"],"version":1,
+   "source_ref":"https://example.org/tide-times/runs/14","source_date":"2026-02-27"},
+  {"id":"20260301T090300","kind":"evidence","title":"It misread 9 of 20 photographed tables.","status":"proposed",
+   "domain":"engineering","project":"harbour-log","sensitivity":"normal","opposes":["20260301T090100"],"version":1,
+   "source_ref":"harbour-log/notes/photo-trial.md","source_date":"2026-02-28"},
+  {"id":"20260301T090400","kind":"claim","title":"One table reader can serve both harbour apps.","status":"proposed",
+   "domain":"engineering","project":"harbour-log","sensitivity":"normal","version":1},
+  {"id":"20260301T090500","kind":"decision","title":"Import a blank date as an empty one.","status":"confirmed",
+   "domain":"engineering","project":"demo-api","sensitivity":"normal","issues":["DEMO-12"],"because":["20260301T090600"],
+   "prs":["https://example.org/demo-api/pull/31"],"version":2},
+  {"id":"20260301T090600","kind":"claim","title":"Dropping a row loses more than a blank date does.","status":"confirmed",
+   "domain":"engineering","project":"demo-api","sensitivity":"normal","version":2},
+  {"id":"20260301T090700","kind":"evidence","title":"The March import dropped 212 rows that had only a blank date.","status":"confirmed",
+   "domain":"engineering","project":"demo-api","sensitivity":"normal","supports":["20260301T090600"],"version":2,
+   "source_ref":"DEMO-12","source_date":"2026-02-20"},
+  {"id":"20260301T090800","kind":"decision","title":"Launch the tide app in spring.","status":"confirmed",
+   "domain":"business","project":"tide-launch","because":["20260301T090100"],"review_by":"2026-03-01","version":4},
+  {"id":"20260301T090900","kind":"question","title":"What would a harbour office pay for the log?","status":"proposed",
+   "domain":"business","project":"tide-launch","version":1},
+  {"id":"20260301T091000","kind":"question","title":"How should a benchmark report a model that changes under it?","status":"proposed",
+   "domain":"education","project":"thesis","version":1},
+  {"id":"20260301T091100","kind":"claim","title":"A score without a sample size should not be compared.","status":"proposed",
+   "domain":"education","project":"thesis","addresses":["20260301T091000"],"version":1},
+  {"id":"20260301T091200","kind":"idea","title":"Plan the week around two long mornings.","status":"rejected",
+   "domain":"household","version":2}
+]
+JSON
+  exit 0
+fi
 if [ "${1:-} ${2:-}" = "issue add" ]; then
   if [ "${FAKE_KRANG_ADD:-}" = "fail" ]; then
     echo "conflict: the work store is busy" >&2
