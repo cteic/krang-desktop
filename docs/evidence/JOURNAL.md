@@ -2221,3 +2221,29 @@ Pictures: `compare`, `compare-local` and `compare-eval`, dark and light.
 
 **Not checked.** A real agent on a real prompt: every run here was a
 made-up script. Answers show as plain text, not Markdown.
+
+## 2026-12-17, afternoon: a Chat and Code switch in the rail
+
+Pete asked for a switch between personal chats and code work, like the one
+in other chat apps.
+
+**What.** Two parts at the top of the rail, **Chat** and **Code**. At Home,
+Chat lists the chats with no folder and Dashboard, Calendar and Worklog.
+Code lists the chats and terminals in a folder and Reviews, Compare and
+Plugins. Usage is on both. A new chat on Chat starts with no folder, read
+only; on Code it starts where the focused pane works. Cmd+Shift+M and the
+palette switch too, and the choice is kept in `preferences.json`.
+
+- **Only the rail is filtered.** No tab closes, and the tab on show is
+  always listed, so the switch never hides the pane in use.
+- **A project is Code.** Its rail lists everything in it, and Chat from a
+  project goes Home.
+- **Search chats is not filtered.** Cmd+Y finds a chat from either side.
+
+`docs/chat-code.md` has the rules. Evidence: five window tests (each side's
+rows and chats, the choice kept and read back, the tab on show kept in
+sight, where a new chat starts, Chat from a project) and a unit test for
+the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
+
+**Not checked.** The hero and plugins demo tours were changed to press
+Code first, and were not recorded again.
