@@ -8,6 +8,9 @@ mod billing;
 mod breaks;
 mod calendar;
 mod chat;
+mod compare;
+#[cfg(test)]
+mod compare_tests;
 mod dashboard;
 mod documents;
 mod editor;
@@ -138,6 +141,7 @@ pub enum Message {
     Pinned(Pinned),
     Usage(u64, usage::UsageMessage),
     Plugins(u64, plugins::PluginsMessage),
+    Compare(u64, compare::CompareMessage),
     Worklog(u64, worklog::WorklogMessage),
     Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
@@ -204,6 +208,7 @@ enum Body {
     Reviews(Box<ReviewsPane>),
     Preview(Box<PreviewPane>),
     Plugins(Box<plugins::PluginsPane>),
+    Compare(Box<compare::ComparePane>),
 }
 
 struct Pane {
@@ -676,7 +681,7 @@ impl App {
             Body::Files(pane) => Some(pane.tree.root().to_path_buf()),
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
-            Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => None,
+            Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) | Body::Compare(_) => None,
             Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
@@ -775,6 +780,10 @@ impl App {
                 task = load;
                 Body::Plugins(Box::new(pane))
             }
+            PaneKind::Compare => Body::Compare(Box::new(compare::ComparePane::new(
+                self.state_dir.clone(),
+                self.available.clone(),
+            ))),
             PaneKind::Reviews => {
                 let (pane, load) = ReviewsPane::new(id, self.review_folders());
                 task = load;
@@ -940,6 +949,7 @@ impl App {
             Body::Dashboard(_) => PaneKind::Dashboard,
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Plugins(_) => PaneKind::Plugins,
+            Body::Compare(_) => PaneKind::Compare,
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
                 platform: preview.platform.map(|platform| platform.word().to_string()),
@@ -1017,6 +1027,10 @@ impl App {
                 groups.extend(chat.group());
                 chat.stop();
             }
+            if let Body::Compare(compare) = &mut pane.body {
+                groups.extend(compare.groups());
+                compare.stop();
+            }
         }
         // Before the panes go, and once: a second way out, such as Cmd+Q
         // while the window closes, must not save an empty window.
@@ -1040,10 +1054,11 @@ impl App {
     /// Keeps the list of running agents that the next start reads.
     fn note_running(&mut self) {
         let group = |pane: &Pane| match &pane.body {
-            Body::Chat(chat) => chat.group(),
-            _ => None,
+            Body::Chat(chat) => chat.group().into_iter().collect(),
+            Body::Compare(compare) => compare.groups(),
+            _ => Vec::new(),
         };
-        let groups: Vec<i32> = self.panes.values().filter_map(group).collect();
+        let groups: Vec<i32> = self.panes.values().flat_map(group).collect();
         if leftover::update(&mut self.running, &groups)
             && let Some(dir) = &self.state_dir
             && let Err(error) = leftover::note(dir, &self.running)
@@ -1212,6 +1227,7 @@ impl App {
             Body::Reviews(_) => String::from("reviews"),
             Body::Preview(_) => String::from("preview"),
             Body::Plugins(_) => String::from("plugins"),
+            Body::Compare(_) => String::from("compare"),
         })
     }
 
@@ -1769,6 +1785,7 @@ impl App {
                 | Body::Worklog(_) => {}
                 Body::Preview(preview) => self.close_preview(id, preview),
                 Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => {}
+                Body::Compare(compare) => compare.stop(),
             }
             self.note_hubs();
         }
@@ -1807,6 +1824,7 @@ impl App {
                             Body::Reviews(_) => "reviews",
                             Body::Preview(_) => "preview",
                             Body::Plugins(_) => "plugins",
+                            Body::Compare(_) => "compare",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2215,6 +2233,7 @@ impl App {
             Some(Body::Calendar(_)) => Some(Pinned::Calendar),
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             Some(Body::Plugins(_)) => Some(Pinned::Plugins),
+            Some(Body::Compare(_)) => Some(Pinned::Compare),
             _ => None,
         }
     }
@@ -3002,6 +3021,13 @@ impl App {
             }
             Message::Run(event) => {
                 let pane = event.pane;
+                if let Some(Body::Compare(compare)) =
+                    self.panes.get_mut(&pane).map(|pane| &mut pane.body)
+                {
+                    let task = compare.receive(pane, event, &self.run_sender);
+                    self.note_running();
+                    return task;
+                }
                 if let Some(Pane {
                     body: Body::Chat(chat),
                     ..
@@ -3063,6 +3089,15 @@ impl App {
             Message::PreviewBoth => return self.preview_both(),
             Message::PreviewBothFound(tools) => return self.preview_both_found(&tools),
             Message::RunAnswer(answer) => return self.answer_command(answer),
+            Message::Compare(id, message) => {
+                if let Some(Body::Compare(compare)) =
+                    self.panes.get_mut(&id).map(|pane| &mut pane.body)
+                {
+                    let task = compare.update(id, message, &self.run_sender);
+                    self.note_running();
+                    return task;
+                }
+            }
             Message::Plugins(id, message) => {
                 if let Some(Body::Plugins(plugins)) =
                     self.panes.get_mut(&id).map(|pane| &mut pane.body)
@@ -3816,6 +3851,11 @@ impl App {
                 String::from("installed in each agent"),
                 plugins.status_note(),
             ),
+            Body::Compare(compare) => (
+                "Compare",
+                String::from("one prompt to several agents"),
+                compare.status_note(),
+            ),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
@@ -4129,6 +4169,7 @@ impl App {
                 Some(Body::Files(files)) => files.view(id),
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Plugins(plugins)) => plugins.view(id),
+                Some(Body::Compare(compare)) => compare.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
@@ -4355,15 +4396,18 @@ pub enum Pinned {
     Reviews,
     /// Reached from a quiet row of its own, not from [`Pinned::ALL`].
     Plugins,
+    /// One prompt to several agents, side by side.
+    Compare,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 5] = [
+    const ALL: [Pinned; 6] = [
         Pinned::Dashboard,
         Pinned::Usage,
         Pinned::Calendar,
         Pinned::Worklog,
         Pinned::Reviews,
+        Pinned::Compare,
     ];
 
     fn label(self) -> &'static str {
@@ -4374,6 +4418,7 @@ impl Pinned {
             Pinned::Worklog => "Worklog",
             Pinned::Reviews => "Reviews",
             Pinned::Plugins => "Plugins",
+            Pinned::Compare => "Compare",
         }
     }
 
@@ -4385,6 +4430,7 @@ impl Pinned {
             Pinned::Worklog => PaneKind::Worklog,
             Pinned::Reviews => PaneKind::Reviews,
             Pinned::Plugins => PaneKind::Plugins,
+            Pinned::Compare => PaneKind::Compare,
         }
     }
 
@@ -4396,6 +4442,7 @@ impl Pinned {
             Pinned::Worklog => Icon::Clock,
             Pinned::Reviews => Icon::Review,
             Pinned::Plugins => Icon::Tasks,
+            Pinned::Compare => Icon::SplitRight,
         }
     }
 }

@@ -23,6 +23,15 @@ impl<T> Feed<T> {
     }
 }
 
+impl<T> Feed<T> {
+    /// What the channel holds now, if anything, as the window's thread
+    /// would be handed it. For tests, which have no subscription.
+    #[cfg(test)]
+    pub fn try_next(&self) -> Option<T> {
+        self.receiver.lock().ok()?.as_mut()?.try_recv().ok()
+    }
+}
+
 impl<T> Clone for Feed<T> {
     fn clone(&self) -> Self {
         Self {
