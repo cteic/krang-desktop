@@ -22,6 +22,26 @@ Krang, and the links between them. Open it from the rail, from the palette
 This is not the rail's own rule. The rail sorts chats by whether they have a
 folder: see `docs/chat-code.md`.
 
+## The drawing
+
+Opening a node draws it with everything at most two links away. It reads
+from left to right, the way an argument runs: evidence, then the claims it
+bears on, then the questions they answer and the decisions that rest on
+them. Press a node to move to it.
+
+- A green line supports. A dashed red line opposes. Every other link is grey.
+- A dot on a line marks a link between Chat and Code, and the node across is
+  labelled with its side.
+- The bar at a node's edge is its project's colour, and its project is named
+  under its title.
+- At most 50 nodes are drawn, and the card says how many were left out. In
+  one study of 22 people, most attempts to follow a path failed on dense
+  drawings of 50 nodes or more (<https://arxiv.org/abs/2008.07944>).
+- Rejected and replaced nodes are not drawn. **List links** shows every
+  link in words, those included.
+
+There is no drawing of the whole graph, for the same reason as the limit.
+
 ## What needs work
 
 The status line counts the nodes with a gap, and **Needs work** lists them.

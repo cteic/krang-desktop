@@ -2309,3 +2309,10 @@ is told. Pictures: `graph` and `graph-open`, dark and light.
 
 **Not checked.** The pane over the real tracker, and a store of hundreds of
 nodes.
+
+**The drawing.** Opening a node now draws what is at most two links away.
+It runs from left to right, evidence to claim to decision, so its shape says
+how well a decision is held up. Nodes are ordinary buttons placed over a
+canvas that draws only the lines, so titles wrap and a test can press them.
+At most 50 nodes are drawn. The canvas is a feature of iced and adds the
+`lyon` path crates.

@@ -337,6 +337,9 @@ Unicode-3.0, or offer one of those as a choice (`cargo metadata`).
 
 The files pane and `kd` added no dependency.
 
+The graph's drawing turned on iced's `canvas`, which adds `lyon` and its four
+parts (MIT OR Apache-2.0) and `float_next_after` (MIT).
+
 Through iced: `cosmic-text` (MIT OR Apache-2.0), `pulldown-cmark` (MIT),
 `syntect` (MIT), `tiny-skia` (BSD-3-Clause), `wgpu` (MIT OR Apache-2.0).
 No GPL code was used or read for this spike.

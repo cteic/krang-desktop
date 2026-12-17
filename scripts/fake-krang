@@ -68,7 +68,7 @@ if [ "${1:-} ${2:-}" = "node ls" ]; then
   {"id":"20260301T090100","kind":"claim","title":"The small model reads tide tables well enough.","status":"proposed",
    "domain":"engineering","project":"tide-times","sensitivity":"normal","addresses":["20260301T090000"],"version":3,
    "text":"Well enough means no more than 2 wrong heights in 100, checked by hand."},
-  {"id":"20260301T090200","kind":"evidence","title":"It read 48 of 50 printed tables with no wrong height.","status":"proposed",
+  {"id":"20260301T090200","kind":"evidence","title":"It read 48 of 50 printed tables with no wrong height, from four harbours and two printers.","status":"proposed",
    "domain":"engineering","project":"tide-times","sensitivity":"normal","supports":["20260301T090100"],"version":1,
    "source_ref":"https://example.org/tide-times/runs/14","source_date":"2026-02-27"},
   {"id":"20260301T090300","kind":"evidence","title":"It misread 9 of 20 photographed tables.","status":"proposed",

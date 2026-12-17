@@ -2,6 +2,8 @@
 //! how they link projects. Chat and Code are two views of one store, so a
 //! link may cross. The pane reads the tracker and never writes to it.
 
+mod drawing;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -28,6 +30,8 @@ pub enum GraphMessage {
     /// To the node the open one was reached from.
     Back,
     Close,
+    /// Draw what is around the open node, or list its links.
+    Draw(bool),
     /// A source or a pull request, in the browser.
     Link(String),
     Copy(String),
@@ -75,6 +79,8 @@ pub struct GraphPane {
     loading: bool,
     /// The nodes opened one from another; the last is on show.
     trail: Vec<String>,
+    /// The open node's links are drawn, and not listed.
+    drawn: bool,
     /// The day, as `2026-03-02`, for a decision's review date.
     today: String,
 }
@@ -116,6 +122,7 @@ impl GraphPane {
             error: None,
             loading: true,
             trail: Vec::new(),
+            drawn: true,
             today: today(),
         };
         (pane, load(id))
@@ -187,6 +194,7 @@ impl GraphPane {
                 self.follow();
             }
             GraphMessage::Close => self.trail.clear(),
+            GraphMessage::Draw(drawn) => self.drawn = drawn,
             // The window does these, see `App::graph`.
             GraphMessage::Link(_) | GraphMessage::Copy(_) => {}
         }
@@ -338,6 +346,13 @@ impl GraphPane {
         ]
         .spacing(space::S)
         .align_y(Alignment::Center);
+        let drawing = drawing::view(id, &self.graph, node);
+        if drawing.is_some() {
+            top = top.push(match self.drawn {
+                true => act("List links", GraphMessage::Draw(false)),
+                false => act("Draw links", GraphMessage::Draw(true)),
+            });
+        }
         if self.trail.len() > 1 {
             top = top.push(act("Back", GraphMessage::Back));
         }
@@ -364,8 +379,16 @@ impl GraphPane {
         for gap in self.graph.gaps(node, &self.today) {
             body = body.push(label(gap_advice(gap)).style(style::wait));
         }
+        let drawing = drawing.filter(|_| self.drawn);
+        let listed = match &drawing {
+            Some(_) => &[],
+            None => self.graph.near(&node.id),
+        };
+        if let Some(drawing) = drawing {
+            body = body.push(drawing);
+        }
         let mut heading = None;
-        for near in self.graph.near(&node.id) {
+        for near in listed {
             let words = near.relation.words(near.outward);
             if heading != Some(words) {
                 heading = Some(words);
@@ -596,6 +619,7 @@ mod tests {
             error: None,
             loading: false,
             trail: Vec::new(),
+            drawn: false,
             today: String::from("2026-03-02"),
         }
     }
@@ -643,6 +667,20 @@ mod tests {
         click(&mut pane, "Back");
         assert_eq!(pane.filter.side, Some(Side::Code));
         assert_eq!(pane.open().map(|node| node.title.as_str()), Some(CLAIM));
+    }
+
+    #[test]
+    fn a_drawn_node_opens_when_it_is_pressed() {
+        let mut pane = pane(Some(Side::Code));
+        click(&mut pane, CLAIM);
+        click(&mut pane, "Draw links");
+        assert!(pane.drawn);
+        assert!(!shows(&pane, "Basis for"));
+        click(&mut pane, "It misread 9 of 20 photographed tables.");
+        let open = pane.open().map(|node| node.title.as_str());
+        assert_eq!(open, Some("It misread 9 of 20 photographed tables."));
+        click(&mut pane, "List links");
+        assert!(shows(&pane, "Opposes"));
     }
 
     #[test]
