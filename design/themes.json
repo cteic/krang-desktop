@@ -1,0 +1,51 @@
+[
+  {
+    "name": "krang-light",
+    "label": "Krang Light",
+    "mode": "light",
+    "neutral": "mauve",
+    "accent": "plum",
+    "overrides": {
+      "bg": "#e6e7ea",
+      "surface": "#fcfcfb",
+      "text": "#1c1a20",
+      "textMuted": "#625e6a",
+      "border": "#d3d4d9",
+      "borderStrong": "#84828e",
+      "primary": "#86205f",
+      "onPrimary": "#ffffff",
+      "secondary": "#f6e4ef",
+      "onSecondary": "#1c1a20",
+      "successBg": "#e3f3e8",
+      "successText": "#24703f",
+      "dangerBg": "#fbe9e6",
+      "dangerText": "#ad2318",
+      "errorText": "#ad2318",
+      "warningText": "#7a5600"
+    }
+  },
+  {
+    "name": "krang-dark",
+    "label": "Krang Dark",
+    "mode": "dark",
+    "neutral": "mauve",
+    "accent": "plum",
+    "overrides": {
+      "bg": "#0f0e12",
+      "surface": "#201d26",
+      "text": "#ece8f1",
+      "textMuted": "#a39cae",
+      "border": "#37323f",
+      "primary": "#f09bd0",
+      "onPrimary": "#2a0a1d",
+      "secondary": "#3a1f30",
+      "onSecondary": "#ece8f1",
+      "successBg": "#173022",
+      "successText": "#7fd6a0",
+      "dangerBg": "#3a1b18",
+      "dangerText": "#ff9a8d",
+      "errorText": "#ff9a8d",
+      "warningText": "#e6bf6a"
+    }
+  }
+]

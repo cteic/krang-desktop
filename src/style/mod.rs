@@ -7,6 +7,8 @@
 
 pub mod chart;
 pub mod diff;
+#[allow(dead_code)]
+mod foundry_tokens;
 pub mod tokens;
 pub mod widget;
 
