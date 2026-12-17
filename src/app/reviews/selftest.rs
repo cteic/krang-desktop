@@ -30,7 +30,7 @@ fn typed(words: &str) -> Action {
 fn messages(key: char) -> Vec<ScreenMessage> {
     match key {
         'T' => for_test::note(typed("What keeps a blank end date from the range check?")),
-        'K' => for_test::labelled(typed("Return before the range check, not after it.")),
+        'K' => for_test::labelled(),
         'L' => for_test::look(typed("Please look at the note on the range check.")),
         key => {
             let key = iced::keyboard::Key::Character(key.to_string().into());
@@ -50,8 +50,8 @@ fn pane(app: &mut App) -> Option<(u64, &mut ReviewsPane)> {
 
 /// `41]nv` opens pull request 41 and presses `]`, `n` and `v`. `branch`
 /// instead of a number opens the first local branch. `S` pretends that an
-/// older version of the file was viewed, `T` writes a note, `K` writes one
-/// marked a follow-up and a bug of high severity and leaves it open, `L` asks for
+/// older version of the file was viewed, `T` writes a note, `K` marks the
+/// open note a follow-up and a bug of high severity and leaves it open, `L` asks for
 /// the page that shows what would be posted, and `M` times the scroll.
 pub fn show(app: &mut App, script: &str, number: u32) -> Task<Message> {
     let (what, keys) = match script.strip_prefix("branch") {

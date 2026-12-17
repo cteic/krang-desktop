@@ -41,12 +41,11 @@ pub mod for_test {
         messages.map(ScreenMessage::Talk).to_vec()
     }
 
-    /// Writes a note in the open box and marks it a follow-up, a bug of
-    /// high severity, without keeping it.
-    pub fn labelled(typed: Action) -> Vec<ScreenMessage> {
+    /// Marks the note in the open box a follow-up, a bug of high
+    /// severity, without keeping it.
+    pub fn labelled() -> Vec<ScreenMessage> {
         use crate::review::feedback::{Category, Kind, Severity};
         let messages = [
-            TalkMessage::Typed(typed),
             TalkMessage::Kind(Kind::FollowUp),
             TalkMessage::Category(Category::Bug),
             TalkMessage::Severity(Severity::High),

@@ -96,7 +96,8 @@ done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
 for scene in reviews reviews-pull reviews-branch reviews-review \
-  review-about review-diff review-split review-narrow review-since review-note review-post; do
+  review-about review-diff review-split review-narrow review-since review-note review-note-kind \
+  review-post reviews-feedback; do
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
