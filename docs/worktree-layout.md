@@ -6,7 +6,8 @@ checkout, use a central folder, `~/.krang-worktrees/<project>/<task>`, until
 its owner migrates it. The app never moves a checkout itself.
 
 A worktree is a second working folder of one git repository, on its own
-branch. Every agent session that may edit files gets one.
+branch. A session started from an issue gets one. Any other chat in a project
+gets one when you choose **Its own copy** before the first message.
 
 ## The three layouts
 
@@ -68,7 +69,17 @@ file it refused: `contains modified or untracked files, use --force to
 delete it`. With a clean tree and one commit that was pushed nowhere and
 merged nowhere, it removed the folder and exited 0. The branch stayed, so
 the commit was not lost, but nothing told the person. This is why the app
-checks for unpushed commits itself before it removes anything.
+looks itself, before it removes anything, for commits that are on no other
+branch and no remote.
+
+**It does not protect these, so the app checks them itself.**
+
+| Git removes the worktree without a word | What the app does |
+| --- | --- |
+| It holds ignored files, such as `.env` | Names the ones that look like the person's own before the second click |
+| New files, when `status.showUntrackedFiles` is `no` | Asks git with the setting turned on |
+| Another worktree is inside it, in an ignored folder | Refuses |
+| A program runs from a file in it, or works in it | Asks `lsof` and refuses, with the program's name |
 
 **Layout B costs more.** `git clone --bare` set no fetch refspec, so there
 were no `origin/*` branches and no `origin/HEAD` to read the integration
@@ -107,3 +118,12 @@ repository is `~/src/demo` with one worktree at `~/src/demo-wt-one`.
 Repeat the `move` line for each worktree. A locked one must be unlocked
 first. Then fix what held the old path: editor workspaces, shell aliases,
 and scripts that reach a sibling repository with `../`.
+
+## Disk
+
+Cargo's `target` is most of what a worktree takes. The list of worktrees shows
+it apart from the rest and can clear it alone, so a worktree that must stay
+need not keep several gigabytes. A file that also has a name outside the
+worktree, as in a package store, gives no space back. The app counts it as
+used and not as freed. Two files that share blocks on APFS are both counted,
+so the space that comes back can be less than shown.
