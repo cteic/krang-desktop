@@ -23,6 +23,18 @@ fn tools() -> Tools {
     }
 }
 
+fn press_start(pane: &mut PreviewPane) {
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
+    assert!(ui.click("Start").is_ok());
+    let Some(Message::Preview(1, start @ PreviewMessage::Start(_))) = ui
+        .into_messages()
+        .find(|message| matches!(message, Message::Preview(1, PreviewMessage::Start(_))))
+    else {
+        panic!("Start did not send a launch");
+    };
+    let _ = pane.update(1, start);
+}
+
 fn picture() -> Picture {
     Picture {
         handle: iced::advanced::image::Handle::from_rgba(1, 2, vec![255; 8]),
@@ -76,7 +88,8 @@ fn the_first_running_device_is_watched_and_none_is_started() {
 fn a_started_device_is_shown_once_it_is_up() {
     let off = device(Platform::Ios, "A", Power::Off);
     let mut pane = pane(vec![off.clone(), device(Platform::Ios, "B", Power::On)]);
-    let _ = pane.update(1, PreviewMessage::Start(off.clone()));
+    let _ = pane.update(1, PreviewMessage::Watch(off.id));
+    press_start(&mut pane);
     let _ = pane.update(1, PreviewMessage::Height(400.0));
     assert_eq!(pane.status_note(), "Starting");
     let on = Found {
@@ -141,17 +154,107 @@ fn a_platform_with_no_device_says_where_to_get_one() {
 }
 
 #[test]
-fn an_emulator_started_elsewhere_replaces_its_off_entry() {
-    let mut pane = pane(vec![device(Platform::Android, "Phone", Power::Off)]);
+fn an_emulator_started_elsewhere_replaces_its_selected_off_entry() {
+    let other = device(Platform::Android, "emulator-1", Power::On);
+    let mut pane = pane(vec![
+        other.clone(),
+        device(Platform::Android, "Phone", Power::Off),
+    ]);
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("Phone")));
     assert_eq!(pane.watched.as_deref(), Some("Phone"));
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
+    assert!(ui.click("Look again").is_ok());
+    let Some(Message::Preview(1, refresh @ PreviewMessage::Look)) = ui
+        .into_messages()
+        .find(|message| matches!(message, Message::Preview(1, PreviewMessage::Look)))
+    else {
+        panic!("Look again did not send a refresh");
+    };
+    let _ = pane.update(1, refresh);
     let mut up = device(Platform::Android, "emulator-5", Power::On);
     up.name = String::from("Phone name");
     let found = Found {
-        devices: vec![up],
+        devices: vec![other, up],
         problems: Vec::new(),
     };
     let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
-    assert_eq!(pane.watched.as_deref(), Some("emulator-5"));
+    assert_eq!(watching(&pane).as_deref(), Some("emulator-5"));
+}
+
+#[test]
+fn a_new_device_choice_keeps_the_view_when_another_device_boots() {
+    let a = device(Platform::Ios, "A", Power::Off);
+    let b = device(Platform::Ios, "B", Power::On);
+    let mut pane = pane(vec![a, b.clone()]);
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("A")));
+    press_start(&mut pane);
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("B")));
+    let status = pane.status_note();
+    let found = Found {
+        devices: vec![device(Platform::Ios, "A", Power::On), b],
+        problems: Vec::new(),
+    };
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
+    assert_eq!(watching(&pane).as_deref(), Some("B"));
+    assert_ne!(status, "Starting");
+}
+
+#[test]
+fn a_platform_switch_keeps_the_view_when_another_device_boots() {
+    let a = device(Platform::Ios, "A", Power::Off);
+    let android = device(Platform::Android, "emulator-1", Power::On);
+    let mut pane = pane(vec![a, android.clone()]);
+    let _ = pane.update(1, PreviewMessage::Height(400.0));
+    press_start(&mut pane);
+    let mut ui = iced_test::simulator(pane.view(1, &[]));
+    assert!(ui.click("Android").is_ok());
+    let Some(Message::Preview(1, switch @ PreviewMessage::Platform(Platform::Android))) =
+        ui.into_messages().find(|message| {
+            matches!(
+                message,
+                Message::Preview(1, PreviewMessage::Platform(Platform::Android))
+            )
+        })
+    else {
+        panic!("Android did not send a platform switch");
+    };
+    let _ = pane.update(1, switch);
+    let status = pane.status_note();
+    let found = Found {
+        devices: vec![device(Platform::Ios, "A", Power::On), android],
+        problems: Vec::new(),
+    };
+    let _ = pane.update(1, PreviewMessage::Looked(tools(), found));
+    assert_eq!(watching(&pane).as_deref(), Some("emulator-1"));
+    assert_ne!(status, "Starting");
+}
+
+#[test]
+fn an_old_launch_error_cannot_end_a_new_launch() {
+    let a = device(Platform::Ios, "A", Power::Off);
+    let b = device(Platform::Ios, "B", Power::Off);
+    let mut pane = pane(vec![a, b]);
+    press_start(&mut pane);
+    let old = pane.launch_request;
+    let _ = pane.update(1, PreviewMessage::Watch(String::from("B")));
+    press_start(&mut pane);
+    let current = pane.launch_request;
+    assert_ne!(old, current);
+    let _ = pane.update(
+        1,
+        PreviewMessage::Started(old, Err(String::from("old launch failed"))),
+    );
+    assert_eq!(pane.status_note(), "Starting");
+    assert!(pane.problem.is_none());
+
+    let _ = pane.update(
+        1,
+        PreviewMessage::Started(current, Err(String::from("current launch failed"))),
+    );
+    assert!(pane.starting.is_none());
+    assert_eq!(pane.problem.as_deref(), Some("current launch failed"));
 }
 
 #[test]
