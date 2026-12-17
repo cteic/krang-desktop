@@ -11,6 +11,7 @@ use iced::{Element, Task};
 
 use crate::shell::worklog::agenda::MOST_A_DAY;
 use crate::shell::worklog::feeds::{self, Cached, Calendar, Gaps, Loaded};
+use crate::shell::worklog::looks::{self, Hue, Look};
 use crate::shell::worklog::zone::{Zone, clock_text, day_label};
 use crate::style::space;
 
@@ -32,7 +33,7 @@ pub enum Ask {
 }
 
 /// When the files behind the calendars last changed.
-pub type Stamp = [Option<SystemTime>; 2];
+pub type Stamp = [Option<SystemTime>; 3];
 
 /// What was read of the calendars off the window's thread.
 #[derive(Debug, Clone, Default)]
@@ -45,10 +46,10 @@ pub struct Fetched {
     pub stamp: Stamp,
 }
 
-/// Changes when any pane writes a calendar's copy, or adds or removes a
-/// calendar.
+/// Changes when any pane writes a calendar's copy, adds or removes a
+/// calendar, or changes how one is drawn.
 fn stamp(dir: &Path) -> Stamp {
-    ["calendars", "calendar-links.json"].map(|name| {
+    ["calendars", "calendar-links.json", "calendar-looks.json"].map(|name| {
         let found = std::fs::metadata(dir.join(name)).ok()?;
         found.modified().ok()
     })
@@ -68,6 +69,10 @@ pub fn fetched(dir: &Path, zone: &Zone, now: u64, ask: Ask) -> Fetched {
         }
         feeds::refresh(dir, &calendars, now)
     });
+    // A calendar new to the list gets its colour before the stamp is
+    // taken, so the file that keeps it does not read as a change.
+    let (calendars, _) = feeds::load(dir);
+    looks::resolve(dir, &calendars);
     let stamp = stamp(dir);
     Fetched {
         failures,
@@ -85,8 +90,9 @@ fn fresh(at: Option<u64>, now: u64) -> bool {
 pub struct OnDay {
     /// The events with a time.
     pub events: Vec<Item>,
-    /// The titles of the events that last the whole day.
-    pub all_day: Vec<String>,
+    /// The titles of the events that last the whole day, with the colours
+    /// of their calendars.
+    pub all_day: Vec<(String, Hue)>,
     /// The calendars with more on the day than is drawn.
     pub crowded: Vec<String>,
 }
@@ -95,6 +101,8 @@ pub struct OnDay {
 pub struct Calendars {
     /// Each calendar that is named, in the order of its copy in `feeds`.
     pub known: Vec<Calendar>,
+    /// How each of them is drawn, in the same order.
+    pub looks: Vec<Look>,
     /// Why `settings.toml` was not used for calendars, when it was not.
     refused: Option<String>,
     /// The last good copy of each calendar.
@@ -161,6 +169,7 @@ impl Calendars {
         if let Some(loaded) = read.loaded {
             self.refused = loaded.refused;
             self.known = loaded.calendars;
+            self.looks = loaded.looks;
             self.feeds = loaded.feeds;
             self.gaps = loaded.gaps;
             self.stamp = read.stamp;
@@ -177,7 +186,12 @@ impl Calendars {
 
     pub fn on_day(&self, zone: &Zone, day: i64) -> OnDay {
         let mut found = OnDay::default();
-        for cached in &self.feeds {
+        for (at, cached) in self.feeds.iter().enumerate() {
+            // A hidden calendar is still kept, and shows again at once.
+            let look = self.look(at);
+            if !look.shown {
+                continue;
+            }
             let on_day = cached.feed.on_day(zone, day);
             if on_day.len() >= MOST_A_DAY {
                 found.crowded.push(cached.name.clone());
@@ -185,7 +199,7 @@ impl Calendars {
             for shown in on_day {
                 if shown.all_day {
                     let title = format!("{} · {}", shown.title, cached.name);
-                    found.all_day.push(title);
+                    found.all_day.push((title, look.hue));
                     continue;
                 }
                 let clock = |moment| clock_text(zone.wall(moment));
@@ -196,7 +210,7 @@ impl Calendars {
                 let unconverted = unconverted.map(|zone| format!(" {zone} time, not converted"));
                 let unconverted = unconverted.unwrap_or_default();
                 found.events.push(Item {
-                    what: What::Event,
+                    what: What::Event(look.hue),
                     title: shown.title,
                     note: format!("{start} to {end}{unconverted} · {}", cached.name),
                     start: minute(zone, day, shown.start),
@@ -205,6 +219,15 @@ impl Calendars {
             }
         }
         found
+    }
+
+    /// How the calendar at a place in the list is drawn.
+    pub fn look(&self, at: usize) -> Look {
+        let first = Look {
+            hue: Hue::ALL[at % Hue::ALL.len()],
+            shown: true,
+        };
+        self.looks.get(at).copied().unwrap_or(first)
     }
 
     /// When a calendar's copy was fetched, in words.

@@ -48,10 +48,8 @@ impl Screen {
             let words = String::from("Only what is new");
             second = second.push(self.switch(id, words, self.since, Act::Since));
         }
-        if self.may_split() {
-            let words = String::from("Side by side");
-            second = second.push(self.switch(id, words, self.split, Act::Split));
-        }
+        let words = String::from("Side by side");
+        second = second.push(self.switch(id, words, self.split, Act::Split));
         second = second.push(self.switch(id, String::from("Files"), self.files, Act::Files));
         let first = first.spacing(space::M).align_y(iced::Center);
         let second = second.spacing(space::M).align_y(iced::Center);

@@ -92,6 +92,7 @@ pub fn remove(dir: &Path, name: &str) -> Result<(), String> {
     let slug = store::slug(name);
     if !named.iter().any(|known| store::slug(&known.name) == slug) {
         feeds::forget(dir, name);
+        super::looks::forget(dir, name);
     }
     Ok(())
 }

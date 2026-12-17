@@ -17,6 +17,7 @@ Everything is in the app's state folder, beside the saved workspace.
 | `exports/worklog-<day>.md` | A day you exported as Markdown |
 | `settings.toml` | The calendars you named, under `[[calendars]]`, and the break settings, under `[breaks]` |
 | `calendar-links.json` | The calendars added in the Calendar tab, readable by you only |
+| `calendar-looks.json` | Each calendar's colour and whether it is shown. No link |
 | `calendars/<name>.ics` | The last good copy of each calendar, readable by you only |
 | `calendars/<name>.fetched` | When that copy was fetched |
 
@@ -45,7 +46,9 @@ url = "https://calendar.example.com/private-abc123/basic.ics"
 ```
 
 Add one `[[calendars]]` table per calendar. Each needs its own name. A
-`webcal://` link is read as `https://`.
+`webcal://` link is read as `https://`. A `colour` and a `shown` key are
+optional: see [calendar.md](calendar.md). A calendar unticked in the
+Calendar tab is hidden here too, and its time is free to plan on.
 
 **The link is a secret.** Anyone who holds it can read the calendar. The
 app shows only the name you gave. It passes the link to `/usr/bin/curl` on
@@ -74,7 +77,7 @@ It is a viewer. Nothing is ever written to a calendar.
 
 | Read | Not read |
 | --- | --- |
-| Title, start, end or duration | Place, description, people, alarms, colours |
+| Title, start, end or duration | Place, description, people, alarms, the feed's own colours. Each calendar has a colour chosen in the app |
 | Whole-day events, shown above the timeline | Free or busy marking: every event is drawn |
 | Times in UTC | |
 | Times in this Mac's own zone, and times with no zone | Times in any other zone: see below |

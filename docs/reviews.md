@@ -10,6 +10,9 @@ command palette.
 page that shows exactly what it says. Nothing else here writes to GitHub:
 no push, no new pull request, no reply, no resolved thread, no merge.
 
+**PR feedback** in the head lists every note you posted and what became of
+it, read from GitHub: see [pr-feedback.md](pr-feedback.md).
+
 ## Which projects
 
 Only the projects registered in the app. For each, the app reads the

@@ -17,6 +17,7 @@ use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::shell::ledger;
 use crate::shell::worklog::feeds::Secret;
+use crate::shell::worklog::looks::{Change, Hue};
 use crate::shell::worklog::totals::Names;
 use crate::shell::worklog::zone::{Zone, day_label, week_label, week_start};
 use crate::shell::worklog::{Log, Record};
@@ -58,6 +59,12 @@ pub enum CalendarMessage {
     Add,
     /// Take away a calendar that was added in the app.
     Remove(String),
+    /// Show a calendar's events, or hide them.
+    Shown(String, bool),
+    /// Open the colours of a calendar, or put them away.
+    Colours(Option<String>),
+    /// Draw a calendar in a colour.
+    Hue(String, Hue),
     /// The calendars were read, and fetched when that was asked.
     Fetched(Arc<Fetched>),
 }
@@ -92,6 +99,8 @@ pub struct CalendarPane {
     form: links::Form,
     /// A calendar was added and its first fetch has not ended.
     added: bool,
+    /// The calendar whose colours are open to choose from.
+    colours: Option<String>,
     /// What the person chose to see. None is the week, or the way to add a
     /// calendar when there is none.
     view: Option<View>,
@@ -132,6 +141,7 @@ impl CalendarPane {
             again: None,
             form: links::Form::default(),
             added: false,
+            colours: None,
             view: None,
             day: 0,
             days: Vec::new(),
@@ -283,7 +293,10 @@ impl CalendarPane {
         // A worklog pane that is open reads what was changed here.
         let changes = matches!(
             message,
-            CalendarMessage::Act(..) | CalendarMessage::Fetched(_)
+            CalendarMessage::Act(..)
+                | CalendarMessage::Fetched(_)
+                | CalendarMessage::Shown(..)
+                | CalendarMessage::Hue(..)
         );
         let task = match message {
             CalendarMessage::Tick => {
@@ -301,6 +314,14 @@ impl CalendarPane {
                 match message {
                     CalendarMessage::Add => task = self.add(id),
                     CalendarMessage::Remove(name) => task = self.remove(id, &name),
+                    CalendarMessage::Shown(name, shown) => {
+                        self.change_look(&name, Change::Shown(shown));
+                    }
+                    CalendarMessage::Colours(name) => self.colours = name,
+                    CalendarMessage::Hue(name, hue) => {
+                        self.change_look(&name, Change::Hue(hue));
+                        self.colours = None;
+                    }
                     CalendarMessage::Show(view) => self.view = Some(view),
                     CalendarMessage::Go(day) => self.go(day),
                     CalendarMessage::WholeDay(whole) => self.whole = whole,

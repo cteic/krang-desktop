@@ -102,12 +102,10 @@ impl Screen {
         self.bounds.width - if files { look::FILES } else { 0.0 }
     }
 
-    pub fn may_split(&self) -> bool {
-        self.width() >= look::SPLIT
-    }
-
+    /// Two versions side by side, at any width. In a narrow pane each
+    /// side wraps its lines sooner.
     pub fn splits(&self) -> bool {
-        self.split && self.may_split()
+        self.split
     }
 
     /// How many characters of the data face fit in one line of one side.
@@ -233,7 +231,7 @@ impl Screen {
             .map(|(at, note)| Remark {
                 old: note.old,
                 line: marks::place(note, &entry.file),
-                who: String::from("Your note"),
+                who: whose(note),
                 text: note.text.clone(),
                 note: Some(at),
             })
@@ -279,6 +277,19 @@ impl Screen {
         entry.fresh = None;
         viewed
     }
+}
+
+/// Who wrote a note, with its kind and label when they were chosen.
+fn whose(note: &marks::Note) -> String {
+    let mut who = String::from("Your note");
+    if note.label.kind == crate::review::feedback::Kind::FollowUp {
+        who.push_str(" · Follow-up");
+    }
+    let words = note.label.words();
+    if !words.is_empty() {
+        who.push_str(&format!(" · {words}"));
+    }
+    who
 }
 
 #[cfg(test)]

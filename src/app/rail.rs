@@ -1,6 +1,7 @@
 //! The rail down the left of a wide window: what belongs to the place that
 //! is open in the top bar. Home has the always-on tabs and the chats with
 //! no project. A project has its documents, chats, editors and terminals.
+//! The Chat and Code switch at its top filters Home's list: see `side.rs`.
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -13,6 +14,7 @@ use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::ProjectMessage;
 use super::shortcuts::Action;
+use super::side::{self, Side};
 use super::{App, Body, Message, NewPane, Pinned, Tab};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,12 +85,12 @@ impl App {
         Task::none()
     }
 
-    /// A new chat where the window is: in the project, or at Home in a
-    /// folder of its own.
+    /// A new chat where the window is: in the project, at Home on Chat
+    /// in a folder of its own, at Home on Code where the focused pane works.
     pub(super) fn new_chat(&mut self) -> Task<Message> {
         let agent = harness::preferred(&self.available);
         let mut spec = self.new_tab_spec(NewPane::Chat(agent));
-        if self.place().is_none()
+        if self.side() == Side::Chat
             && let Tree::Pane(pane) = &mut spec.tree
             && let PaneKind::Chat { directory, .. } = &mut pane.kind
         {
@@ -196,7 +198,10 @@ impl App {
     /// something to report: the most urgent state, and how many are in it.
     fn pinned_rows(&self) -> Element<'_, Message> {
         let shown = self.pinned_of(self.tab());
-        let rows = Pinned::ALL.map(|pinned| {
+        let listed = Pinned::ALL
+            .into_iter()
+            .filter(|pinned| shown == Some(*pinned) || self.on_side(side::pinned_side(*pinned)));
+        let rows = listed.map(|pinned| {
             let urgent = self
                 .live
                 .headline()
@@ -239,10 +244,13 @@ impl App {
         let place = self.place();
         let keys = |keys| Some(style::keys(keys));
         let act = Message::Shortcut;
+        // The tab on show is always listed, whatever the switch says.
         let here: Vec<usize> = (0..self.tabs.len())
             .filter(|index| {
                 let tab = &self.tabs[*index];
-                tab.project.as_deref() == place && self.pinned_of(tab).is_none()
+                tab.project.as_deref() == place
+                    && self.pinned_of(tab).is_none()
+                    && (*index == self.active || self.on_side(self.tab_side(tab)))
             })
             .collect();
         let (chats, others): (Vec<usize>, Vec<usize>) = here
@@ -250,7 +258,13 @@ impl App {
             .partition(|index| self.has_chat(&self.tabs[*index]));
         let mut list = column![].spacing(space::XXS);
         match place {
-            None => list = list.push(self.pinned_rows()).push(self.plugins_row()),
+            None => {
+                list = list.push(self.pinned_rows());
+                let plugins = self.pinned_of(self.tab()) == Some(Pinned::Plugins);
+                if plugins || self.on_side(side::pinned_side(Pinned::Plugins)) {
+                    list = list.push(self.plugins_row());
+                }
+            }
             Some(_) => {
                 list = list.push(self.rail_row(
                     Icon::Document,
@@ -338,7 +352,7 @@ impl App {
             )
         }))
         .spacing(space::XXS);
-        column![]
+        column![self.side_switch()]
             .extend(place.map(|path| self.project_heading(path)))
             .push(new)
             .push(

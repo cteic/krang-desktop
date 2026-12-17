@@ -975,8 +975,8 @@ pub fn guide<'a, Message: 'a>() -> Element<'a, Message> {
 /// in words, so the fills are not the only difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
-    /// An event from a calendar.
-    Event,
+    /// An event from a calendar, in the calendar's colour.
+    Event(crate::shell::worklog::looks::Hue),
     /// Time that was worked.
     Worked,
     /// A block planned for later.
@@ -988,7 +988,7 @@ pub fn block(kind: Block) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let background = match kind {
-            Block::Event => tokens.line,
+            Block::Event(hue) => super::calendar::wash(theme, hue),
             Block::Worked => tokens.ok_soft,
             Block::Planned => tokens.accent_soft,
         };
