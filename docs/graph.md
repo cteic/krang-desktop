@@ -22,6 +22,32 @@ Krang, and the links between them. Open it from the rail, from the palette
 This is not the rail's own rule. The rail sorts chats by whether they have a
 folder: see `docs/chat-code.md`.
 
+## The map
+
+The pane opens on a map of the nodes in view. It has up to four columns:
+evidence, claims and ideas, decisions, questions. A link runs from left to
+right: evidence bears on a claim, a decision rests on a claim, and both can
+answer a question. **List** shows the same nodes as rows, and **Map** returns.
+
+- Each linked argument has a band of its own, the largest at the top. Nodes
+  with no link to another node in view come last.
+- A green line supports. A dashed red line opposes. Every other link is grey.
+- A line goes round any box it does not link, so a line that touches a box
+  always belongs to it.
+- A dot on a line marks a link between Chat and Code, and a node of the other
+  side is labelled with its side.
+- The bar at a node's edge is its project's colour, and its project is named
+  under its title. What it lacks, such as **no evidence**, is in amber.
+- The filters narrow the map. A map holds at most 50 nodes. Past that the
+  pane lists them, and asks you to pick a project or a kind. In one study of
+  22 people, most attempts to follow a path failed on dense drawings of 50
+  nodes or more (<https://arxiv.org/abs/2008.07944>).
+
+Press a node to open its card, which draws it with what is at most two links
+away. Those columns follow the links and not the kinds. **List links** shows
+every link in words, those to rejected and replaced nodes included. **Close**
+returns to the map.
+
 ## What needs work
 
 The status line counts the nodes with a gap, and **Needs work** lists them.

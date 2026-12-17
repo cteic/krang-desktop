@@ -41,6 +41,9 @@ const DARK: [Color; 7] = [
 pub enum Series {
     /// One of the agents, by its place in `Agent::ALL`.
     Agent(usize),
+    /// A project in the graph, by its place in the drawing. One past the
+    /// sixth has no colour of its own; its name is always beside the mark.
+    Group(usize),
     /// Turns that ran on this Mac, in the local and hosted bar.
     Local,
     /// A row with no agent of its own, and the hosted part of that bar.
@@ -68,8 +71,9 @@ pub fn colour(theme: &Theme, series: Series) -> Color {
     };
     match series {
         Series::Agent(slot) => set[slot.min(5)],
+        Series::Group(slot) if slot < 6 => set[slot],
         Series::Local => set[6],
-        Series::Plain => mix(tokens.muted, tokens.paper, 0.35),
+        Series::Plain | Series::Group(_) => mix(tokens.muted, tokens.paper, 0.35),
         Series::Track => tokens.line,
     }
 }
