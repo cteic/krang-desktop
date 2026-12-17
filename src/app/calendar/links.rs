@@ -3,13 +3,14 @@
 //! The link is a secret. It is drawn as dots while it is typed, leaves the
 //! window when it is kept, and is in no message this pane shows.
 
-use iced::widget::{button, column, container, row, scrollable, text_input};
+use iced::widget::{button, checkbox, column, container, row, scrollable, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::app::worklog::calendars::{Ask, Calendars};
 use crate::app::worklog::{heading, label, meta};
 use crate::shell::worklog::feeds::Secret;
 use crate::shell::worklog::links;
+use crate::shell::worklog::looks::{self, Change, Hue};
 use crate::style::{self, measure, size, space};
 
 use super::{CalendarMessage, CalendarPane, Message, View};
@@ -51,6 +52,11 @@ pub struct Form {
     pub link: Secret,
 }
 
+/// The id of the dot that opens a calendar's colours, for tests.
+pub fn colour_id(pane: u64, name: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("calendar-{pane}-colour-{name}"))
+}
+
 impl CalendarPane {
     /// Keeps what was typed and fetches it. A form that was refused keeps
     /// what was typed.
@@ -77,12 +83,88 @@ impl CalendarPane {
         self.read_again(id, Ask::Read)
     }
 
+    /// Keeps a calendar's colour, or whether it is shown, and draws the
+    /// week again. Every view of it reads the change.
+    pub(super) fn change_look(&mut self, name: &str, change: Change) {
+        let Some(dir) = self.dir.as_deref() else {
+            return;
+        };
+        if let Err(problem) = looks::set(dir, name, change) {
+            self.problem = Some(problem);
+            return;
+        }
+        let known = self.calendars.known.iter();
+        if let Some(at) = known.clone().position(|calendar| calendar.name == name) {
+            let mut look = self.calendars.look(at);
+            match change {
+                Change::Hue(hue) => look.hue = hue,
+                Change::Shown(shown) => look.shown = shown,
+            }
+            if let Some(kept) = self.calendars.looks.get_mut(at) {
+                *kept = look;
+            }
+        }
+        self.go(self.day);
+    }
+
+    /// A calendar's tick, the dot that opens its colours, and the colours
+    /// when they are open.
+    fn look_of<'a>(
+        &'a self,
+        id: u64,
+        at: usize,
+        name: &'a str,
+    ) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
+        let send = move |message| Message::Calendar(id, message);
+        let look = self.calendars.look(at);
+        let open = self.colours.as_deref() == Some(name);
+        let opens = CalendarMessage::Colours((!open).then(|| name.to_string()));
+        let dot = button(style::calendar::dot(look.hue))
+            .padding(space::XS)
+            .style(style::toggle(open))
+            .on_press(send(opens));
+        let dot = container(dot).id(colour_id(id, name));
+        let owned = name.to_string();
+        let tick = checkbox(look.shown)
+            .label(name)
+            .size(measure::TICK)
+            .text_size(size::LABEL)
+            .style(style::tick)
+            .on_toggle(move |shown| send(CalendarMessage::Shown(owned.clone(), shown)));
+        let mine = row![dot, tick]
+            .spacing(space::M)
+            .align_y(Alignment::Center)
+            .into();
+        let choices = open.then(|| {
+            let mut choices = row![].spacing(space::S);
+            for hue in Hue::ALL {
+                let words = row![style::calendar::dot(hue), label(hue.name())]
+                    .spacing(space::S)
+                    .align_y(Alignment::Center);
+                let choose = CalendarMessage::Hue(name.to_string(), hue);
+                choices = choices.push(
+                    button(words)
+                        .padding(Padding::from([space::XXS, space::L]))
+                        .style(style::toggle(hue == look.hue))
+                        .on_press(send(choose)),
+                );
+            }
+            choices.wrap().into()
+        });
+        (mine, choices)
+    }
+
     pub(super) fn calendars_view(&self, id: u64) -> Element<'_, Message> {
         let send = move |message| Message::Calendar(id, message);
         let mut known = column![heading("Your calendars", "read only")].spacing(space::S);
-        for (calendar, cached) in self.calendars.known.iter().zip(&self.calendars.feeds) {
-            let name = container(label(calendar.name.as_str())).width(Length::FillPortion(2));
-            let fetched = Calendars::fetched_words(cached, &self.zone, self.now);
+        let shown = self.calendars.known.iter().zip(&self.calendars.feeds);
+        for (at, (calendar, cached)) in shown.enumerate() {
+            let (mine, choices) = self.look_of(id, at, &calendar.name);
+            let name = container(mine).width(Length::FillPortion(2));
+            let mut fetched = Calendars::fetched_words(cached, &self.zone, self.now);
+            if !self.calendars.look(at).shown {
+                fetched.push_str(", hidden");
+            }
             let fetched = container(meta(fetched)).width(Length::FillPortion(2));
             let end: Element<'_, Message> = if calendar.added {
                 button(label("Remove").style(style::inherit))
@@ -98,7 +180,12 @@ impl CalendarPane {
                 .align_x(Alignment::End);
             let line = row![name, fetched, end].align_y(Alignment::Center);
             known = known.push(line.spacing(space::L).height(measure::ROW));
+            if let Some(choices) = choices {
+                known = known.push(choices);
+            }
         }
+        let how = "Untick a calendar to hide its events everywhere. It is still fetched and kept. The dot picks its colour.";
+        let known = known.push(meta(how));
         let known = (!self.calendars.known.is_empty()).then_some(known);
         let mut steps = column![].spacing(space::M);
         for (service, words) in STEPS {
