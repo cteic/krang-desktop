@@ -51,9 +51,9 @@ pub enum PostMessage {
     Close,
 }
 
-/// The `gh` a review may be posted with. The self-test reads and draws the
+/// The `gh` a review may be posted with, or a pull request opened. The self-test reads and draws the
 /// real window, so it may post to a stand-in only.
-fn poster() -> Result<(std::path::PathBuf, String), String> {
+pub fn poster() -> Result<(std::path::PathBuf, String), String> {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if set("KRANG_SELFTEST") && !set(crate::review::ENV_BIN) {
         return Err(String::from("a self-test never posts"));

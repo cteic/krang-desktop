@@ -67,6 +67,7 @@ mod tests;
 pub use fetch::read;
 pub use keys::{Act, act};
 use paint::Paint;
+pub use posting::poster;
 use posting::{PostMessage, Posting};
 use sheet::{Remark, Row, Sheet};
 use talk::{Dock, TalkMessage};

@@ -60,6 +60,7 @@ impl ReviewsPane {
                 return read_local(id, folders);
             }
             ReviewsMessage::Local(read) => {
+                let open = self.branch().map(|(_, branch)| branch.clone());
                 let before = std::mem::take(&mut self.projects);
                 let pulls_of = |folder: &str| {
                     before
@@ -81,7 +82,8 @@ impl ReviewsPane {
                     .projects
                     .iter()
                     .filter_map(|project| Some((project.folder.clone(), project.repo()?.clone())));
-                return read_github(id, repos.collect());
+                let pulls = read_github(id, repos.collect());
+                return Task::batch([pulls, self.reread(id, open)]);
             }
             ReviewsMessage::Github(read) => {
                 self.loading = false;
@@ -198,6 +200,10 @@ impl ReviewsPane {
                 self.marks.extend(begun);
             }
             ReviewsMessage::Screen(serial, message) => return self.pass_on(id, serial, message),
+            ReviewsMessage::Begin(step) => return self.begin(id, step),
+            ReviewsMessage::Ship(serial, message) => {
+                return self.ship(id, serial, message, folders);
+            }
             // The window does these, see `App::reviews`.
             ReviewsMessage::Open(_)
             | ReviewsMessage::Copy(_)

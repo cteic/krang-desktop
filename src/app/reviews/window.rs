@@ -1,6 +1,6 @@
 //! What the window does for a reviews pane: open an address, copy text,
 //! open a chat beside with a draft, and refuse a review that must not be
-//! sent. Nothing here writes to GitHub.
+//! sent or pushed. Nothing here writes to GitHub.
 
 use iced::Task;
 
@@ -116,6 +116,10 @@ impl App {
         let Some(pane) = self.reviews_pane(id) else {
             return match message {
                 ReviewsMessage::Reviewed(of, head, findings) => self.late(&of, head, &findings),
+                ReviewsMessage::Ship(_, message) => match super::ship::late(&message) {
+                    Some(words) => self.say(words),
+                    None => Task::none(),
+                },
                 _ => Task::none(),
             };
         };
@@ -142,6 +146,12 @@ impl App {
             }
             ReviewsMessage::Start(agent) => self.review_chat(id, agent),
             ReviewsMessage::Ask(agent) => self.ask_chat(id, agent),
+            message @ (ReviewsMessage::Begin(_) | ReviewsMessage::Ship(..)) => {
+                // Asked each time: a chat may have opened since the page did.
+                let folder = pane.ship_folder();
+                pane.kept_here = folder.and_then(|folder| held(&held_chats, &folder));
+                pane.update(id, message, folders)
+            }
             // The window has nothing of its own to keep after these.
             message @ ReviewsMessage::Screen(..) => pane.update(id, message, folders),
             message => {
@@ -281,6 +291,53 @@ mod tests {
         ] {
             assert!(held(&[PathBuf::from(chat)], &chats[0]).is_some(), "{chat}");
         }
+    }
+
+    /// A chat kept to local models is looked for at every press, in the
+    /// real window state.
+    #[tokio::test]
+    async fn a_branch_whose_work_stays_on_this_mac_is_not_pushed() {
+        use super::super::ship::Step;
+        use super::super::tests;
+        let dir = std::env::temp_dir().join(format!("krang-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, _unrun) = App::boot(super::super::super::Options {
+            fresh: true,
+            state_dir: Some(dir.clone()),
+            ..Default::default()
+        });
+        app.persist = false;
+        let _ = app.update(Message::Pinned(super::super::super::Pinned::Reviews));
+        let id = app.focused_id().unwrap();
+        let made = tests::pane();
+        let pane = app.reviews_pane(id).unwrap();
+        pane.projects = made.projects;
+        let _ = tests::open_branch(pane);
+        let kept = |app: &mut App, step| {
+            let _ = app.reviews(id, ReviewsMessage::Begin(step));
+            app.reviews_pane(id).unwrap().kept_here.clone()
+        };
+        assert_eq!(kept(&mut app, Step::Open), None);
+        let spec = PaneSpec {
+            title: None,
+            kind: PaneKind::Chat {
+                agent: Agent::Claude,
+                directory: tests::branch().worktree,
+                mode: crate::chat::Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+                local_only: Some(true),
+                draft: String::new(),
+            },
+        };
+        let _ = app.split_beside(id, spec, false, true);
+        assert!(kept(&mut app, Step::Open).is_some_and(|why| why.starts_with("Not sent:")));
+        if let Some(tool) = &app.tool {
+            tool.close();
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The real window state, in a state folder of its own.
