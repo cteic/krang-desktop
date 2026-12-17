@@ -331,7 +331,7 @@ impl ReviewsPane {
                     .on_press(Message::Reviews(id, ReviewsMessage::Refresh)),
             );
         let mut body = column![head].spacing(space::XS);
-        if self.projects.is_empty() && !self.loading {
+        if self.projects.is_empty() && !self.loading && !self.board.shown {
             body = body.push(
                 label("No project is open. Open a project and its work shows here.")
                     .style(style::muted),
