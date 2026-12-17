@@ -8,8 +8,24 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::local::{git, parse_counts};
 
+/// Both must be here already, because nothing is fetched.
+fn here(folder: &Path, base: &str, head: &str) -> Result<(), String> {
+    for name in [base, head] {
+        let commit = format!("{name}^{{commit}}");
+        if git(folder, &["rev-parse", "--verify", "--quiet", &commit]).is_err() {
+            let short = match name.len() == 40 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                true => &name[..7],
+                false => name,
+            };
+            return Err(format!("{short} was not fetched to this Mac"));
+        }
+    }
+    Ok(())
+}
+
 /// How many commits the base has that the branch does not. It blocks.
 pub fn behind(folder: &Path, base: &str, head: &str) -> Result<u32, String> {
+    here(folder, base, head)?;
     let range = format!("{base}...{head}");
     let printed = git(folder, &["rev-list", "--left-right", "--count", &range])?;
     let counts = parse_counts(&printed).ok_or("git printed no count")?;
@@ -42,6 +58,7 @@ impl Drop for Scratch {
 /// objects. Those go to a folder of their own that is removed again, so the
 /// repository is only read.
 pub fn conflicts(folder: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    here(folder, base, head)?;
     let asked = [
         "rev-parse",
         "--path-format=absolute",
@@ -117,6 +134,10 @@ mod tests {
         // What cannot be worked out is an error, and never "no conflict".
         assert!(conflicts(&tree, "gone", "fix/blank-dates").is_err());
         assert!(behind(&tree, "gone", "fix/blank-dates").is_err());
+        let gone = "0".repeat(39) + "1";
+        let said = behind(&tree, "trunk", &gone).unwrap_err();
+        assert_eq!(said, "0000000 was not fetched to this Mac");
+        assert_eq!(conflicts(&tree, "trunk", &gone).unwrap_err(), said);
         let _ = std::fs::remove_dir_all(root);
     }
 }
