@@ -231,7 +231,7 @@ impl Screen {
             .map(|(at, note)| Remark {
                 old: note.old,
                 line: marks::place(note, &entry.file),
-                who: String::from("Your note"),
+                who: whose(note),
                 text: note.text.clone(),
                 note: Some(at),
             })
@@ -277,6 +277,19 @@ impl Screen {
         entry.fresh = None;
         viewed
     }
+}
+
+/// Who wrote a note, with its kind and label when they were chosen.
+fn whose(note: &marks::Note) -> String {
+    let mut who = String::from("Your note");
+    if note.label.kind == crate::review::feedback::Kind::FollowUp {
+        who.push_str(" · Follow-up");
+    }
+    let words = note.label.words();
+    if !words.is_empty() {
+        who.push_str(&format!(" · {words}"));
+    }
+    who
 }
 
 #[cfg(test)]

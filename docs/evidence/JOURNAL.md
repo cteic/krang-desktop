@@ -2222,6 +2222,38 @@ Pictures: `compare`, `compare-local` and `compare-eval`, dark and light.
 **Not checked.** A real agent on a real prompt: every run here was a
 made-up script. Answers show as plain text, not Markdown.
 
+## 2026-12-17, afternoon: PR feedback, notes kept as ground truth
+
+Pete asked for his review notes to build up as data for judging AI code
+reviewers, the reviewer study in CTE-321 to CTE-324.
+
+**What.** Each line note now takes a kind, **Fix now** or **Follow-up**, and
+an optional category and severity, one press each. Once GitHub says the
+review was posted, each note goes to `pr-feedback.jsonl` in the state
+folder. A follow-up also runs `krang issue add` once, unapproved, with the
+label `pr-feedback`. A **PR feedback** tab lists the notes with filters,
+reads what became of each from GitHub (fixed by a later commit, resolved,
+answered, merged), marks which CodeRabbit found within 3 lines, and exports
+CSV and JSONL for the study.
+
+- **Drafts never count.** A note is written only after the post succeeds.
+  A screen test keeps a note, fails a post, then posts: only the posted
+  notes with a line are in the file.
+- **A failed issue keeps the post.** The page says why, and the note keeps
+  the reason. Tested with the stand-in tracker refusing.
+- **Still one write to GitHub.** The outcome read is one GraphQL query and
+  one compare per commit. A test runs it through a wrapper that logs every
+  `gh` command: two queries and one compare, no write.
+- **Export drops other owners** a second time, whatever the file holds.
+
+`docs/pr-feedback.md` has the rules and the columns. Pictures:
+`reviews-feedback` and `review-note-kind`, dark and light.
+
+**Not checked.** A real pull request on GitHub: every read here was the
+stand-in. Real `krang issue add` was not run; its flags were read from the
+tracker's source. Issues get the tracker's default sensitivity and no
+project, which Pete may want to change.
+
 ## 2026-12-17: a colour and a tick for each calendar
 
 Pete adds several calendars, such as a family one and an availability one

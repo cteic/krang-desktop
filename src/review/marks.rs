@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::diff::{File, Sign};
+use super::feedback::Label;
 use super::words::{file_print, line_prints, print};
 
 /// What is being reviewed.
@@ -56,6 +57,9 @@ pub struct Note {
     #[serde(default)]
     pub on: String,
     pub text: String,
+    /// Fix now or follow-up, and what kind of thing it is.
+    #[serde(default)]
+    pub label: Label,
 }
 
 /// How much was left when the review was last open, for the queue, which
@@ -226,6 +230,7 @@ mod tests {
             line,
             on: on.into(),
             text: "Why?".into(),
+            label: Label::default(),
         }
     }
 

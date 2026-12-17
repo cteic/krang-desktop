@@ -132,6 +132,11 @@ pub mod tests {
         pub fn open(&self) -> Vec<Issue> {
             fetch(&self.program).unwrap()
         }
+
+        /// Each `issue add` the fake was given, one line each.
+        pub fn added(&self) -> String {
+            std::fs::read_to_string(self.dir.join("added")).unwrap_or_default()
+        }
     }
 
     impl Drop for Tracker {
