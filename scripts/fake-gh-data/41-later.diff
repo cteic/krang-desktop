@@ -1,0 +1,14 @@
+diff --git a/src/import/rows.rs b/src/import/rows.rs
+index 1111111..2222222 100644
+--- a/src/import/rows.rs
++++ b/src/import/rows.rs
+@@ -86,5 +86,6 @@ fn keep(row: &Row) -> bool {
+     let start = row.start.as_deref();
+     let end = row.end.as_deref();
+-    let blank = start.is_none() && end.is_none();
+-    in_range(start, end) || blank
++    if start.is_none() || end.is_none() {
++        return true;
++    }
++    in_range(start, end)
+ }

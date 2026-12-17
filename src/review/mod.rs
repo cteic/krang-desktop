@@ -7,10 +7,12 @@ use serde::Deserialize;
 
 pub mod checks;
 pub mod diff;
+pub mod feedback;
 pub mod gh;
 pub mod local;
 pub mod marks;
 pub mod noise;
+pub mod outcome;
 pub mod post;
 pub mod rabbit;
 pub mod repo;

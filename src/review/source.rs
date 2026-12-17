@@ -124,6 +124,27 @@ pub async fn pull_remote(
     })
 }
 
+/// What changed between two commits of a pull request, from GitHub: for
+/// a note's outcome, the commits that came after it.
+pub async fn compare(
+    program: &Path,
+    path: &str,
+    repo: &Repo,
+    base: &str,
+    head: &str,
+) -> Result<Vec<File>, String> {
+    let (base, head) = (commit(base)?, commit(head)?);
+    let printed = read(
+        program,
+        path,
+        repo,
+        "diff",
+        &format!("compare/{base}...{head}"),
+    )
+    .await?;
+    Ok(parse(&printed))
+}
+
 /// A whole file at a commit, from git on this Mac. It blocks.
 pub fn whole_here(folder: &Path, head: &str, file: &str) -> Result<String, String> {
     let named = format!("{}:{file}", commit(head)?);
