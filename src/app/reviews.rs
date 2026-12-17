@@ -1,7 +1,8 @@
 //! The reviews pane: local work that has no pull request yet, then each
-//! project's open pull requests. It reads git and `gh`. The
-//! one thing it can write is a review that the person posts from
-//! `screen/posting.rs`: nothing pushes, opens, replies, resolves or merges.
+//! project's open pull requests. It reads git and `gh`. What it can write
+//! is a review that the person posts from `screen/posting.rs`, and the
+//! commit, the push and the new pull request of `ship.rs`. Each is shown
+//! first and done on a click: nothing replies, resolves or merges.
 
 use std::sync::Arc;
 
@@ -27,15 +28,20 @@ mod queue;
 mod read;
 pub(super) mod screen;
 pub(super) mod selftest;
+mod ship;
+mod ship_view;
 mod update;
 mod window;
 
+#[cfg(test)]
+mod ship_tests;
 #[cfg(test)]
 mod tests;
 
 use queue::Progress;
 use read::{read_local, read_marks};
 use screen::Screen;
+use ship::{Ship, ShipMessage, Step};
 
 /// The row whose details are open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +105,10 @@ pub enum ReviewsMessage {
     Screen(u64, screen::ScreenMessage),
     /// How far each review was read, from the state folder.
     Marks(Arc<Vec<Record>>),
+    /// Open the page of one step for the open branch: it writes nothing.
+    Begin(Step),
+    /// For the step's page with this number, while it is the one on show.
+    Ship(u64, ShipMessage),
 }
 
 /// One project in the pane.
@@ -143,6 +153,10 @@ pub struct ReviewsPane {
     pub(super) refused: Option<String>,
     /// The review that is being read, over the queue.
     pub(super) screen: Option<Box<Screen>>,
+    /// The step towards a pull request that is on show, over the queue.
+    ship: Option<Box<Ship>>,
+    /// Why the open branch's work must stay on this Mac, when it must.
+    pub(super) kept_here: Option<String>,
     /// How many screens were opened, which numbers the next one.
     screens: u64,
     /// Whether the last review was read side by side. The next one opens
@@ -280,6 +294,9 @@ impl ReviewsPane {
     pub fn view(&self, id: u64, available: &[Agent], mode: style::Mode) -> Element<'_, Message> {
         if let Some(screen) = &self.screen {
             return screen.view(id, available, mode);
+        }
+        if let Some(ship) = &self.ship {
+            return ship.view(id);
         }
         let mut head = row![].spacing(space::M).align_y(iced::Alignment::Center);
         for filter in Filter::ALL {

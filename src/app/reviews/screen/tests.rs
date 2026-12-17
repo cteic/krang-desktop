@@ -13,14 +13,14 @@ use crate::review::diff::{parse, tests::TWO_HUNKS};
 use crate::review::tests::pulls;
 use crate::style::{self, Mode};
 
-const PANE: u64 = 9;
+pub const PANE: u64 = 9;
 
-fn bounds(width: f32) -> Rectangle {
+pub fn bounds(width: f32) -> Rectangle {
     Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 600.0))
 }
 
 /// A second file and a lock file after the first.
-fn diff() -> String {
+pub fn diff() -> String {
     let second = "diff --git a/tests/rows.rs b/tests/rows.rs\n--- a/tests/rows.rs\n+++ \
                   b/tests/rows.rs\n@@ -1 +1,2 @@\n #[test]\n+#[ignore]\n";
     let lock = "diff --git a/Cargo.lock b/Cargo.lock\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-a\n+b\n";
@@ -35,7 +35,7 @@ pub fn reading(printed: &str, head: &str) -> ScreenMessage {
     })))
 }
 
-fn target() -> Target {
+pub fn target() -> Target {
     let pull = pulls().remove(0);
     Target {
         subject: Subject::Pull("cteic/demo-api".into(), pull.number),
@@ -47,11 +47,12 @@ fn target() -> Target {
         change: Work::Pull(Box::new(pull)),
         viewer: "demo-owner".into(),
         place: Some((1, 2)),
+        read: Some("09:00".into()),
         worktree: None,
     }
 }
 
-fn screen(state: Option<PathBuf>, printed: &str) -> Screen {
+pub fn screen(state: Option<PathBuf>, printed: &str) -> Screen {
     let mut screen = Screen::new(1, target(), state);
     let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(900.0)));
     let _ = screen.update(PANE, reading(printed, "aaaa"));
@@ -62,7 +63,7 @@ fn press(screen: &mut Screen, act: Act) -> Then {
     screen.update(PANE, ScreenMessage::Act(act)).1
 }
 
-fn shows(screen: &Screen, words: &str) -> bool {
+pub fn shows(screen: &Screen, words: &str) -> bool {
     let view = screen.view(PANE, &[Agent::Claude], Mode::Dark);
     simulator(view).find(words).is_ok()
 }

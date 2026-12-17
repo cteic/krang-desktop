@@ -298,6 +298,12 @@ pub async fn send(program: &Path, path: &str, preview: &Preview) -> Result<Strin
         Err(Lost::NotStarted(why)) => return Err(Failed::Not(why)),
         Err(Lost::NoAnswer(why)) => return Err(Failed::Unknown(why)),
     };
+    answered(printed)
+}
+
+/// What GitHub said to a write: the address of what was made, or why there
+/// is none.
+pub(super) fn answered(printed: gh::Printed) -> Result<String, Failed> {
     let answer = serde_json::from_str::<Answer>(&printed.out).ok();
     match answer {
         Some(answer) if printed.ok && !answer.html_url.is_empty() => Ok(answer.html_url),

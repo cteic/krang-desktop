@@ -14,6 +14,9 @@ const PICTURES: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".svg",
 ];
 
+/// The check that no message credits a tool or a second author.
+pub const CREDITS: &str = "No attribution lines";
+
 /// The outcome of one check, with what broke it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -111,7 +114,7 @@ pub fn run(files: &[FileChange], commits: &[Commit], identity: &(String, String)
             },
         },
         Outcome {
-            name: "No attribution lines",
+            name: CREDITS,
             passed: credits.is_empty(),
             notes: credits,
         },

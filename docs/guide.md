@@ -659,8 +659,13 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 - **Read** opens a pull request or a branch on a review screen: files with
   viewed marks, a coloured diff, notes on lines, and a queue that goes up
   each stack from its base. `docs/reviewing.md` has the keys and the rules.
-- One thing can be posted: a review of one pull request, from a page that
-  shows exactly what it says. No push, no reply to a thread, no merge.
+- **What it is about** on that screen lists what is known before a merge:
+  files not read, checks, silenced checks, threads, conflicts and how far
+  behind. What is not known says so. It gives no verdict.
+- An open branch can be committed, pushed and opened as a pull request, in
+  three separate steps. A review of one pull request can be posted. Each is
+  shown exactly first and done on a click. No forced push, no push to the
+  default branch, no reply to a thread, no merge.
 - `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
   `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
 

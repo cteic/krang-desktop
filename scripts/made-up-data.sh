@@ -38,6 +38,16 @@ as_demo "$blank" add . && as_demo "$blank" commit -q -m "fix(import): check the 
 printf '# Import format\n\nA blank date is kept.\n' > "$blank/import-format.md"
 as_demo "$blank" add . && as_demo "$blank" commit -q -m "Added notes." -m "Co-Authored-By: Other Tool <tool@example.org>"
 echo "unsaved" > "$blank/scratch.txt"
+# What `origin` has, for the page that shows a push: `trunk` and no more.
+# Git connects with a stand-in, so the address on GitHub is never reached.
+# What GitHub has, for the page that shows a pull request, is the same with
+# the branch pushed.
+git init -q --bare -b trunk "$work/origin.git"
+git -C "$demo" push -q "$work/origin.git" trunk
+cp -R "$work/origin.git" "$work/github.git"
+git -C "$demo" push -q "$work/github.git" fix/date-range
+git -C "$demo" config core.sshCommand "'$PWD/scripts/fake-ssh' '$work/origin.git'"
+git -C "$demo" config ssh.variant simple
 for remote in pete-watters/tide-times acme-labs/ledger-app; do
   rm -rf "$work/home/src/${remote#*/}/.git"
   git -C "$work/home/src/${remote#*/}" init -q -b main
@@ -49,6 +59,7 @@ export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
 export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"
 export KRANG_EMULATOR_BIN="$PWD/scripts/fake-emulator"
+export KRANG_FAKE_GH_THERE="$work/github.git"
 export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
 for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE DEEPSEEK LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
@@ -96,7 +107,8 @@ done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
 for scene in reviews reviews-pull reviews-branch reviews-review \
-  review-about review-diff review-split review-narrow review-since review-note review-post; do
+  ship-commit ship-commit-shown ship-push ship-open ship-open-shown \
+  review-about review-about-branch review-diff review-split review-narrow review-since review-note review-post; do
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"

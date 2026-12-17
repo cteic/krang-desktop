@@ -6,17 +6,22 @@
 use serde::Deserialize;
 
 pub mod checks;
+pub mod commit;
 pub mod diff;
 pub mod gh;
 pub mod local;
 pub mod marks;
+pub mod merge;
 pub mod noise;
 pub mod post;
+pub mod propose;
+pub mod push;
 pub mod rabbit;
 pub mod repo;
 pub mod rules;
 pub mod source;
 pub mod words;
+mod write;
 
 /// The variable that names another program to run as `gh`.
 pub const ENV_BIN: &str = "KRANG_GH_BIN";
@@ -29,6 +34,8 @@ pub enum CheckState {
     Passed,
     Failed,
     Pending,
+    /// It was skipped, or it ended and gave no verdict. It did not pass.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +93,9 @@ pub struct Pull {
     pub additions: u32,
     pub deletions: u32,
     pub conflicting: bool,
+    /// Whether it merges with no conflict. None until GitHub has worked
+    /// that out.
+    pub mergeable: Option<bool>,
     /// GitHub says the head is behind its base.
     pub behind: bool,
     /// `APPROVED`, `CHANGES_REQUESTED` or `REVIEW_REQUIRED`, when set.
@@ -94,6 +104,8 @@ pub struct Pull {
     /// The date of the newest commit. GitHub gives no time of the push.
     pub committed: Option<String>,
     pub checks: Vec<Check>,
+    /// How many checks GitHub has, which may be more than were read.
+    pub check_count: usize,
     pub reviews: Vec<Review>,
     pub threads: Vec<Thread>,
     /// How many threads GitHub has, which may be more than were read.
@@ -294,7 +306,10 @@ impl From<RawCheck> for Check {
                 Some("FAILURE" | "ERROR") => CheckState::Failed,
                 _ => CheckState::Pending,
             },
-            (Some("COMPLETED"), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")) => CheckState::Passed,
+            (Some("COMPLETED"), Some("SUCCESS")) => CheckState::Passed,
+            (Some("COMPLETED"), None | Some("NEUTRAL" | "SKIPPED" | "STALE")) => {
+                CheckState::Unknown
+            }
             (Some("COMPLETED"), _) => CheckState::Failed,
             _ => CheckState::Pending,
         };
@@ -357,9 +372,7 @@ impl From<RawPull> for Pull {
             Some(commit) => (commit.committed_date, commit.status_check_rollup),
             None => (None, None),
         };
-        let checks = rollup
-            .map(|rollup| rollup.contexts.nodes)
-            .unwrap_or_default();
+        let checks = rollup.map(|rollup| rollup.contexts).unwrap_or_default();
         let reviews = raw.reviews.nodes.into_iter().filter_map(|review| {
             Some(Review {
                 author: review.author.map(|author| author.login).unwrap_or_default(),
@@ -381,11 +394,17 @@ impl From<RawPull> for Pull {
             additions: raw.additions,
             deletions: raw.deletions,
             conflicting: raw.mergeable.as_deref() == Some("CONFLICTING"),
+            mergeable: match raw.mergeable.as_deref() {
+                Some("MERGEABLE") => Some(true),
+                Some("CONFLICTING") => Some(false),
+                _ => None,
+            },
             behind: raw.merge_state_status.as_deref() == Some("BEHIND"),
             decision: raw.review_decision.filter(|decision| !decision.is_empty()),
             updated: raw.updated_at,
             committed,
-            checks: checks.into_iter().map(Check::from).collect(),
+            check_count: checks.total_count,
+            checks: checks.nodes.into_iter().map(Check::from).collect(),
             reviews: reviews.collect(),
             thread_count: raw.review_threads.total_count,
             threads: raw
@@ -515,7 +534,8 @@ pub(crate) mod tests {
         let expected = [
             ("build", CheckState::Passed),
             ("lint", CheckState::Failed),
-            ("docs", CheckState::Passed),
+            // Skipped, so it did not run.
+            ("docs", CheckState::Unknown),
             ("unit tests", CheckState::Pending),
             ("CodeRabbit", CheckState::Passed),
             ("deploy preview", CheckState::Failed),
