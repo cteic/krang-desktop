@@ -18,6 +18,7 @@ use crate::review::source::Reading;
 use crate::review::words::{fresh, line_prints};
 
 mod about;
+mod facts;
 mod fetch;
 mod keys;
 mod list;
@@ -62,6 +63,8 @@ pub mod for_test {
 }
 
 #[cfg(test)]
+mod facts_tests;
+#[cfg(test)]
 mod tests;
 
 pub use fetch::read;
@@ -75,6 +78,8 @@ use talk::{Dock, TalkMessage};
 #[derive(Debug, Clone)]
 pub enum ScreenMessage {
     Read(Arc<Result<Reading, String>>),
+    /// How the change stands to its base, from git on this Mac.
+    Local(Arc<facts::Local>),
     /// A file's colours, by its path.
     Painted(String, Arc<Vec<Paint>>),
     /// A whole file, for the lines its diff leaves out.
@@ -117,6 +122,8 @@ pub struct Target {
     pub viewer: String,
     /// Its place in its stack from the base up, and the stack's length.
     pub place: Option<(usize, usize)>,
+    /// When the queue was read, as `09:00`: what GitHub said is from then.
+    pub read: Option<String>,
     /// Where a pull request's branch is checked out here, if it is.
     pub worktree: Option<String>,
 }
@@ -213,6 +220,8 @@ pub struct Screen {
     pub remote: bool,
     pub record: Record,
     pub entries: Vec<Entry>,
+    /// What git said about the base. None until it has answered.
+    pub local: Option<Arc<facts::Local>>,
     /// The file on show. None shows what the change is about.
     pub at: Option<usize>,
     pub page: Page,
