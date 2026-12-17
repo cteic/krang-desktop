@@ -16,7 +16,7 @@ use crate::style::{self, measure, size, space};
 
 use super::super::probe::probe;
 use super::touch_area::TouchArea;
-use super::{Control, ControlMessage, Message, PreviewMessage, PreviewPane};
+use super::{Control, ControlMessage, Launch, Message, PreviewMessage, PreviewPane};
 
 /// One line of the device list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,7 +249,7 @@ impl PreviewPane {
             return quiet("Looking for simulators and emulators").into();
         }
         let mut list = column![].spacing(space::M);
-        if let Some((device, _)) = &self.starting {
+        if let Some(Launch { device, .. }) = &self.starting {
             let first = match device.platform {
                 Platform::Ios => "It takes a minute or so the first time.",
                 Platform::Android => "The emulator opens a window of its own too.",
