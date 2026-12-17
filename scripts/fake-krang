@@ -14,6 +14,10 @@
 # fails. As in the real tracker, leaving in_progress or in_review ends the
 # claim. FAKE_KRANG_SET=fail makes every `issue set` fail, naming the title.
 # FAKE_KRANG_LIST=long adds enough issues for a long, partly old list.
+#
+# `issue add <title> ...` prints a new made-up issue, DEMO-20 and up. With
+# FAKE_KRANG_DIR it adds the whole command to the file `added` there.
+# FAKE_KRANG_ADD=fail makes it fail as a busy store does.
 case " $* " in
 *" issue ls "*" --status done "*)
   cat <<'JSON'
@@ -53,6 +57,22 @@ JSON
   exit 0
   ;;
 esac
+if [ "${1:-} ${2:-}" = "issue add" ]; then
+  if [ "${FAKE_KRANG_ADD:-}" = "fail" ]; then
+    echo "conflict: the work store is busy" >&2
+    exit 1
+  fi
+  case "${3:-}" in ""|-*) echo 'Usage: krang issue add "title"' >&2; exit 1 ;; esac
+  count=20
+  if [ -n "${FAKE_KRANG_DIR:-}" ]; then
+    mkdir -p "$FAKE_KRANG_DIR"
+    # One line for each, with the description's line breaks as spaces.
+    { printf '%s' "$*" | tr '\n' ' '; echo; } >> "$FAKE_KRANG_DIR/added"
+    count=$((19 + $(wc -l < "$FAKE_KRANG_DIR/added")))
+  fi
+  printf '{"id":"DEMO-%s","status":"backlog","approved":false}\n' "$count"
+  exit 0
+fi
 if [ "${1:-}" = "briefing" ]; then
   if [ "${FAKE_KRANG_BRIEFING:-}" = "fail" ]; then
     echo "not_found: no work directory at /Users/demo/.krang/work; run krang work init" >&2
