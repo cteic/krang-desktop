@@ -2247,3 +2247,59 @@ the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
 
 **Not checked.** The hero and plugins demo tours were changed to press
 Code first, and were not recorded again.
+
+## 2026-12-17, afternoon: commit, push and open a pull request from a branch
+
+Pete asked for the steps between a finished branch and its pull request.
+
+**What.** An open local branch in the reviews pane has three buttons, one
+each for a commit, a push and a pull request. Each opens a page that shows
+exactly what would happen. Only that page has the button that does it, and
+no step starts the next.
+
+- **What was shown is what is done.** Each button looks again first. A
+  branch, a ticked file, `origin` or GitHub that moved is refused, with the
+  reason.
+- **Staged work is not swept in.** The commit takes the ticked files only.
+  What was staged and not ticked is named and stays staged.
+- **A hook that fails leaves nothing behind.** The page shows what it
+  printed, and the message stays.
+- **No way to force.** No forced push, no skipped hook, no push to `main`,
+  `master` or the default branch, and nothing for another owner.
+- **A pushed branch stays in the list** until its pull request is open. It
+  was compared with its own copy on `origin`, so it left the list at once.
+
+`docs/reviews.md` has the rules. Evidence: tests in temporary repositories
+with a bare repository for GitHub, reached through `scripts/fake-ssh`, and
+`scripts/fake-gh` for the pull request. Pictures: `ship-commit`,
+`ship-commit-shown`, `ship-push`, `ship-open` and `ship-open-shown`, dark
+and light.
+
+**Not checked.** No push and no pull request was made on the real GitHub.
+The message and text boxes look empty in the pictures: the window capture
+misses text in an editor, in the Compare pictures too. The same page drawn
+by the test renderer shows it.
+
+## 2026-12-17, afternoon: what is known before a merge
+
+Pete asked for one screen to answer "is this safe to merge?".
+
+**What.** The **What it is about** page now lists the facts for a pull
+request or a branch: files changed and not read, checks, silenced checks,
+open threads, conflicts and how far behind. Each line opens its source.
+There is no verdict and no merge button.
+
+- **Unknown is a state of its own.** A skipped or neutral check read as
+  passed before. It is unknown now, here and in the queue.
+- **Gaps are named.** The page counts the checks, threads and files that
+  GitHub has and the app did not read.
+- **A trial merge on this Mac** answers for a branch, and for a pull request
+  that GitHub has not worked out. A test found that `git merge-tree` ends
+  with 1 both for a conflict and for a commit it does not have. The second
+  is an error, and never "no conflict".
+
+`docs/reviewing.md` has the rules. Evidence: six page tests, and one test
+in a temporary repository that also checks nothing is written to it.
+Pictures: `review-about` and `review-about-branch`, dark and light.
+
+**Not checked.** A real pull request was not opened on this page.

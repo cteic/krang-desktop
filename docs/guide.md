@@ -659,6 +659,9 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 - **Read** opens a pull request or a branch on a review screen: files with
   viewed marks, a coloured diff, notes on lines, and a queue that goes up
   each stack from its base. `docs/reviewing.md` has the keys and the rules.
+- **What it is about** on that screen lists what is known before a merge:
+  files not read, checks, silenced checks, threads, conflicts and how far
+  behind. What is not known says so. It gives no verdict.
 - An open branch can be committed, pushed and opened as a pull request, in
   three separate steps. A review of one pull request can be posted. Each is
   shown exactly first and done on a click. No forced push, no push to the
