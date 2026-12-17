@@ -15,6 +15,7 @@ pub mod briefing;
 pub mod checkin;
 pub mod estimate;
 pub mod fit;
+pub mod nodes;
 pub mod plan;
 pub mod queue;
 pub mod triage;

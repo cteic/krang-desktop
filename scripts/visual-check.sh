@@ -111,6 +111,9 @@ scene review-since - 4 KRANG_SELFTEST_PROMPTS=' ' "${read}S]s" $reviews
 scene review-note - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTnc" $reviews
 scene review-post - 5 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTwL" $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+# The graph's Code side, then a node opened whose link crosses to Chat.
+scene graph graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
+scene graph-open graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
 plan="KRANG_NOW=$dashboard_now TZ=UTC"

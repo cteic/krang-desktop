@@ -581,6 +581,12 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
 
+## The graph
+
+**Graph** in the rail lists Krang's questions, claims, evidence and
+decisions, and how they link your projects. Chat and Code are two views of
+one store, so a link may cross between them. `docs/graph.md` has the rules.
+
 ## The planner
 
 **Plan** in a work pane lays the issues you mean to start out in a window
@@ -1272,7 +1278,7 @@ mode = "split"              # edit, split or preview
 | `chat`     | `agent`, `directory`, `mode`                | as in the app                       |
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
 | `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
-| `graph`    | `directory`                                 | opens the folder as a vault in an editor pane; there is no graph pane |
+| `graph`    | `view`: `chat`, `code` or `both`            | the graph pane; with a `directory`, as in the first version, the folder opens as a vault in an editor pane |
 
 Every pane also takes `title` and `is_focused`.
 

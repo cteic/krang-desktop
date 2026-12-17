@@ -62,6 +62,13 @@ type = "chat"
 agent = "claude"
 directory = "$HOME/src/demo-api"
 TOML
+cat > "$work/graph.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "code"
+TOML
 cat > "$work/work.toml" <<TOML
 title = "demo-api"
 [[panes]]

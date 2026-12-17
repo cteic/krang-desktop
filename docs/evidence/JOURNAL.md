@@ -2277,3 +2277,35 @@ the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
 
 **Not checked.** The hero and plugins demo tours were changed to press
 Code first, and were not recorded again.
+
+## 2026-12-17, evening: a graph of questions, claims and evidence
+
+Pete asked what happened to the discourse graph that was to link projects
+and ideas. The first version drew one from a notes folder, and it left with
+that version. The tracker had since gained nodes, and held none.
+
+**What.** A **Graph** tab in the rail and the palette. It lists the
+questions, claims, evidence and decisions kept in Krang, by project, with
+every link read from both ends. Chat and Code are two views of one store,
+and a link may cross between them. **Needs work** lists what is missing: a
+question with no answer, a claim with no evidence, a decision past its
+review date.
+
+- **One store, not two.** Two graphs were asked for, and they overlap. The
+  tracker refuses a link between stores, so the domain of a node picks its
+  side and the store stays whole.
+- **An unknown domain is private.** It goes to Chat, so a new one is never
+  taken for code work by mistake.
+- **Two counts, no score.** A claim says `1 for, 1 against`. A single number
+  would hide that it is contested.
+- **The source comes before the text**, and reject is as near as confirm.
+  In published experiments people took a model's suggestion too readily.
+- **An agent reads none of it here.** `kd panes` says only `graph`.
+
+`docs/graph.md` has the rules. Evidence: unit tests for the sides, the
+links, the gaps and the filters, pane tests over `scripts/fake-krang`, and
+a window test that opens every made-up node and finds no title in what `kd`
+is told. Pictures: `graph` and `graph-open`, dark and light.
+
+**Not checked.** The pane over the real tracker, and a store of hundreds of
+nodes.
