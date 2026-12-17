@@ -33,7 +33,7 @@ The last line of the screen shows them.
 | `N` `P` | Next and previous review that is not read |
 | `o` or Enter | Open the fold you are on, or a folded file |
 | `s` | Only what is new since you viewed each file |
-| `d` | Side by side, where the diff is 940 points wide or more |
+| `d` | Side by side at any width. In a narrow pane each side wraps sooner. The next review opens the same way |
 | `f` | Show or hide the files. In a narrow pane it is the list or the diff |
 | `i` | What the change is about: the author's words, checks, threads |
 | `c` | A note on this line, or edit the note you are on |
