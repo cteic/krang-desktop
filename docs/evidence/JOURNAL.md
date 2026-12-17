@@ -2189,3 +2189,35 @@ cost.
 
 Not checked: whether a plugin is used, which no CLI here says; Gemini's
 extensions; a real update that fetches a new version.
+
+## 2026-12-17, morning: one prompt to several agents, side by side
+
+Pete asked for a way to compare models on the same prompt, and to keep
+sets of prompts that check the answers.
+
+**What.** A **Compare** tab, in the rail and the palette. Tick 2 to 4
+agents, type one prompt, and each answer streams into its own column, with
+the model, the wall time, and cost and tokens only when the agent's own
+output reports them. Each column has a Best pick and a 1 to 5 score.
+**Eval sets** run a saved list of cases, each a prompt with `contains`,
+`pattern` or `command` checks, into a table of pass and fail per agent,
+with totals and the median time. Runs and sets are JSON under
+`compare/` in the state folder, and earlier runs open again from a list.
+
+- **One guard for a prompt kept on this Mac.** The same rule a held chat
+  uses greys out every hosted agent with its reason, and is asked again
+  just before each agent starts. Removing either half makes the window
+  test fail: with the check at start gone, a made-up Claude Code ran on a
+  kept prompt.
+- **A command check never runs without a yes** to the set as it is. Any
+  change to the set asks again.
+- **No new credential handling.** Each agent runs on its login or the key
+  chosen for it in Billing, read only, in an empty folder.
+
+`docs/compare.md` has the rules. Evidence: three window tests run made-up
+agents through the real runner (a comparison, an eval table, the kept
+prompt), beside unit tests for the checks, the store and the guard.
+Pictures: `compare`, `compare-local` and `compare-eval`, dark and light.
+
+**Not checked.** A real agent on a real prompt: every run here was a
+made-up script. Answers show as plain text, not Markdown.
