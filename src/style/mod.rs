@@ -427,12 +427,33 @@ pub fn short_paths(text: &str, folder: Option<&std::path::Path>) -> String {
 }
 
 fn short_paths_in(text: &str, folder: Option<&str>, home: Option<&str>) -> String {
-    let mut shown = text.to_string();
-    if let Some(folder) = folder.filter(|folder| folder.len() > 1) {
-        shown = shown.replace(&format!("{}/", folder.trim_end_matches('/')), "");
-    }
-    if let Some(home) = home.filter(|home| home.len() > 1) {
-        shown = shown.replace(&format!("{}/", home.trim_end_matches('/')), "~/");
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    let folder = folder
+        .map(|path| path.trim_end_matches('/'))
+        .filter(|path| !path.is_empty());
+    let home = home
+        .map(|path| path.trim_end_matches('/'))
+        .filter(|path| !path.is_empty());
+    let mut boundary = true;
+    while let Some(ch) = rest.chars().next() {
+        if boundary && ch == '/' {
+            let suffix = |root: &str| rest.strip_prefix(root)?.strip_prefix('/');
+            if let Some(tail) = folder.and_then(suffix) {
+                rest = tail;
+                boundary = false;
+                continue;
+            }
+            if let Some(tail) = home.and_then(suffix) {
+                shown.push_str("~/");
+                rest = tail;
+                boundary = false;
+                continue;
+            }
+        }
+        shown.push(ch);
+        rest = &rest[ch.len_utf8()..];
+        boundary = ch.is_whitespace() || matches!(ch, '\'' | '"' | '(' | '[' | '=');
     }
     shown
 }
@@ -462,6 +483,28 @@ pub fn window_size(setting: Option<&str>) -> Option<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abbreviates_only_paths_that_start_at_a_boundary() {
+        let folder = Some("/Users/demo/my app");
+        let home = Some("/Users/demo");
+        assert_eq!(
+            short_paths_in(
+                "cat /mirror/Users/demo/my app/a /Users/demo/my app/b",
+                folder,
+                home
+            ),
+            "cat /mirror/Users/demo/my app/a b"
+        );
+        assert_eq!(
+            short_paths_in(
+                "diff '/Users/demo/one' /backup/Users/demo/two",
+                folder,
+                home
+            ),
+            "diff '~/one' /backup/Users/demo/two"
+        );
+    }
 
     #[test]
     fn titles_are_cut_at_the_end_and_paths_at_the_start() {
