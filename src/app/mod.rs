@@ -36,6 +36,9 @@ pub mod selftest;
 mod sessions;
 mod settings;
 mod shortcuts;
+mod side;
+#[cfg(test)]
+mod side_tests;
 mod terminal;
 mod tool;
 mod topbar;
@@ -139,6 +142,8 @@ pub enum Message {
     WindowFocus(bool),
     /// Show one of the tabs that are always on offer.
     Pinned(Pinned),
+    /// The switch at the top of the rail: Chat or Code.
+    Side(side::Side),
     Usage(u64, usage::UsageMessage),
     Plugins(u64, plugins::PluginsMessage),
     Compare(u64, compare::CompareMessage),
@@ -2525,10 +2530,15 @@ impl App {
         let closed = |entry: &&history::Entry| self.pane_holding(&entry.id).is_none();
         // At Home, the chats that had no project. A project has its own.
         let here = |entry: &&history::Entry| entry.project == project;
+        // At Home, the side of the switch. A project's are all listed.
+        let side = |entry: &&history::Entry| {
+            project.is_some() || self.on_side(Some(self.entry_side(entry)))
+        };
         self.recent
             .iter()
             .filter(closed)
             .filter(here)
+            .filter(side)
             .take(RECENT_CHATS)
             .collect()
     }
@@ -2741,6 +2751,7 @@ impl App {
             }
             Action::Projects => return self.open_switcher(),
             Action::SearchChats => return self.open_search(),
+            Action::SwitchSide => return self.toggle_side(),
             Action::Sessions => return self.show_pinned(Pinned::Dashboard),
             Action::UrgentChat => {
                 return self.sessions_message(sessions::SessionsMessage::Urgent);
@@ -3073,6 +3084,7 @@ impl App {
             Message::Reopen(chat) => return self.reopen(&chat),
             Message::Search(message) => return self.search_update(message),
             Message::Pinned(pinned) => return self.show_pinned(pinned),
+            Message::Side(side) => return self.switch_side(side),
             Message::WindowFocus(focused) => {
                 self.window_focused = focused;
                 if focused {
@@ -3287,6 +3299,7 @@ impl App {
                     Some(Command::OpenDocument) => self.open_documents(true),
                     Some(Command::RescuedEdits) => self.open_rescued(),
                     Some(Command::PreviewBoth) => self.preview_both(),
+                    Some(Command::Side(side)) => self.switch_side(side),
                     None => self.focus_task(),
                 };
             }

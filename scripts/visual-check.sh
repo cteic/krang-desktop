@@ -165,7 +165,8 @@ scene compare - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare $compar
 scene compare-local - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-local $compare
 scene compare-eval - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-eval $compare
 # The same week in the Calendar tab, a day of it in a narrow window, the
-# list of calendars, and the way to add one when there is none.
+# list of calendars, and the way to add one when there is none. Two
+# calendars are drawn in their own colours, and a third is hidden.
 calendar="KRANG_NOW=$worklog_now TZ=UTC"
 scene calendar - 4 KRANG_SELFTEST_PROMPTS=' ' $calendar
 scene calendar-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=640x700 $calendar
@@ -182,6 +183,10 @@ scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output K
 # the same plan edited in the pane and changed on disk.
 scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+# The switch at the top of the rail: Chat lists the chats with no folder,
+# Code the chats and files in one. The chat on show stays listed on Code.
+scene rail-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 # Billing in Settings: the login for every agent, then a key saved, then a
 # made-up key exported before the app started. The other scenes empty every

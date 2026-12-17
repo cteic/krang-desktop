@@ -2253,3 +2253,59 @@ CSV and JSONL for the study.
 stand-in. Real `krang issue add` was not run; its flags were read from the
 tracker's source. Issues get the tracker's default sensitivity and no
 project, which Pete may want to change.
+
+## 2026-12-17: a colour and a tick for each calendar
+
+Pete adds several calendars, such as a family one and an availability one
+for work blocks, and could not tell them apart or hide one without
+removing it.
+
+**What.** The Calendars list gives each calendar a checkbox, labelled
+with its name, and a dot that opens eight colours. An event wears its
+calendar's colour as a faint fill with a solid edge, in the week, the day,
+the whole-day strip and the Worklog tab's day. A new calendar takes the
+first colour no other has. An unticked calendar is still fetched and
+kept, but its events leave every view and its time is free to plan on.
+
+- **Kept apart from the links.** Tick and colour are in
+  `calendar-looks.json`, by name. A test reads the file and finds no link.
+  A calendar in `settings.toml` may give `colour` and `shown`. A choice
+  in the app wins, and `settings.toml` is never written.
+- **Readable in every theme.** The edge is at least 3:1 against the pane
+  and the text at least 4.5:1 on the fill, in all eight themes. Green is
+  left out, as worked hours use it.
+
+Evidence: window tests hide a calendar from the week and the day and plan
+in its freed time, give two new calendars two colours, and read both
+choices back in a new pane. Pictures: `calendar`, `calendar-narrow`,
+`calendar-list` and `worklog`, dark and light, with a third calendar
+hidden.
+
+**Not checked.** A real Google calendar. The colour list was clicked in
+tests, not by a person.
+
+## 2026-12-17, afternoon: a Chat and Code switch in the rail
+
+Pete asked for a switch between personal chats and code work, like the one
+in other chat apps.
+
+**What.** Two parts at the top of the rail, **Chat** and **Code**. At Home,
+Chat lists the chats with no folder and Dashboard, Calendar and Worklog.
+Code lists the chats and terminals in a folder and Reviews, Compare and
+Plugins. Usage is on both. A new chat on Chat starts with no folder, read
+only; on Code it starts where the focused pane works. Cmd+Shift+M and the
+palette switch too, and the choice is kept in `preferences.json`.
+
+- **Only the rail is filtered.** No tab closes, and the tab on show is
+  always listed, so the switch never hides the pane in use.
+- **A project is Code.** Its rail lists everything in it, and Chat from a
+  project goes Home.
+- **Search chats is not filtered.** Cmd+Y finds a chat from either side.
+
+`docs/chat-code.md` has the rules. Evidence: five window tests (each side's
+rows and chats, the choice kept and read back, the tab on show kept in
+sight, where a new chat starts, Chat from a project) and a unit test for
+the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
+
+**Not checked.** The hero and plugins demo tours were changed to press
+Code first, and were not recorded again.

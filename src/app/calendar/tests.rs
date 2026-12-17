@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use iced_test::Simulator;
 use iced_test::selector::Candidate;
 
-use super::links::LinkField;
+use super::links::{self, LinkField};
 use super::*;
 use crate::app::worklog::calendars;
 use crate::shell::worklog::zone::tests::dublin_in_spring;
@@ -304,5 +304,116 @@ fn a_pane_left_open_over_midnight_moves_to_the_new_day() {
     let _ = pane.update(PANE, CalendarMessage::Tick);
     click(&mut pane, WIDE, "Week");
     assert_eq!(count(&pane, WIDE, "9 to 15 Mar 2026"), 1);
+    gone(&pane);
+}
+
+/// A second made-up calendar beside the first, with a swim on Monday.
+const SWIM: &str = "BEGIN:VCALENDAR\n\
+BEGIN:VEVENT\nSUMMARY:Swim\nDTSTART:20260302T070000Z\nDTEND:20260302T080000Z\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:School play\nDTSTART;VALUE=DATE:20260303\nEND:VEVENT\n\
+END:VCALENDAR\n";
+
+/// Adds Work and Family through the form, and fetches both.
+fn two_calendars(name: &str) -> CalendarPane {
+    let mut pane = monday(name);
+    let dir = pane.dir.clone().unwrap();
+    std::fs::write(dir.join("secret-def456.ics"), SWIM).unwrap();
+    for (calendar, file) in [
+        ("Work", "secret-abc123.ics"),
+        ("Family", "secret-def456.ics"),
+    ] {
+        pane.view = Some(View::Calendars);
+        add(&mut pane, calendar, &format!("{}/{file}", dir.display()));
+        settle(&mut pane, Ask::Old);
+    }
+    pane
+}
+
+fn hues(pane: &CalendarPane) -> Vec<Hue> {
+    let looks = pane.calendars.looks.iter();
+    looks.map(|look| look.hue).collect()
+}
+
+#[test]
+fn each_new_calendar_gets_its_own_colour_and_its_events_wear_it() {
+    let pane = two_calendars("hues");
+    assert_eq!(hues(&pane), [Hue::Blue, Hue::Orange]);
+    let monday = &pane.days[0];
+    let hue_of = |title: &str| {
+        let found = monday.items.iter().find(|item| item.title == title);
+        found.map(|item| item.what)
+    };
+    assert_eq!(hue_of("Stand-up"), Some(timeline::What::Event(Hue::Blue)));
+    assert_eq!(hue_of("Swim"), Some(timeline::What::Event(Hue::Orange)));
+    let tuesday = &pane.days[1].calendar.all_day;
+    assert_eq!(
+        tuesday,
+        &[(String::from("School play · Family"), Hue::Orange)]
+    );
+    gone(&pane);
+}
+
+#[test]
+fn a_hidden_calendar_leaves_the_week_and_the_day_and_frees_its_time() {
+    let mut pane = two_calendars("hide");
+    click(&mut pane, WIDE, "Calendars");
+    // The tick is a checkbox named for its calendar.
+    click(&mut pane, WIDE, "Work");
+    assert!(!pane.calendars.look(0).shown && pane.calendars.look(1).shown);
+    assert_eq!(count(&pane, WIDE, "fetched 09:00, hidden"), 1);
+    click(&mut pane, WIDE, "Week");
+    assert_eq!(count(&pane, WIDE, "Stand-up"), 0);
+    assert_eq!(count(&pane, WIDE, "Bank holiday · Work"), 0);
+    assert_eq!(count(&pane, WIDE, "Swim"), 1);
+    click(&mut pane, WIDE, "Day");
+    assert_eq!(count(&pane, WIDE, "Stand-up"), 0);
+    assert_eq!(count(&pane, WIDE, "Swim"), 1);
+    // The time the stand-up took is free to plan on.
+    let today = pane.day;
+    click(&mut pane, WIDE, "Week");
+    click_slot(&mut pane, WIDE, today, 9 * 60 + 45);
+    assert_eq!(pane.log.plans().count(), 1);
+    // It was kept: ticked again, it is back at once, with nothing fetched.
+    click(&mut pane, WIDE, "Calendars");
+    click(&mut pane, WIDE, "Work");
+    assert!(!pane.calendars.fetching);
+    click(&mut pane, WIDE, "Week");
+    assert_eq!(count(&pane, WIDE, "Stand-up"), 3);
+    // Shown, it covers the slot: a click there opens the day instead.
+    let wednesday = today + 2;
+    click_slot(&mut pane, WIDE, wednesday, 9 * 60 + 45);
+    assert_eq!(pane.log.plans().count(), 1);
+    assert_eq!(pane.shown(), View::Day);
+    gone(&pane);
+}
+
+#[test]
+fn tick_and_colour_survive_a_restart_and_the_link_is_not_kept_with_them() {
+    let mut pane = two_calendars("keep");
+    click(&mut pane, WIDE, "Calendars");
+    let mut ui = laid_out(&pane, WIDE);
+    assert!(ui.click(links::colour_id(PANE, "Family")).is_ok());
+    let sent: Vec<Message> = ui.into_messages().collect();
+    send(&mut pane, sent);
+    assert_eq!(count(&pane, WIDE, "Teal"), 1);
+    click(&mut pane, WIDE, "Teal");
+    assert_eq!(count(&pane, WIDE, "Teal"), 0, "the colours are put away");
+    click(&mut pane, WIDE, "Family");
+    assert_eq!(hues(&pane), [Hue::Blue, Hue::Teal]);
+
+    let dir = pane.dir.clone().unwrap();
+    let mut again = CalendarPane::open(Some(dir.clone()), pane.zone.clone(), pane.fixed);
+    settle(&mut again, Ask::Read);
+    assert_eq!(again.calendars.looks, pane.calendars.looks);
+    assert!(again.calendars.look(0).shown && !again.calendars.look(1).shown);
+    click(&mut again, WIDE, "Week");
+    assert_eq!(count(&again, WIDE, "Swim"), 0);
+    assert_eq!(count(&again, WIDE, "Stand-up"), 3);
+
+    let kept = std::fs::read_to_string(dir.join("calendar-looks.json")).unwrap();
+    for secret in ["abc123", "def456", "file:", "/"] {
+        assert!(!kept.contains(secret), "{kept}");
+    }
+    assert!(kept.contains("\"teal\"") && kept.contains("\"shown\": false"));
     gone(&pane);
 }

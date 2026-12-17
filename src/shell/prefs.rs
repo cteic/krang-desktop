@@ -31,6 +31,16 @@ pub enum Paint {
     Clay,
 }
 
+/// Which half of the work the rail lists at Home: chats with no folder, or
+/// chats and terminals tied to a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Chat,
+    Code,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -52,6 +62,8 @@ pub struct Prefs {
     pub billing: BTreeMap<String, crate::chat::billing::Choice>,
     /// How the app calls the person: banners, sounds, the Dock.
     pub alerts: super::alerts::Choices,
+    /// The switch at the top of the rail.
+    pub side: Side,
 }
 
 pub const RAIL: f32 = 248.0;
@@ -71,6 +83,7 @@ impl Default for Prefs {
             menu_bar: true,
             billing: BTreeMap::new(),
             alerts: super::alerts::Choices::default(),
+            side: Side::default(),
         }
     }
 }
