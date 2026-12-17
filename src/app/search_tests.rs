@@ -296,7 +296,9 @@ fn the_rail_lists_an_earlier_held_chat_without_its_title() {
     );
     held.local_only = true;
     held.agent = crate::chat::Agent::Local;
-    let app = folder.boot(&[held, chat("c-open", 200, &[("Tide tables", "Here.")])]);
+    let mut app = folder.boot(&[held, chat("c-open", 200, &[("Tide tables", "Here.")])]);
+    // Both chats have a folder, so the rail lists them on Code.
+    let _ = app.update(Message::Side(crate::app::side::Side::Code));
     assert!(shows(&app, "Tide tables"));
     assert!(shows(&app, "Title hidden"));
     assert!(!shows(&app, "Payroll ledger for March"));

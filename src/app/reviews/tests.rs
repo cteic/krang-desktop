@@ -431,3 +431,20 @@ fn only_the_branch_on_show_is_sent_for_review() {
     assert!(send(&branch).unwrap_err().contains("now has no branch"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_next_review_opens_side_by_side_when_the_last_one_was() {
+    let mut pane = pane();
+    let row = open_branch(&mut pane);
+    let _ = pane.update(PANE, ReviewsMessage::Read(row.clone()), Vec::new());
+    let serial = pane.screen.as_ref().map(|screen| screen.serial);
+    let serial = serial.unwrap_or_else(|| panic!("no screen opened"));
+    let split = screen::ScreenMessage::Act(screen::Act::Split);
+    let _ = pane.update(PANE, ReviewsMessage::Screen(serial, split), Vec::new());
+    let _ = pane.update(PANE, ReviewsMessage::Read(row), Vec::new());
+    let next = pane
+        .screen
+        .as_ref()
+        .map(|screen| (screen.serial, screen.split));
+    assert_eq!(next, Some((serial + 1, true)));
+}

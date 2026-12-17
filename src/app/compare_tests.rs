@@ -160,6 +160,8 @@ fn drain(app: &mut App, id: u64) {
 fn one_prompt_runs_on_each_ticked_agent_side_by_side() {
     let folder = Folder::new("side");
     let mut app = folder.boot();
+    // Compare is on the Code side of the rail's switch.
+    let _ = app.update(Message::Side(crate::app::side::Side::Code));
     assert!(shows(&app, "Compare"), "the rail has no way in");
     let id = open(&folder, &mut app);
     assert!(shows(&app, "Tick at least 2 agents."));
