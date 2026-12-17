@@ -9,6 +9,14 @@ layout. `directory` names the project's folder.
 | ---- | ----- |
 | ![A simulator in the preview pane, dark](../tests/visual/preview-ios-dark.png) | ![An emulator in the preview pane, light](../tests/visual/preview-android-light.png) |
 
+## Choosing a device
+
+The top of the pane has an **iOS / Android** switch and a dropdown of that
+platform's devices, such as "iPhone 17 · iOS 26.5". One that is off reads
+"· off". Choosing it shows "iPhone 16 Pro is off" and a **Start** button:
+choosing alone starts nothing. A pane keeps to the platform chosen, so iOS
+and Android each get a pane of their own.
+
 ## Both at once
 
 **Preview on both**, in the left panel and the palette, opens an iOS pane
