@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::transcript::Transcript;
 use crate::chat::{self, Agent};
+use crate::shell::prefs::Side;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,6 +110,53 @@ pub enum PaneKind {
     },
     /// The daily briefing and what waits on the owner, across projects.
     Dashboard,
+    /// Krang's questions, claims, evidence and decisions.
+    Graph {
+        /// None opens on the side the rail shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<GraphView>,
+    },
+}
+
+/// Which nodes a graph pane shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphView {
+    Chat,
+    Code,
+    Both,
+}
+
+impl GraphView {
+    pub fn of(side: Option<Side>) -> Self {
+        match side {
+            Some(Side::Chat) => GraphView::Chat,
+            Some(Side::Code) => GraphView::Code,
+            None => GraphView::Both,
+        }
+    }
+
+    pub fn side(self) -> Option<Side> {
+        match self {
+            GraphView::Chat => Some(Side::Chat),
+            GraphView::Code => Some(Side::Code),
+            GraphView::Both => None,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            GraphView::Chat => "chat",
+            GraphView::Code => "code",
+            GraphView::Both => "both",
+        }
+    }
+
+    fn from_word(word: &str) -> Option<Self> {
+        [GraphView::Chat, GraphView::Code, GraphView::Both]
+            .into_iter()
+            .find(|view| view.word() == word)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,8 +280,13 @@ fn pane_kind(id: &str, table: &toml::Table) -> Result<PaneKind, String> {
             expanded: Vec::new(),
             hidden: table.get("hidden").and_then(toml::Value::as_bool) == Some(true),
         },
-        // This shell has no graph pane: the folder opens as a vault in the
-        // editor, whose tree lists its notes.
+        // A graph of a folder is from the first version, which drew a vault:
+        // the folder opens in the editor, whose tree lists its notes.
+        "graph" if table.get("directory").is_none() => PaneKind::Graph {
+            view: text(table, "view")
+                .as_deref()
+                .and_then(GraphView::from_word),
+        },
         "graph" => PaneKind::Editor {
             vault: text(table, "directory"),
             path: None,
@@ -438,6 +491,10 @@ fn leaf_table(spec: &PaneSpec) -> toml::Table {
         PaneKind::Plugins => set("type", Some("plugins")),
         PaneKind::Compare => set("type", Some("compare")),
         PaneKind::Dashboard => set("type", Some("dashboard")),
+        PaneKind::Graph { view } => {
+            set("type", Some("graph"));
+            set("view", view.map(GraphView::word));
+        }
         PaneKind::Preview {
             directory,
             platform,
@@ -721,7 +778,7 @@ mode = "edit"
     }
 
     #[test]
-    fn a_pane_with_no_type_is_a_terminal_and_a_graph_opens_a_vault() {
+    fn a_pane_with_no_type_is_a_terminal_and_a_graph_of_a_folder_opens_a_vault() {
         let tab = parse_layout("[[panes]]\nid = \"a\"\n").map(|tab| tab.tree);
         assert!(matches!(
             tab,
@@ -736,6 +793,17 @@ mode = "edit"
             tab,
             Ok(Tree::Pane(PaneSpec {
                 kind: PaneKind::Editor { vault: Some(_), .. },
+                ..
+            }))
+        ));
+        let tab = parse_layout("[[panes]]\nid = \"a\"\ntype = \"graph\"\nview = \"both\"\n")
+            .map(|tab| tab.tree);
+        assert!(matches!(
+            tab,
+            Ok(Tree::Pane(PaneSpec {
+                kind: PaneKind::Graph {
+                    view: Some(GraphView::Both)
+                },
                 ..
             }))
         ));

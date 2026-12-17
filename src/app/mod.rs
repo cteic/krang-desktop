@@ -16,6 +16,7 @@ mod documents;
 mod editor;
 mod feed;
 mod files;
+mod graph;
 #[cfg(test)]
 mod keeping_tests;
 mod palette;
@@ -127,6 +128,7 @@ pub enum Message {
     Editor(u64, EditorMessage),
     Files(u64, FilesMessage),
     Work(u64, WorkMessage),
+    Graph(u64, graph::GraphMessage),
     Reviews(u64, ReviewsMessage),
     Preview(u64, PreviewMessage),
     /// Go to the project's preview pane, or open one beside the pane in use.
@@ -214,6 +216,7 @@ enum Body {
     Preview(Box<PreviewPane>),
     Plugins(Box<plugins::PluginsPane>),
     Compare(Box<compare::ComparePane>),
+    Graph(Box<graph::GraphPane>),
 }
 
 struct Pane {
@@ -687,6 +690,7 @@ impl App {
             Body::Work(pane) => pane.directory.as_deref().map(layout::expand_home),
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
             Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) | Body::Compare(_) => None,
+            Body::Graph(_) => None,
             Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
         }
     }
@@ -779,6 +783,15 @@ impl App {
                 let (pane, load) = DashboardPane::new(id, self.state_dir.clone());
                 task = load;
                 Body::Dashboard(Box::new(pane))
+            }
+            PaneKind::Graph { view } => {
+                let side = match view {
+                    Some(view) => view.side(),
+                    None => Some(self.side()),
+                };
+                let (pane, load) = graph::GraphPane::new(id, side);
+                task = load;
+                Body::Graph(Box::new(pane))
             }
             PaneKind::Plugins => {
                 let (pane, load) = plugins::PluginsPane::new(id);
@@ -955,6 +968,9 @@ impl App {
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Plugins(_) => PaneKind::Plugins,
             Body::Compare(_) => PaneKind::Compare,
+            Body::Graph(graph) => PaneKind::Graph {
+                view: Some(layout::GraphView::of(graph.filter.side)),
+            },
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
                 platform: preview.platform.map(|platform| platform.word().to_string()),
@@ -1233,6 +1249,8 @@ impl App {
             Body::Preview(_) => String::from("preview"),
             Body::Plugins(_) => String::from("plugins"),
             Body::Compare(_) => String::from("compare"),
+            // Never a node's title: an agent may read this with `kd panes`.
+            Body::Graph(_) => String::from("graph"),
         })
     }
 
@@ -1786,6 +1804,7 @@ impl App {
                 Body::Files(_)
                 | Body::Usage(_)
                 | Body::Work(_)
+                | Body::Graph(_)
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
                 Body::Preview(preview) => self.close_preview(id, preview),
@@ -1830,6 +1849,7 @@ impl App {
                             Body::Preview(_) => "preview",
                             Body::Plugins(_) => "plugins",
                             Body::Compare(_) => "compare",
+                            Body::Graph(_) => "graph",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2239,6 +2259,7 @@ impl App {
             Some(Body::Reviews(_)) => Some(Pinned::Reviews),
             Some(Body::Plugins(_)) => Some(Pinned::Plugins),
             Some(Body::Compare(_)) => Some(Pinned::Compare),
+            Some(Body::Graph(_)) => Some(Pinned::Graph),
             _ => None,
         }
     }
@@ -3065,6 +3086,10 @@ impl App {
                                 Some(Body::Dashboard(_)) => {
                                     self.dashboard(id, DashboardMessage::TurnEnded)
                                 }
+                                // It may have proposed a node too.
+                                Some(Body::Graph(_)) => {
+                                    self.graph(id, graph::GraphMessage::Refresh)
+                                }
                                 _ => self.work(id, WorkMessage::Refresh),
                             })
                             .collect();
@@ -3079,6 +3104,7 @@ impl App {
             Message::Editor(id, message) => return self.editor(id, message),
             Message::Files(id, message) => return self.files(id, message),
             Message::Work(id, message) => return self.work(id, message),
+            Message::Graph(id, message) => return self.graph(id, message),
             Message::Reviews(id, message) => return self.reviews(id, message),
             Message::Preview(id, message) => return self.preview(id, message),
             Message::Reopen(chat) => return self.reopen(&chat),
@@ -3844,6 +3870,7 @@ impl App {
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
+            Body::Graph(graph) => ("Graph", graph.context(), graph.status_note()),
             Body::Reviews(reviews) => (
                 "Reviews",
                 String::from("local branches and pull requests"),
@@ -4183,6 +4210,7 @@ impl App {
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Plugins(plugins)) => plugins.view(id),
                 Some(Body::Compare(compare)) => compare.view(id),
+                Some(Body::Graph(graph)) => graph.view(id),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
@@ -4411,12 +4439,15 @@ pub enum Pinned {
     Plugins,
     /// One prompt to several agents, side by side.
     Compare,
+    /// Questions, claims, evidence and decisions, across projects.
+    Graph,
 }
 
 impl Pinned {
-    const ALL: [Pinned; 6] = [
+    const ALL: [Pinned; 7] = [
         Pinned::Dashboard,
         Pinned::Usage,
+        Pinned::Graph,
         Pinned::Calendar,
         Pinned::Worklog,
         Pinned::Reviews,
@@ -4432,6 +4463,7 @@ impl Pinned {
             Pinned::Reviews => "Reviews",
             Pinned::Plugins => "Plugins",
             Pinned::Compare => "Compare",
+            Pinned::Graph => "Graph",
         }
     }
 
@@ -4444,6 +4476,7 @@ impl Pinned {
             Pinned::Reviews => PaneKind::Reviews,
             Pinned::Plugins => PaneKind::Plugins,
             Pinned::Compare => PaneKind::Compare,
+            Pinned::Graph => PaneKind::Graph { view: None },
         }
     }
 
@@ -4456,6 +4489,7 @@ impl Pinned {
             Pinned::Reviews => Icon::Review,
             Pinned::Plugins => Icon::Tasks,
             Pinned::Compare => Icon::SplitRight,
+            Pinned::Graph => Icon::Branch,
         }
     }
 }
