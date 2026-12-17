@@ -149,6 +149,12 @@ scene plugins - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins $plugin
 scene plugins-open - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-open $plugins
 scene plugins-ask - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-ask $plugins
 scene plugins-failed - 9 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-failed FAKE_PLUGINS_FAIL=codex,act $plugins
+# One prompt on three made-up agents side by side, a prompt kept on this
+# Mac with the hosted agents greyed out, and an eval set's table of results.
+compare="KRANG_NOW=$dashboard_now TZ=UTC"
+scene compare - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare $compare
+scene compare-local - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-local $compare
+scene compare-eval - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-eval $compare
 # The same week in the Calendar tab, a day of it in a narrow window, the
 # list of calendars, and the way to add one when there is none.
 calendar="KRANG_NOW=$worklog_now TZ=UTC"

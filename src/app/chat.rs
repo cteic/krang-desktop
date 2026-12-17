@@ -590,6 +590,7 @@ impl ChatPane {
                     .collect(),
                 stay: self.local_only.then(|| request.model.clone()),
                 pay: pay.clone(),
+                program: None,
             },
             directory.as_deref(),
             typed,
