@@ -156,7 +156,8 @@ scene compare - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare $compar
 scene compare-local - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-local $compare
 scene compare-eval - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-eval $compare
 # The same week in the Calendar tab, a day of it in a narrow window, the
-# list of calendars, and the way to add one when there is none.
+# list of calendars, and the way to add one when there is none. Two
+# calendars are drawn in their own colours, and a third is hidden.
 calendar="KRANG_NOW=$worklog_now TZ=UTC"
 scene calendar - 4 KRANG_SELFTEST_PROMPTS=' ' $calendar
 scene calendar-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=640x700 $calendar

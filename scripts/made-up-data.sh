@@ -282,8 +282,9 @@ done
 done
 
 # The calendar at the worklog's time, with its entries and its plan. One
-# calendar is named in the settings and one was added in the app. The setup
-# scene has neither.
+# calendar is named in the settings and two were added in the app. Each
+# gets its own colour, and Availability is hidden, so its blocks are not
+# drawn. The setup scene has none.
 cat > "$work/made-up-home.ics" <<ICS
 BEGIN:VCALENDAR
 VERSION:2.0
@@ -318,6 +319,18 @@ DTSTART;VALUE=DATE:20260305
 END:VEVENT
 END:VCALENDAR
 ICS
+cat > "$work/made-up-availability.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:focus@example.com
+SUMMARY:Focus block
+DTSTART:20260302T140000Z
+DTEND:20260302T160000Z
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+END:VEVENT
+END:VCALENDAR
+ICS
 for scene in calendar calendar-narrow calendar-list calendar-setup; do
 for theme in dark light; do
   state="$work/state-$scene-$theme"
@@ -329,7 +342,11 @@ JSON
     rm "$state/settings.toml"
   else
     cat > "$state/calendar-links.json" <<JSON
-{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"}]}
+{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"},
+{"name":"Availability","url":"file://$work/made-up-availability.ics"}]}
+JSON
+    cat > "$state/calendar-looks.json" <<JSON
+{"calendars":[{"name":"Availability","shown":false}]}
 JSON
   fi
 done

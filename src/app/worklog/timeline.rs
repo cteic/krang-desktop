@@ -7,6 +7,7 @@ use iced::widget::{
 };
 use iced::{Element, Length, Padding};
 
+use crate::shell::worklog::looks::Hue;
 use crate::shell::worklog::totals::{self, Names, spell};
 use crate::shell::worklog::zone::{DAY, Zone, clock_text};
 use crate::shell::worklog::{Draft, Kind, Log, Record};
@@ -33,7 +34,8 @@ const DAY_MINUTES: i64 = 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
-    Event,
+    /// An event, in its calendar's colour.
+    Event(Hue),
     /// An entry of the worklog. A running timer ends now.
     Worked,
     /// A planned block, by its id in the worklog.
@@ -208,7 +210,7 @@ fn block<'a>(
     send: impl Fn(Act) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
     let kind = match item.what {
-        What::Event => Block::Event,
+        What::Event(hue) => Block::Event(hue),
         What::Worked => Block::Worked,
         What::Planned(_) => Block::Planned,
     };
@@ -238,8 +240,18 @@ fn block<'a>(
     } else {
         space::NONE
     };
-    let block = container(inside.spacing(space::XS))
+    let inside = container(inside.spacing(space::XS))
         .padding(Padding::from([pad, space::S]))
+        .width(Length::Fill);
+    // An event has its calendar's colour down its side, which worked and
+    // planned blocks do not.
+    let inside: Element<'a, Message> = match item.what {
+        What::Event(hue) => row![style::calendar::edge(hue), inside]
+            .height(Length::Fill)
+            .into(),
+        What::Worked | What::Planned(_) => inside.into(),
+    };
+    let block = container(inside)
         .width(Length::Fill)
         .height(height)
         .clip(true)
@@ -370,13 +382,15 @@ pub fn hours<'a>(first: i64) -> Element<'a, Message> {
 }
 
 /// An event that lasts the whole day, in the strip over the timeline.
-pub fn whole_day<'a>(title: &'a str) -> Element<'a, Message> {
+pub fn whole_day<'a>(title: &'a str, hue: Hue) -> Element<'a, Message> {
     let words = text(title).size(size::META).wrapping(text::Wrapping::None);
-    container(words)
+    let words = container(words)
         .padding(Padding::from([space::XXS, space::S]))
+        .width(Length::Fill);
+    container(row![style::calendar::edge(hue), words].height(Length::Shrink))
         .width(Length::Fill)
         .clip(true)
-        .style(style::block(Block::Event))
+        .style(style::block(Block::Event(hue)))
         .into()
 }
 
@@ -386,8 +400,9 @@ pub struct Day<'a> {
     pub day: i64,
     /// The calendar's events with a time.
     pub events: &'a [Item],
-    /// The titles of the events that last the whole day.
-    pub all_day: &'a [String],
+    /// The titles of the events that last the whole day, and the colours
+    /// of their calendars.
+    pub all_day: &'a [(String, Hue)],
     /// The person's own entries and planned blocks.
     pub mine: &'a [Item],
     /// Minutes from midnight now, when the shown day is today.
@@ -409,8 +424,8 @@ pub fn view<'a>(
     let first = first_hour(&every, day.whole);
     let gutter = || Space::new().width(measure::HOUR_NAME);
     let mut strip = column![].spacing(space::XXS).width(Length::Fill);
-    for title in day.all_day {
-        strip = strip.push(whole_day(title));
+    for (title, hue) in day.all_day {
+        strip = strip.push(whole_day(title, *hue));
     }
     let head = row![
         gutter(),
@@ -449,7 +464,7 @@ mod tests {
 
     fn item(start: i64, end: i64) -> Item {
         Item {
-            what: What::Event,
+            what: What::Event(Hue::Blue),
             title: String::new(),
             note: String::new(),
             start,

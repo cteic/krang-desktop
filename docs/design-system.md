@@ -97,6 +97,11 @@ focused pane's status line, when other panes are beside it, is `accent_soft` wit
 14.2:1 light). A selected row is `line` with `ink` text (10.3:1 dark,
 11.7:1 light), in lists and in overlay panels alike.
 
+**Calendar colours** are eight fixed hues in `src/style/calendar.rs`, a
+darker shade for light themes and a lighter one for dark. An event is a
+wash of its hue over `paper` with `ink` text and a solid edge of the hue.
+[calendar.md](calendar.md) lists them.
+
 Outlines of secondary buttons and overlay panels use a step between `line`
 and `muted`, never `ink`. The one filled button on a surface is its main
 action (`style::primary`).

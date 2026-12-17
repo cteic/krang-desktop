@@ -5,6 +5,7 @@
 //! module and nothing else. `tokens` holds the values and the theme choice,
 //! `widget` holds one style per role and the few shared pieces of chrome.
 
+pub mod calendar;
 pub mod chart;
 pub mod diff;
 pub mod tokens;
