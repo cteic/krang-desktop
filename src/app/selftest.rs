@@ -954,6 +954,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             }
         }
         Ok(show) if show.starts_with("plugins") => super::plugins::scene::show(app, show, number),
+        Ok(show) if show.starts_with("worktrees") || show.starts_with("own-copy") => {
+            super::worktrees::scene::show(app, show, number)
+        }
         Ok(show) if show.starts_with("compare") => super::compare::scene::show(app, show, number),
         // `read-41]n` opens the review of pull request 41 and presses keys.
         Ok(show) if show.starts_with("read-") => {
@@ -1078,6 +1081,7 @@ fn report_panes(app: &App, name: &str) {
             Body::Preview(_) => String::from("preview"),
             Body::Plugins(_) => String::from("plugins"),
             Body::Compare(_) => String::from("compare"),
+            Body::Worktrees(_) => String::from("worktrees"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(

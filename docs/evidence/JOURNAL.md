@@ -2333,3 +2333,40 @@ in a temporary repository that also checks nothing is written to it.
 Pictures: `review-about` and `review-about-branch`, dark and light.
 
 **Not checked.** A real pull request was not opened on this page.
+
+## 2026-12-17, afternoon: a worktree for any chat, and a safe way to remove it
+
+Pete asked for any project chat to be able to work in its own worktree, and
+for a way to clean up afterwards (CTE-331).
+
+**What.** An empty chat in a git repository has two choices: **Project
+folder**, the default, or **Its own copy**. The copy is made when the first
+message is sent, and the header says the folder and branch. **Worktrees**
+lists every worktree of a project with its branch, unmerged commits, unsaved
+files, what is pushed, what is open in it, its age and its size.
+**Remove...** previews and a second click removes. **Clear build output...**
+does the same for cargo's `target` alone.
+
+- **A failed copy never falls back.** The message waits until the worktree is
+  there. If git refuses, nothing is sent, and only a button press goes back
+  to the project folder.
+- **Every refusal is checked twice,** at the preview and again at the click,
+  so work that appears between the two stops the removal.
+- **A program that runs from the folder stops it too,** not only one that
+  works in it. The app asks `lsof` and names the program. If that check
+  fails, the removal is refused.
+- **Git is silent about ignored files,** so the preview names the ones that
+  look like a person's own, such as `.env.local`.
+- **The first layout was wrong.** The empty chat cut off the text that says
+  `.env` is not copied. The picture showed it and no test did. The choice now
+  sits above the message box, and a narrow picture keeps it there.
+
+`docs/guide.md` has the rules and `docs/worktree-layout.md` what git itself
+does. Evidence: tests on temporary repositories for each refusal, window
+tests that click through both flows, and the pictures `worktrees`,
+`worktrees-refused`, `worktrees-remove`, `worktrees-clear`,
+`worktrees-removed`, `own-copy`, `own-copy-narrow` and `own-copy-sent`, dark
+and light.
+
+**Not checked.** Removal was never run on a real project's worktrees, and no
+real agent was started in a new copy.

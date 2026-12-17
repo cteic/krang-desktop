@@ -47,6 +47,9 @@ mod usage;
 mod web;
 mod work;
 mod worklog;
+mod worktrees;
+#[cfg(test)]
+mod worktrees_tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -147,6 +150,9 @@ pub enum Message {
     Usage(u64, usage::UsageMessage),
     Plugins(u64, plugins::PluginsMessage),
     Compare(u64, compare::CompareMessage),
+    Worktrees(u64, worktrees::WorktreesMessage),
+    /// Show the worktrees of the project a pane is in, or of the one on show.
+    ShowWorktrees(Option<u64>),
     Worklog(u64, worklog::WorklogMessage),
     Calendar(u64, calendar::CalendarMessage),
     /// Time passed, for a worklog's running timer.
@@ -214,6 +220,7 @@ enum Body {
     Preview(Box<PreviewPane>),
     Plugins(Box<plugins::PluginsPane>),
     Compare(Box<compare::ComparePane>),
+    Worktrees(Box<worktrees::WorktreesPane>),
 }
 
 struct Pane {
@@ -688,6 +695,7 @@ impl App {
             Body::Web(_) | Body::Usage(_) | Body::Dashboard(_) | Body::Worklog(_) => None,
             Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) | Body::Compare(_) => None,
             Body::Preview(pane) => pane.directory.as_deref().map(layout::expand_home),
+            Body::Worktrees(pane) => Some(pane.folder.clone()),
         }
     }
 
@@ -758,6 +766,17 @@ impl App {
                     chat.keep_local();
                 }
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
+                // The folder for chats with no project is never a checkout,
+                // even when the home folder around it is one.
+                let loose = self
+                    .state_dir
+                    .as_deref()
+                    .map(crate::chat::guard::loose_path);
+                if let (Some(loose), Some(folder)) = (loose, &chat.directory)
+                    && layout::expand_home(folder).starts_with(loose)
+                {
+                    chat.checkout = None;
+                }
                 Body::Chat(chat)
             }
             PaneKind::Usage => {
@@ -784,6 +803,13 @@ impl App {
                 let (pane, load) = plugins::PluginsPane::new(id);
                 task = load;
                 Body::Plugins(Box::new(pane))
+            }
+            PaneKind::Worktrees { directory } => {
+                let folder = directory.as_deref().map(layout::expand_home);
+                let folder = folder.unwrap_or_else(|| self.default_vault.clone());
+                let (pane, load) = worktrees::WorktreesPane::new(id, folder);
+                task = load;
+                Body::Worktrees(Box::new(pane))
             }
             PaneKind::Compare => Body::Compare(Box::new(compare::ComparePane::new(
                 self.state_dir.clone(),
@@ -955,6 +981,9 @@ impl App {
             Body::Reviews(_) => PaneKind::Reviews,
             Body::Plugins(_) => PaneKind::Plugins,
             Body::Compare(_) => PaneKind::Compare,
+            Body::Worktrees(pane) => PaneKind::Worktrees {
+                directory: Some(pane.folder.to_string_lossy().into_owned()),
+            },
             Body::Preview(preview) => PaneKind::Preview {
                 directory: preview.directory.clone(),
                 platform: preview.platform.map(|platform| platform.word().to_string()),
@@ -1233,6 +1262,7 @@ impl App {
             Body::Preview(_) => String::from("preview"),
             Body::Plugins(_) => String::from("plugins"),
             Body::Compare(_) => String::from("compare"),
+            Body::Worktrees(_) => String::from("worktrees"),
         })
     }
 
@@ -1789,7 +1819,7 @@ impl App {
                 | Body::Dashboard(_)
                 | Body::Worklog(_) => {}
                 Body::Preview(preview) => self.close_preview(id, preview),
-                Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) => {}
+                Body::Reviews(_) | Body::Calendar(_) | Body::Plugins(_) | Body::Worktrees(_) => {}
                 Body::Compare(compare) => compare.stop(),
             }
             self.note_hubs();
@@ -1830,6 +1860,7 @@ impl App {
                             Body::Preview(_) => "preview",
                             Body::Plugins(_) => "plugins",
                             Body::Compare(_) => "compare",
+                            Body::Worktrees(_) => "worktrees",
                         };
                         // A hosted agent may be the one asking.
                         let held = matches!(&self.panes.get(&id)?.body, Body::Chat(chat) if chat.local_only);
@@ -2504,11 +2535,15 @@ impl App {
         if let PaneKind::Chat { transcript, .. } = &mut spec.kind {
             transcript.chat = Some(saved.id.clone());
         }
-        // The tab goes under the project whose folder the chat ran in.
-        let project = saved
-            .directory
-            .as_deref()
-            .filter(|folder| self.projects.list.iter().any(|known| known.path == *folder));
+        // The tab goes under the project whose folder the chat ran in, or
+        // for a chat in a worktree of its own, the project it was kept with.
+        let folder = saved.directory.as_deref();
+        let known = || self.projects.list.iter().map(|known| known.path.as_str());
+        let project = known().find(|path| Some(*path) == folder).or_else(|| {
+            let linked = worktree::checkout(&layout::expand_home(folder?))?.linked;
+            let named = |path: &&str| saved.project.as_deref() == Some(&registry::name_of(path));
+            known().find(named).filter(|_| linked)
+        });
         let (tab, task) = self.build_tab(TabSpec {
             title: saved.title.clone(),
             named: false,
@@ -3110,6 +3145,8 @@ impl App {
                     return task;
                 }
             }
+            Message::Worktrees(id, message) => return self.worktrees(id, message),
+            Message::ShowWorktrees(from) => return self.show_worktrees(from),
             Message::Plugins(id, message) => {
                 if let Some(Body::Plugins(plugins)) =
                     self.panes.get_mut(&id).map(|pane| &mut pane.body)
@@ -3300,6 +3337,7 @@ impl App {
                     Some(Command::RescuedEdits) => self.open_rescued(),
                     Some(Command::PreviewBoth) => self.preview_both(),
                     Some(Command::Side(side)) => self.switch_side(side),
+                    Some(Command::Worktrees) => self.show_worktrees(None),
                     None => self.focus_task(),
                 };
             }
@@ -3461,6 +3499,9 @@ impl App {
     }
 
     fn chat(&mut self, id: u64, message: ChatMessage) -> Task<Message> {
+        if let ChatMessage::OwnCopy(message) = message {
+            return self.chat_copy(id, message);
+        }
         let run = self.next_id;
         let Some(Pane {
             body: Body::Chat(chat),
@@ -3470,7 +3511,11 @@ impl App {
             return Task::none();
         };
         match message {
+            // What waits for its worktree is sent as it was written.
+            ChatMessage::Draft(action) if chat.is_making_copy() && action.is_edit() => {}
             ChatMessage::Draft(action) => chat.draft.perform(action),
+            // Handled above.
+            ChatMessage::OwnCopy(_) => {}
             ChatMessage::HandOff(to) => return self.hand_off(id, to),
             ChatMessage::Pick(to) if !chat.can_switch_agent() => {
                 chat.pick(to);
@@ -3489,6 +3534,9 @@ impl App {
             ChatMessage::NoteDismiss(number) => chat.dismiss_note(number),
             ChatMessage::Find(find) => return chat.find(id, find),
             ChatMessage::Send | ChatMessage::Retry | ChatMessage::NoteSend(_) => {
+                if let Some(making) = chat.hold_for_copy(id, &message) {
+                    return making;
+                }
                 self.next_id += 1;
                 let link = self
                     .tool
@@ -3834,13 +3882,18 @@ impl App {
             ),
             Body::Chat(chat) => (
                 "Chat",
-                format!(
-                    "{}, {}",
-                    chat.agent.label(),
-                    chat.directory
-                        .as_deref()
-                        .map_or_else(|| "~".into(), |dir| style::tilde(&layout::expand_home(dir)))
-                ),
+                match &pane.title {
+                    // A name of its own leaves room for the folder's only.
+                    Some(title) => format!("{title}, {}", chat.workplace(true)),
+                    None => {
+                        let agent = chat.agent.label();
+                        let whole = format!("{agent}, {}", chat.workplace(false));
+                        match whole.chars().count() > measure::CONTEXT_CHARS {
+                            true => format!("{agent}, {}", chat.workplace(true)),
+                            false => whole,
+                        }
+                    }
+                },
                 chat.status_note(),
             ),
             Body::Work(work) => ("Work", work.context(), work.status_note()),
@@ -3869,15 +3922,16 @@ impl App {
                 String::from("one prompt to several agents"),
                 compare.status_note(),
             ),
+            Body::Worktrees(pane) => ("Worktrees", pane.context(), pane.status_note()),
             Body::Usage(usage) => (
                 "Usage",
                 String::from("tokens, plans and allowance"),
                 usage.status_note(),
             ),
         };
-        let context = match &pane.title {
-            Some(title) => title.clone(),
-            None => context,
+        let context = match (&pane.title, &pane.body) {
+            (Some(title), body) if !matches!(body, Body::Chat(_)) => title.clone(),
+            _ => context,
         };
         (
             kind,
@@ -4183,6 +4237,7 @@ impl App {
                 Some(Body::Usage(usage)) => usage.view(id),
                 Some(Body::Plugins(plugins)) => plugins.view(id),
                 Some(Body::Compare(compare)) => compare.view(id),
+                Some(Body::Worktrees(pane)) => pane.view(id, &self.in_use()),
                 Some(Body::Worklog(worklog)) => worklog.view(id),
                 Some(Body::Calendar(calendar)) => calendar.view(id),
                 Some(Body::Work(work)) => work.view(id, &self.available, &self.started_chats()),
