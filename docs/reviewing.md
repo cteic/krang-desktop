@@ -96,6 +96,15 @@ documentation, so that is not offered either.
 There is no merge, no bulk action and no reply to a thread. No `kd`
 command, agent or timer can post.
 
+## PR feedback
+
+Each note can be **Fix now** or **Follow-up**, with a category and a
+severity. Once posted, it is kept with what became of it: fixed by a later
+commit, resolved, answered, merged, and whether CodeRabbit found the same
+thing. A follow-up also makes a Krang Work issue. The **PR feedback** tab
+lists them and exports them for the reviewer study. See
+[pr-feedback.md](pr-feedback.md).
+
 ## Limits
 
 - The diff draws only the rows in view. On a 5,000 line diff
