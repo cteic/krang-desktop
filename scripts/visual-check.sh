@@ -111,9 +111,12 @@ scene review-since - 4 KRANG_SELFTEST_PROMPTS=' ' "${read}S]s" $reviews
 scene review-note - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTnc" $reviews
 scene review-post - 5 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTwL" $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
-# The graph's Code side, then a node drawn whose link crosses to Chat, and
+# The graph's Code side as a map and as a list, both sides as a map, then a
+# node drawn whose link crosses to Chat, and
 # the same in a narrow window.
 scene graph graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
+scene graph-list graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-list KRANG_NOW=1772442000 TZ=UTC
+scene graph-both graph-both 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
 scene graph-open graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC
 scene graph-narrow graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC KRANG_WINDOW_SIZE=820x700
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work

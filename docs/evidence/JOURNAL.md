@@ -2316,3 +2316,9 @@ how well a decision is held up. Nodes are ordinary buttons placed over a
 canvas that draws only the lines, so titles wrap and a test can press them.
 At most 50 nodes are drawn. The canvas is a feature of iced and adds the
 `lyon` path crates.
+
+**The map.** The first build opened on the list, and drew a node only once it
+was pressed. Nothing on screen said so. Pete opened it and asked where the
+graph was. The pane now opens on a map of every node in view, with the list
+one press away. The 50 node limit stays: past it the pane lists the nodes and
+asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.

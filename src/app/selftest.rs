@@ -829,8 +829,8 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 None => Task::none(),
             }
         }
-        // Opens the graph, then a node whose link crosses sides.
-        Ok(show @ ("graph" | "graph-open")) => {
+        // Opens the graph's map, its list, or a node whose link crosses.
+        Ok(show @ ("graph" | "graph-list" | "graph-open")) => {
             let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
                 Body::Graph(graph) => {
                     Some((*id, graph.first_crossing().map(|node| node.id.clone())))
@@ -840,6 +840,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             match found {
                 Some((id, Some(node))) if show == "graph-open" => {
                     Task::done(Message::Graph(id, super::graph::GraphMessage::Open(node)))
+                }
+                Some((id, Some(_))) if show == "graph-list" => {
+                    Task::done(Message::Graph(id, super::graph::GraphMessage::Map(false)))
                 }
                 Some((_, Some(_))) => Task::none(),
                 Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),

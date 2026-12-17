@@ -30,6 +30,8 @@ pub enum GraphMessage {
     /// To the node the open one was reached from.
     Back,
     Close,
+    /// The map of the nodes, or the list of them.
+    Map(bool),
     /// Draw what is around the open node, or list its links.
     Draw(bool),
     /// A source or a pull request, in the browser.
@@ -79,6 +81,8 @@ pub struct GraphPane {
     loading: bool,
     /// The nodes opened one from another; the last is on show.
     trail: Vec<String>,
+    /// The nodes are drawn as a map, and not listed.
+    map: bool,
     /// The open node's links are drawn, and not listed.
     drawn: bool,
     /// The day, as `2026-03-02`, for a decision's review date.
@@ -122,6 +126,7 @@ impl GraphPane {
             error: None,
             loading: true,
             trail: Vec::new(),
+            map: true,
             drawn: true,
             today: today(),
         };
@@ -195,6 +200,10 @@ impl GraphPane {
             }
             GraphMessage::Close => self.trail.clear(),
             GraphMessage::Draw(drawn) => self.drawn = drawn,
+            GraphMessage::Map(map) => {
+                self.map = map;
+                self.trail.clear();
+            }
             // The window does these, see `App::graph`.
             GraphMessage::Link(_) | GraphMessage::Copy(_) => {}
         }
@@ -239,6 +248,14 @@ impl GraphPane {
                 .into()
         }))
         .spacing(space::XXS);
+        let shape = row([(true, "Map"), (false, "List")].map(|(map, words)| {
+            button(label(words).font(style::ui_medium()).style(style::inherit))
+                .padding(Padding::from([space::XS, space::XL]))
+                .style(style::segment(self.map == map))
+                .on_press(Message::Graph(id, GraphMessage::Map(map)))
+                .into()
+        }))
+        .spacing(space::XXS);
         let mut groups = vec![Pick::Every(EVERY_PROJECT)];
         groups.extend(
             self.graph
@@ -250,6 +267,7 @@ impl GraphPane {
         kinds.extend(Kind::ALL.map(Pick::One));
         row![
             container(switch).padding(space::XXS).style(style::segments),
+            container(shape).padding(space::XXS).style(style::segments),
             picker(Show::ALL.to_vec(), self.filter.show, move |show| {
                 Message::Graph(id, GraphMessage::Show(show))
             }),
@@ -324,6 +342,16 @@ impl GraphPane {
             .into()
     }
 
+    fn scene(&self, id: u64, side: Option<Side>) -> drawing::Scene<'_> {
+        drawing::Scene {
+            id,
+            graph: &self.graph,
+            open: self.trail.last().map(String::as_str),
+            side,
+            today: &self.today,
+        }
+    }
+
     /// The open node: what it says, where it came from and every link.
     fn card<'a>(&'a self, id: u64, node: &'a Node) -> Element<'a, Message> {
         let act = |words: &'a str, message| {
@@ -346,7 +374,7 @@ impl GraphPane {
         ]
         .spacing(space::S)
         .align_y(Alignment::Center);
-        let drawing = drawing::view(id, &self.graph, node);
+        let drawing = drawing::around(self.scene(id, Some(node.side())), node);
         if drawing.is_some() {
             top = top.push(match self.drawn {
                 true => act("List links", GraphMessage::Draw(false)),
@@ -456,6 +484,23 @@ impl GraphPane {
         if listing.own.is_empty() && self.error.is_none() && !self.loading {
             body = body.push(label(self.nothing()).style(style::muted));
         }
+        if self.map && !listing.own.is_empty() {
+            let mut all = listing.own.clone();
+            all.extend(&listing.across);
+            if self.open().is_some() {
+                // The card has its own drawing, and closing it returns here.
+                return self.scrolled(id, body);
+            }
+            if let Some(map) = drawing::map(self.scene(id, self.filter.side), &all) {
+                body = body.push(Space::new().height(space::S)).push(map);
+                return self.scrolled(id, body);
+            }
+            let many = format!(
+                "{} nodes are too many to draw clearly. Pick a project or a kind to see the map.",
+                all.len()
+            );
+            body = body.push(label(many).style(style::wait));
+        }
         let mut group = None;
         for node in listing.own {
             if group != Some(node.group()) {
@@ -478,6 +523,14 @@ impl GraphPane {
             let most = format!("Showing the newest {} nodes only.", nodes::LIMIT);
             body = body.push(label(most).style(style::muted));
         }
+        self.scrolled(id, body)
+    }
+
+    fn scrolled<'a>(
+        &self,
+        id: u64,
+        body: iced::widget::Column<'a, Message>,
+    ) -> Element<'a, Message> {
         scrollable(
             container(body)
                 .width(Length::Fill)
@@ -619,6 +672,7 @@ mod tests {
             error: None,
             loading: false,
             trail: Vec::new(),
+            map: false,
             drawn: false,
             today: String::from("2026-03-02"),
         }
@@ -667,6 +721,40 @@ mod tests {
         click(&mut pane, "Back");
         assert_eq!(pane.filter.side, Some(Side::Code));
         assert_eq!(pane.open().map(|node| node.title.as_str()), Some(CLAIM));
+    }
+
+    #[test]
+    fn a_new_pane_opens_on_the_map_and_a_node_in_it_can_be_pressed() {
+        let (mut pane, _unrun) = GraphPane::new(PANE, None);
+        let _ = pane.update(PANE, GraphMessage::Loaded(Arc::new(Ok(made_up()))));
+        for heading in crate::work::around::HEADINGS {
+            assert!(shows(&pane, heading), "{heading}");
+        }
+        click(&mut pane, LAUNCH);
+        assert_eq!(pane.open().map(|node| node.title.as_str()), Some(LAUNCH));
+        assert!(!shows(&pane, "Claims and ideas"));
+        click(&mut pane, "Close");
+        assert!(shows(&pane, "Claims and ideas"));
+        click(&mut pane, "List");
+        assert!(!shows(&pane, "Claims and ideas"));
+        assert!(shows(&pane, "tide-launch"));
+    }
+
+    #[test]
+    fn too_many_nodes_to_draw_are_listed_and_the_pane_says_so() {
+        let mut pane = pane(None);
+        pane.map = true;
+        let many: Vec<Node> = (0..60)
+            .map(|at| Node {
+                id: format!("n{at}"),
+                ..made_up().remove(0)
+            })
+            .collect();
+        let _ = pane.update(PANE, GraphMessage::Loaded(Arc::new(Ok(many))));
+        assert!(shows(
+            &pane,
+            "60 nodes are too many to draw clearly. Pick a project or a kind to see the map."
+        ));
     }
 
     #[test]

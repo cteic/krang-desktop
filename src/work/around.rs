@@ -2,9 +2,9 @@
 //! to right, the way an argument runs: evidence, the claims it bears on,
 //! then the questions they answer and the decisions that rest on them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use super::nodes::{Graph, Relation};
+use super::nodes::{Graph, Kind, Node, Relation};
 
 /// How many links away from the open node the drawing goes.
 pub const STEPS: usize = 2;
@@ -128,6 +128,153 @@ pub fn around(graph: &Graph, id: &str) -> Around {
     }
 }
 
+/// The columns of the map, left to right. A link runs rightwards between
+/// them: evidence bears on a claim, a decision rests on it, and both
+/// answer a question.
+pub const HEADINGS: [&str; 4] = ["Evidence", "Claims and ideas", "Decisions", "Questions"];
+
+fn heading(kind: Kind) -> usize {
+    match kind {
+        Kind::Evidence | Kind::Source => 0,
+        Kind::Claim | Kind::Idea | Kind::Other => 1,
+        Kind::Decision => 2,
+        Kind::Question => 3,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Map {
+    pub drawing: Around,
+    /// The heading of each column drawn.
+    pub headings: Vec<&'static str>,
+}
+
+/// Lays out the nodes given, each linked group in a band of its own, the
+/// largest first. Those with no link to another node given come last. None
+/// when they are more than [`MOST`]: such a map could not be read.
+pub fn map(graph: &Graph, nodes: &[&Node]) -> Option<Map> {
+    if nodes.len() > MOST {
+        return None;
+    }
+    let places: HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(at, node)| (node.id.as_str(), at))
+        .collect();
+    let beside: Vec<Vec<usize>> = nodes
+        .iter()
+        .map(|node| {
+            let near = graph.near(&node.id).iter();
+            near.filter_map(|near| places.get(near.id.as_str()).copied())
+                .collect()
+        })
+        .collect();
+
+    let mut bands: Vec<Vec<usize>> = Vec::new();
+    let mut alone: Vec<usize> = Vec::new();
+    let mut seen = vec![false; nodes.len()];
+    for start in 0..nodes.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut band = vec![start];
+        let mut next = 0;
+        while let Some(at) = band.get(next).copied() {
+            next += 1;
+            for other in &beside[at] {
+                if !seen[*other] {
+                    seen[*other] = true;
+                    band.push(*other);
+                }
+            }
+        }
+        match band.len() {
+            1 => alone.extend(band),
+            _ => bands.push(band),
+        }
+    }
+    bands.sort_by_key(|band| std::cmp::Reverse(band.len()));
+    bands.extend((!alone.is_empty()).then_some(alone));
+
+    let mut used: Vec<usize> = nodes.iter().map(|node| heading(node.kind)).collect();
+    let own = used.clone();
+    used.sort_unstable();
+    used.dedup();
+
+    let mut rows = vec![0.0_f32; nodes.len()];
+    let mut top = 0;
+    for band in &bands {
+        let mut columns: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for at in band {
+            columns.entry(own[*at]).or_default().push(*at);
+        }
+        let tall = columns.values().map(Vec::len).max().unwrap_or(0);
+        let settle = |column: &[usize], rows: &mut [f32]| {
+            let above = (tall - column.len()) as f32 / 2.0;
+            for (row, at) in column.iter().enumerate() {
+                rows[*at] = top as f32 + above + row as f32;
+            }
+        };
+        for column in columns.values() {
+            settle(column, &mut rows);
+        }
+        // Each node moves level with what it links to, so lines cross less.
+        for _ in 0..4 {
+            for column in columns.values_mut() {
+                let level = |at: usize| match beside[at].len() {
+                    0 => rows[at],
+                    links => {
+                        beside[at].iter().map(|other| rows[*other]).sum::<f32>() / links as f32
+                    }
+                };
+                let mut order: Vec<(f32, usize)> =
+                    column.iter().map(|at| (level(*at), *at)).collect();
+                order.sort_by(|a, b| a.0.total_cmp(&b.0));
+                *column = order.into_iter().map(|(_, at)| at).collect();
+                settle(column, &mut rows);
+            }
+        }
+        top += tall;
+    }
+
+    let spots = nodes
+        .iter()
+        .enumerate()
+        .map(|(at, node)| Spot {
+            id: node.id.clone(),
+            column: used.binary_search(&own[at]).unwrap_or(0),
+            row: rows[at],
+        })
+        .collect();
+    let mut lines = Vec::new();
+    for (holder, node) in nodes.iter().enumerate() {
+        for near in graph.near(&node.id).iter().filter(|near| near.outward) {
+            if let Some(target) = places.get(near.id.as_str()).copied() {
+                let (left, right) = match own[holder] <= own[target] {
+                    true => (holder, target),
+                    false => (target, holder),
+                };
+                lines.push(Line {
+                    left,
+                    right,
+                    relation: near.relation,
+                });
+            }
+        }
+    }
+    Some(Map {
+        drawing: Around {
+            spots,
+            lines,
+            columns: used.len(),
+            rows: top,
+            left_out: 0,
+        },
+        headings: used.into_iter().map(|column| HEADINGS[column]).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +341,62 @@ mod tests {
         );
         assert_eq!((drawn.spots.len(), drawn.lines.len()), (2, 2));
         assert_eq!(around(&Graph::default(), "gone"), Around::default());
+    }
+
+    fn mapped(graph: &Graph) -> Map {
+        let nodes: Vec<&Node> = graph.nodes().iter().collect();
+        map(graph, &nodes).unwrap_or_else(|| panic!("too many to map"))
+    }
+
+    #[test]
+    fn a_map_has_a_column_for_each_kind_and_no_two_nodes_in_one_place() {
+        let drawn = mapped(&graph(ARGUMENT));
+        assert_eq!(drawn.headings, HEADINGS);
+        let spot = |id| column(&drawn.drawing, id);
+        assert_eq!([spot("e1"), spot("c")], [Some(0), Some(1)]);
+        assert_eq!([spot("d"), spot("q")], [Some(2), Some(3)]);
+        let spots = &drawn.drawing.spots;
+        for (at, one) in spots.iter().enumerate() {
+            for other in &spots[at + 1..] {
+                assert!(
+                    one.column != other.column || (one.row - other.row).abs() >= 1.0,
+                    "{} is drawn over {}",
+                    one.id,
+                    other.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_puts_arguments_in_bands_and_lone_nodes_last() {
+        let drawn = mapped(&graph(
+            r#"[{"id":"lone","kind":"claim","domain":"x"},
+                {"id":"c1","kind":"claim","domain":"x"},
+                {"id":"e1","kind":"evidence","domain":"x","supports":["c1"]},
+                {"id":"c2","kind":"claim","domain":"x"},
+                {"id":"e2","kind":"evidence","domain":"x","supports":["c2"]},
+                {"id":"e3","kind":"evidence","domain":"x","supports":["c2"]}]"#,
+        ));
+        let row = |id| {
+            let spot = drawn.drawing.spots.iter().find(|spot| spot.id == id);
+            spot.map(|spot| spot.row)
+        };
+        // The larger argument is two rows high, its claim between them.
+        assert_eq!([row("c2"), row("c1")], [Some(0.5), Some(2.0)]);
+        assert_eq!([row("e1"), row("lone")], [Some(2.0), Some(3.0)]);
+        assert_eq!(drawn.headings, ["Evidence", "Claims and ideas"]);
+    }
+
+    #[test]
+    fn a_map_of_too_many_is_refused() {
+        let nodes: Vec<String> = (0..=MOST)
+            .map(|at| format!(r#"{{"id":"c{at}","kind":"claim","domain":"x"}}"#))
+            .collect();
+        let graph = graph(&format!("[{}]", nodes.join(",")));
+        let nodes: Vec<&Node> = graph.nodes().iter().collect();
+        assert!(map(&graph, &nodes).is_none());
+        assert!(map(&graph, &nodes[1..]).is_some());
     }
 
     #[test]
