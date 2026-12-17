@@ -29,6 +29,7 @@ fn draft(number: u32, verdict: Verdict) -> Draft {
             line: 76,
             on: String::new(),
             text: "Blank ends?".into(),
+            label: Default::default(),
         }],
     }
 }
