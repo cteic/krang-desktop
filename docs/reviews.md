@@ -21,6 +21,9 @@ exactly what would happen, and only that page has the button that does it.
 There is no merge, no reply and no resolved thread. No key, `kd` command,
 agent or timer presses one of these buttons.
 
+**PR feedback** in the head lists every note you posted and what became of
+it, read from GitHub: see [pr-feedback.md](pr-feedback.md).
+
 ## Which projects
 
 Only the projects registered in the app. For each, the app reads the

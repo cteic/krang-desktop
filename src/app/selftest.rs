@@ -54,7 +54,8 @@
 //! `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
 //! a failed check, `reviews-branch` its first local branch, and
-//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=ship-commit`,
+//! `reviews-review` also reviews that branch. `reviews-feedback` shows
+//! its PR feedback tab. `KRANG_SELFTEST_SHOW=ship-commit`,
 //! `ship-push` and `ship-open` show the page of that step for the same
 //! branch, and `ship-commit-shown` and `ship-open-shown` what it would do.
 //! None commits, pushes or opens anything. `KRANG_SELFTEST_SHOW=permit`
@@ -951,6 +952,25 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 }
                 // Nothing has loaded yet.
                 Some((_, None)) => again,
+            }
+        }
+        // Shows the PR feedback tab, which asks GitHub what became of the
+        // notes kept in the state folder.
+        Ok("reviews-feedback") => {
+            use super::reviews::{ReviewsMessage, feedback::FeedbackMessage};
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Reviews(_) => Some(*id),
+                _ => None,
+            });
+            match found {
+                None => Task::batch([
+                    Task::done(Message::Pinned(super::Pinned::Reviews)),
+                    after(Duration::from_millis(200), Step::Show(number)),
+                ]),
+                Some(id) => {
+                    let show = ReviewsMessage::Feedback(FeedbackMessage::Show);
+                    Task::done(Message::Reviews(id, show))
+                }
             }
         }
         Ok(show) if show.starts_with("plugins") => super::plugins::scene::show(app, show, number),

@@ -22,6 +22,7 @@ use crate::style::{self, size, space};
 
 use super::Message;
 
+pub(super) mod feedback;
 mod github;
 mod local_view;
 mod queue;
@@ -109,6 +110,8 @@ pub enum ReviewsMessage {
     Begin(Step),
     /// For the step's page with this number, while it is the one on show.
     Ship(u64, ShipMessage),
+    /// For the PR feedback tab.
+    Feedback(feedback::FeedbackMessage),
 }
 
 /// One project in the pane.
@@ -166,6 +169,8 @@ pub struct ReviewsPane {
     marks: std::collections::HashMap<Subject, Progress>,
     /// Where reviews are kept between runs. None keeps nothing.
     state: Option<std::path::PathBuf>,
+    /// The PR feedback tab.
+    board: feedback::Board,
 }
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -304,10 +309,17 @@ impl ReviewsPane {
             head = head.push(
                 button(label(format!("{} {count}", filter.label())).style(style::inherit))
                     .padding(Padding::from([space::XXS, space::L]))
-                    .style(style::toggle(self.filter == filter))
+                    .style(style::toggle(!self.board.shown && self.filter == filter))
                     .on_press(Message::Reviews(id, ReviewsMessage::Filter(filter))),
             );
         }
+        let show = ReviewsMessage::Feedback(feedback::FeedbackMessage::Show);
+        head = head.push(
+            button(label("PR feedback").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::toggle(self.board.shown))
+                .on_press(Message::Reviews(id, show)),
+        );
         if let Some(next) = self.unread(None, 1) {
             let left = self.left();
             let words = match next {
@@ -336,14 +348,18 @@ impl ReviewsPane {
                     .on_press(Message::Reviews(id, ReviewsMessage::Refresh)),
             );
         let mut body = column![head].spacing(space::XS);
-        if self.projects.is_empty() && !self.loading {
+        if self.projects.is_empty() && !self.loading && !self.board.shown {
             body = body.push(
                 label("No project is open. Open a project and its work shows here.")
                     .style(style::muted),
             );
         }
-        body = local_view::section(self, id, available, body);
-        body = github::section(self, id, available, body);
+        if self.board.shown {
+            body = feedback::section(self, id, body);
+        } else {
+            body = local_view::section(self, id, available, body);
+            body = github::section(self, id, available, body);
+        }
         scrollable(
             container(body)
                 .width(Length::Fill)

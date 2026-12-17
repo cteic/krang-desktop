@@ -9,16 +9,19 @@
 # named by `-f owner=`, `-f name=` and `-f after=`; one pull request, with
 # `-F number=` as well; the diff of pull request 41 and a whole file of it;
 # the commits of two branches, with `-f branch=`, from the bare repository
-# KRANG_FAKE_GH_THERE names; and the two writes the app has, a review and a
-# new pull request. Neither goes anywhere: the body is added to the file
-# KRANG_FAKE_GH_LOG names, when it names one. A repository it does not know
-# fails as a missing one does on GitHub.
+# KRANG_FAKE_GH_THERE names; what became of a pull request, when the query
+# asks whether it merged, and the commits that came after 41, named 49;
+# and the two writes the app has, a review and a new pull request. Neither
+# goes anywhere: the body is added to the file KRANG_FAKE_GH_LOG names, when
+# it names one. A repository it does not know fails as a missing one does on
+# GitHub.
 data=$(dirname "$0")/fake-gh-data
-owner="" name="" after="" number="" head="" base="" branch=""
+owner="" name="" after="" number="" head="" base="" branch="" outcome=""
 refuse() { echo "gh: $1" >&2; exit 1; }
 if [ "${1:-} ${2:-}" = "api -H" ]; then
   # A commit's name is its pull request's number, in 40 digits.
   case "$4" in
+    repos/cteic/demo-api/compare/0000000000000000000000000000000000000041...0000000000000000000000000000000000000049) cat "$data/41-later.diff" ;;
     repos/cteic/demo-api/compare/*...0000000000000000000000000000000000000041) cat "$data/41.diff" ;;
     repos/cteic/demo-api/contents/src/import/rows.rs*) cat "$data/rows.rs" ;;
     *) refuse "Not Found (HTTP 404)" ;;
@@ -51,6 +54,7 @@ for argument in "$@"; do
     base=*) base=${argument#base=} ;;
     branch=*) branch=${argument#branch=} ;;
     query=*mutation*) echo "fake-gh: the app must never send a mutation" >&2; exit 2 ;;
+    query=*" merged "*) outcome=yes ;;
   esac
 done
 
@@ -67,6 +71,31 @@ if [ -n "$branch" ]; then
   esac
   printf '{"data":{"viewer":{"login":"demo-owner"},"repository":{"head":%s,"base":%s,"pullRequests":{"nodes":[%s]}}}}\n' \
     "$(tip "$head")" "$(tip "$base")" "$open"
+  exit 0
+fi
+
+if [ -n "$outcome" ]; then
+  # What became of a pull request. 41 has a later commit, 49, a CodeRabbit
+  # thread and a note that was answered and resolved. 45 merged. The rest
+  # are open, with nothing on them and no later commit.
+  case "$owner" in cteic|pete-watters) ;; *)
+    echo "fake-gh: $owner/$name is outside the two namespaces: the app must not ask" >&2; exit 3 ;;
+  esac
+  # othread <resolved> <path> <line> <login> <body> [<login> <body>]
+  othread() {
+    printf '{"isResolved":%s,"path":"%s","line":%s,"originalLine":%s,"comments":{"nodes":[{"author":{"login":"%s"},"body":"%s"}' \
+      "$1" "$2" "$3" "$3" "$4" "$5"
+    [ -z "${6:-}" ] || printf ',{"author":{"login":"%s"},"body":"%s"}' "$6" "$7"
+    printf ']}}'
+  }
+  head=$number merged=false state=OPEN threads=""
+  case "$owner/$name:$number" in
+    cteic/demo-api:41) head=49
+      threads="$(othread false src/import/rows.rs 76 coderabbitai 'A blank date still reaches the range check.'),$(othread true src/import/rows.rs 88 demo-owner 'What keeps a blank end date from the range check?' demo-helper 'The next commit returns first.')" ;;
+    cteic/demo-api:45) merged=true state=MERGED ;;
+  esac
+  printf '{"data":{"repository":{"pullRequest":{"state":"%s","merged":%s,"headRefOid":"%040d","reviewThreads":{"nodes":[%s]}}}}}\n' \
+    "$state" "$merged" "$head" "$threads"
   exit 0
 fi
 

@@ -42,6 +42,18 @@ pub mod for_test {
         messages.map(ScreenMessage::Talk).to_vec()
     }
 
+    /// Marks the note in the open box a follow-up, a bug of high
+    /// severity, without keeping it.
+    pub fn labelled() -> Vec<ScreenMessage> {
+        use crate::review::feedback::{Category, Kind, Severity};
+        let messages = [
+            TalkMessage::Kind(Kind::FollowUp),
+            TalkMessage::Category(Category::Bug),
+            TalkMessage::Severity(Severity::High),
+        ];
+        messages.map(ScreenMessage::Talk).to_vec()
+    }
+
     /// Writes a comment and asks for the page that shows it.
     pub fn look(typed: Action) -> Vec<ScreenMessage> {
         let messages = [PostMessage::Typed(typed), PostMessage::Look];
