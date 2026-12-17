@@ -45,6 +45,9 @@ for remote in pete-watters/tide-times acme-labs/ledger-app; do
 done
 
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
+# A personal domain folder for the imported-chat pictures. Never the real
+# ~/.krang/sources.
+mkdir -p "$HOME/made-up-sources/household"
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
 export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"

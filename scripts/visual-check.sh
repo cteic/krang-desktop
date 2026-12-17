@@ -204,6 +204,10 @@ scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=docum
 scene search chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search
 scene search-none chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-none
 scene search-open chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-open
+# Chats imported from the made-up archive in tests/fixtures/chat-archive.
+scene search-source chat 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=search-source
+scene imported-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=imported-chat
+scene imported-continue - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=imported-continue
 # A made-up app on a made-up simulator and emulator, then none running.
 # Metro answers in the first scene only.
 case "${KRANG_VISUAL_ONLY:-preview-ios}" in preview-ios)

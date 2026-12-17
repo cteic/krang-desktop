@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<!-- A drawing of the proposed rail, not the app. Colours, sizes and fonts
+     are the app's own tokens (src/style). Every name and chat is made up.
+     Open with #home-dark, #home-light, #project-dark or #project-light. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Inter; src: url(../../../assets/fonts/Inter-Regular.ttf); font-weight: 400; }
+@font-face { font-family: Inter; src: url(../../../assets/fonts/Inter-Medium.ttf); font-weight: 500; }
+@font-face { font-family: Inter; src: url(../../../assets/fonts/Inter-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: Mono; src: url(../../../assets/fonts/JetBrainsMono-Regular.ttf); }
+.dark { --bg:#0f0e12; --recess:#17151b; --paper:#201d26; --line:#37323f; --ink:#ece8f1; --muted:#a39cae; --accent:#f09bd0; --accent-soft:#3a1f30; --ok:#7fd6a0; --wait:#e6bf6a; --outline:#5a5364; }
+.light { --bg:#e6e7ea; --recess:#eff0f2; --paper:#fcfcfb; --line:#d3d4d9; --ink:#1c1a20; --muted:#625e6a; --accent:#86205f; --accent-soft:#f6e4ef; --ok:#24703f; --wait:#7a5600; --outline:#a8a6ae; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { width: 1280px; height: 800px; overflow: hidden; background: var(--bg); color: var(--ink); font: 400 13px/1.3 Inter; }
+svg { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.top { height: 36px; display: flex; align-items: center; padding: 0 14px 0 76px; gap: 4px; font-weight: 500; }
+.tab { padding: 6px 10px; border-radius: 8px; display: flex; gap: 6px; align-items: center; }
+.tab.on { background: var(--line); }
+.top .end { margin-left: auto; color: var(--muted); display: flex; gap: 14px; align-items: center; font-size: 12px; }
+.main { display: flex; height: 764px; }
+.rail { width: 248px; padding: 6px 2px 10px 10px; display: flex; flex-direction: column; gap: 10px; }
+.list { overflow: hidden; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px; font-weight: 500; white-space: nowrap; }
+.row .name { flex: 1; overflow: hidden; text-overflow: clip; }
+.row.on { background: var(--line); }
+.row .end { color: var(--muted); font-size: 12px; font-weight: 400; display: flex; gap: 6px; align-items: center; }
+.row.sub { padding-left: 34px; font-weight: 400; }
+.row.chat { font-weight: 400; }
+.head { display: flex; align-items: center; gap: 6px; padding: 14px 10px 6px; color: var(--muted); font-size: 12px; }
+.head .n { margin-left: auto; }
+.head svg { width: 12px; height: 12px; }
+.tagline { color: var(--muted); font-size: 12px; font-weight: 400; }
+.pane { flex: 1; margin: 0 10px 10px 0; background: var(--paper); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+.status { display: flex; gap: 8px; align-items: center; padding: 7px 14px; font-size: 12px; }
+.status b { font-weight: 600; }
+.status .end { margin-left: auto; color: var(--muted); }
+.body { padding: 30px 0; width: 660px; margin: 0 auto; }
+h1 { font: 600 22px/1.35 Inter; }
+.meta { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 8px; align-items: center; }
+.badge { border: 1px solid var(--outline); border-radius: 999px; padding: 2px 8px; font-size: 11px; color: var(--muted); }
+.ask { margin-top: 22px; background: var(--recess); border-radius: 12px; padding: 14px 16px; font: 400 15px/1.6 Inter; }
+.reply { margin-top: 18px; font: 400 15px/1.6 Inter; }
+.reply p + p { margin-top: 10px; }
+.who { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.bar { margin-top: 26px; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; align-items: center; gap: 14px; }
+.bar .say { flex: 1; color: var(--muted); }
+.button { border-radius: 8px; padding: 7px 12px; font-weight: 600; }
+.primary { background: var(--ink); color: var(--paper); }
+.secondary { border: 1px solid var(--outline); }
+.lock { color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wait); }
+.query { font-size: 17px; padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+.filters { display: flex; gap: 8px; padding: 10px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.filter { border: 1px solid var(--outline); border-radius: 8px; padding: 5px 10px; font-weight: 500; display: flex; gap: 6px; }
+.filter.set { border-color: var(--accent); }
+.filter span { color: var(--muted); font-weight: 400; }
+.hit { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.hit.on { background: var(--line); }
+.hit .t { font-weight: 500; }
+.hit .m { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.hit .l { margin-top: 5px; color: var(--muted); }
+mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 2px; }
+.menu { position: absolute; left: 196px; top: 470px; width: 230px; background: var(--paper); border: 1px solid var(--outline); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.menu .row { font-weight: 400; }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7M5 10v10h14V10"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v4h4"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+</svg>
+<div id="root"></div>
+<script>
+const [scene, theme] = (location.hash.slice(1) || 'home-dark').split('-');
+document.body.className = theme;
+const icon = name => `<svg><use href="#${name}"/></svg>`;
+const row = (ic, name, end = '', cls = '') =>
+  `<div class="row ${cls}">${ic ? icon(ic) : ''}<span class="name">${name}</span><span class="end">${end}</span></div>`;
+const head = (open, name, n = '') =>
+  `<div class="head">${icon(open ? 'down' : 'right')}<span>${name}</span><span class="n">${n}</span></div>`;
+const lock = `<span class="lock">${icon('lock')}</span>`;
+const count = n => `${n}`;
+
+const topbar = active => `<div class="top">
+  <div class="tab ${active === 'home' ? 'on' : ''}">${icon('home')}Home</div>
+  <div class="tab ${active === 'tide-times' ? 'on' : ''}">tide-times</div>
+  <div class="tab">ledger-app</div>
+  <div class="tab">${icon('plus')}</div>
+  <div class="end"><span>0 tokens today</span>${icon('search')}</div></div>`;
+
+const homeRail = `<div class="rail">
+  <div>
+  ${row('plus', 'New chat', '⌘N')}
+  ${row('term', 'New terminal', '⌘T')}
+  ${row('search', 'Search chats', '⌘Y')}
+  </div>
+  <div class="list">
+    ${row('grid', 'Dashboard')}
+    ${head(false, 'App', 'Usage, Calendar and 4 more')}
+    ${row('pin', 'plan-q1', count(12))}
+    ${head(true, 'Products', '')}
+    ${row('folder', 'tide-times', `<span class="dot"></span>${count(41)}`)}
+    ${row('folder', 'ledger-app', count(88))}
+    ${row('folder', 'demo-api', count(17))}
+    ${row('folder', 'shop-site', count(9))}
+    ${head(false, 'Side projects', '2 projects')}
+    ${head(false, 'Research', '1 project')}
+    ${head(true, 'Personal', '')}
+    ${row('folder', 'career', `${lock}${count(34)}`)}
+    ${row('folder', 'education', `${lock}${count(6)}`)}
+    ${row('folder', 'household', `${lock}${count(21)}`, 'on')}
+    ${row('folder', 'legal', `${lock}${count(4)}`)}
+    ${row('folder', 'wellness', `${lock}${count(15)}`)}
+    ${row('box', 'Archive', count(214))}
+  </div>
+</div>`;
+
+const importedChat = `<div class="pane">
+  <div class="status"><b>Chat</b><span>Imported, read only</span><span class="end">${icon('lock')}</span></div>
+  <div class="body">
+    <h1>Draught in the back bedroom</h1>
+    <div class="meta"><span class="badge">Imported from ChatGPT, Mar 2026</span><span>household · 6 messages · kept on this Mac</span></div>
+    <div class="ask"><div class="who">You, 4 Mar 2026</div>There is a cold draught under the window in the back bedroom. What can I check before I call someone?</div>
+    <div class="reply"><div class="who">ChatGPT, 4 Mar 2026</div>
+      <p>Start with the seal round the frame. Hold a lit incense stick along each edge on a windy day: the smoke bends where air comes in.</p>
+      <p>Then check the sill from outside. A gap under it is common in older frames and is a short job with exterior sealant.</p>
+    </div>
+    <div class="bar"><span class="say">This chat came from another app. Continue it here with a model on this Mac.</span><span class="button primary">Continue in a new chat</span></div>
+  </div>
+</div>`;
+
+const projectRail = `<div class="rail">
+  <div class="row" style="font:600 15px Inter;padding:6px 10px"><span class="name">tide-times</span>${icon('star')}</div>
+  <div>
+  ${row('plus', 'New chat', '⌘N')}
+  ${row('term', 'New terminal', '⌘T')}
+  ${row('search', 'Search chats', '⌘Y')}
+  </div>
+  <div class="list">
+    ${row('doc', 'Documents')}
+    <div class="head"><span>Chats</span></div>
+    ${row('', 'Fix the tide table rounding', '', 'chat on')}
+    <div class="head"><span>Earlier</span></div>
+    ${row('', 'Add the harbour list<br><span class="tagline">Claude Code · Nov</span>', '', 'chat')}
+    ${row('', 'Why the build is slow<br><span class="tagline">Codex · Oct</span>', '', 'chat')}
+    ${row('', 'Tide sources compared<br><span class="tagline">Claude · Sep</span>', '', 'chat')}
+    ${row('', 'Name for the app<br><span class="tagline">ChatGPT · Jun</span>', '', 'chat')}
+    ${row('', 'Show 37 more', '', 'chat tagline')}
+  </div>
+</div>`;
+
+const search = `<div class="pane">
+  <div class="query">harbour list</div>
+  <div class="filters">
+    <div class="filter">This project</div>
+    <div class="filter">Any agent</div>
+    <div class="filter">Anyone</div>
+    <div class="filter set">Source <span>Claude Code</span></div>
+  </div>
+  <div class="hit on"><div class="t">Add the harbour list</div>
+    <div class="m">tide-times · Imported from Claude Code, Nov 2026</div>
+    <div class="l">…read the <mark>harbour list</mark> from a file so a new port needs no build…</div></div>
+  <div class="hit"><div class="t">Sort ports by distance</div>
+    <div class="m">tide-times · Imported from Claude Code, Oct 2026</div>
+    <div class="l">…the <mark>harbour list</mark> is sorted by name, so the nearest port is not first…</div></div>
+  <div class="hit"><div class="t">Offline tides</div>
+    <div class="m">tide-times · Imported from Claude Code, Aug 2026</div>
+    <div class="l">…keep the <mark>harbour</mark> table in the app and fetch the <mark>list</mark> of times once a day…</div></div>
+  <div style="padding:14px 20px;color:var(--muted);font-size:12px">Source: Any source, Krang Desktop, Claude, ChatGPT personal, ChatGPT business, Claude Code, Codex</div>
+</div>`;
+
+document.getElementById('root').innerHTML = scene === 'home'
+  ? topbar('home') + `<div class="main">${homeRail}${importedChat}</div>`
+  : topbar('tide-times') + `<div class="main">${projectRail}${search}</div>`;
+</script>
+</body>
+</html>

@@ -52,6 +52,8 @@ pub enum ChatMessage {
     Retry,
     /// Start a new chat on another agent from a brief of this one.
     HandOff(Agent),
+    /// Start a new chat from a short summary of this imported one.
+    Continue,
     /// Open or shut the list of agents.
     Agents,
     /// An agent was picked in the list.
@@ -504,6 +506,10 @@ impl ChatPane {
         kd: Option<(crate::chat::KdLink, Vec<(String, String)>)>,
         sender: &tokio::sync::mpsc::UnboundedSender<RunEvent>,
     ) {
+        // An imported chat is read-only: it carries on in a new chat.
+        if self.transcript.origin.is_some() {
+            return;
+        }
         self.transcript.send(prompt.clone());
         let request = self.run_request(kd.as_ref().map(|(link, _)| link.clone()));
         // Said before anything starts when the settings or the model's name
@@ -1079,6 +1085,42 @@ impl ChatPane {
             .into()
     }
 
+    /// Where an imported chat came from, and the way to carry it on.
+    fn imported_bar(
+        &self,
+        origin: &crate::shell::import::Origin,
+        focused: bool,
+    ) -> Element<'_, ChatMessage> {
+        let mut said = format!(
+            "{}. Read only: continue it in a new chat.",
+            crate::shell::import::imported_from(origin.source, origin.began)
+        );
+        if self.local_only {
+            said.push_str(" It stays on a model that runs on this Mac.");
+        }
+        container(
+            row![
+                text(said)
+                    .size(size::LABEL)
+                    .style(style::muted)
+                    .width(Length::Fill),
+                button(
+                    text("Continue in a new chat")
+                        .size(size::LABEL)
+                        .font(style::ui_strong())
+                )
+                .padding(Padding::from([space::XS, space::XL]))
+                .style(style::primary)
+                .on_press(ChatMessage::Continue),
+            ]
+            .spacing(space::L)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding(Padding::from([space::M, space::XL]))
+        .style(style::well(focused))
+        .into()
+    }
+
     pub fn view(&self, id: u64, mode: style::Mode, focused: bool) -> Element<'_, Message> {
         let settings = style::prose(mode, focused, size::PROSE);
         let mut items = column![].spacing(space::XXL);
@@ -1138,7 +1180,9 @@ impl ChatPane {
                 .style(style::notice)
         };
         let mut foot = column![].spacing(space::M);
-        if self.agent.asks_trust() && !self.trusted {
+        if let Some(origin) = &self.transcript.origin {
+            foot = foot.push(self.imported_bar(origin, focused));
+        } else if self.agent.asks_trust() && !self.trusted {
             foot = foot.push(
                 container(
                     row![
@@ -1158,36 +1202,40 @@ impl ChatPane {
                 .style(style::well(focused)),
             );
         }
-        if self.local_only {
+        let imported = self.transcript.origin.is_some();
+        if self.local_only && !imported {
             foot = foot.push(notice(String::from(
                 "Sensitive issue: this chat stays on a model that runs on this Mac.",
             )));
         }
-        if !self.available.contains(&self.agent) {
-            foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
+        // An imported chat has no message box: it carries on in a new chat.
+        if !imported {
+            if !self.available.contains(&self.agent) {
+                foot = foot.push(notice(crate::chat::harness::missing(self.agent)));
+            }
+            if let Some(note) = self
+                .local_note
+                .as_deref()
+                .filter(|_| self.agent == Agent::Local)
+            {
+                foot = foot.push(notice(String::from(note)));
+            }
+            foot = foot.extend(self.permit_view());
+            foot = foot.extend(self.limit_view());
+            foot = foot.extend(self.choose_view());
+            let total = usage_line(&self.transcript.total);
+            foot = foot.push(self.composer(id, focused)).push(
+                container(
+                    text(match total.is_empty() {
+                        true => String::new(),
+                        false => format!("This chat: {total}"),
+                    })
+                    .size(size::META)
+                    .style(style::muted),
+                )
+                .padding(Padding::default().left(space::L)),
+            );
         }
-        if let Some(note) = self
-            .local_note
-            .as_deref()
-            .filter(|_| self.agent == Agent::Local)
-        {
-            foot = foot.push(notice(String::from(note)));
-        }
-        foot = foot.extend(self.permit_view());
-        foot = foot.extend(self.limit_view());
-        foot = foot.extend(self.choose_view());
-        let total = usage_line(&self.transcript.total);
-        foot = foot.push(self.composer(id, focused)).push(
-            container(
-                text(match total.is_empty() {
-                    true => String::new(),
-                    false => format!("This chat: {total}"),
-                })
-                .size(size::META)
-                .style(style::muted),
-            )
-            .padding(Padding::default().left(space::L)),
-        );
 
         // A chat with nothing in it has the message box in the middle of
         // the pane, under the agent's name. The box stays the second part of

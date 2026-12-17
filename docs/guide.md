@@ -405,7 +405,9 @@ cannot read is left out of the list and not touched.
 The files are plain JSON and are not encrypted. The storage is in
 `src/shell/history.rs`. **Search chats** (Cmd+Y) finds a kept chat by what
 was said in it and opens it at the message: see
-[chat-search.md](chat-search.md).
+[chat-search.md](chat-search.md). Chats from Claude, ChatGPT, Claude Code
+and Codex can be imported into the history, read-only: see
+[imported-chats.md](imported-chats.md).
 
 A new editor pane opens the folder in `KRANG_VAULT`, or else the folder the
 app was started in.

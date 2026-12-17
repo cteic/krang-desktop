@@ -781,6 +781,9 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok(show @ ("search" | "search-none" | "search-open")) => {
             super::search_scene::scene(app, show)
         }
+        Ok(show @ ("search-source" | "imported-chat" | "imported-continue")) => {
+            super::search_scene::imported(app, show)
+        }
         // Presses "Refresh allowance" in the first usage pane.
         // `usage-plans` scrolls the pane down to its subscriptions,
         // `usage-share` to its breakdowns and `usage-end` to its end.

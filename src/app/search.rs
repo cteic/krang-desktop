@@ -13,8 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use iced::Task;
 
 use crate::chat::Agent;
-use crate::shell::chat_search::scan::{self, Found, Hit, Request, Speaker};
+use crate::shell::chat_search::scan::{self, Found, Hit, Request, SourceFilter, Speaker};
 use crate::shell::chat_search::{Query, Unread, index};
+use crate::shell::import::Source;
 use crate::shell::projects::name_of;
 
 use super::{App, Body, Message, Pane};
@@ -37,6 +38,10 @@ pub enum SearchMessage {
     Speaker(Speaker),
     /// Show the chats held to this Mac, or hide them again.
     Reveal(bool),
+    /// Only chats had in this app, or imported from one other app.
+    From(SourceFilter),
+    /// Find imported chats the archive marked as noise, or stop.
+    Noise(bool),
     /// What search number so-and-so has found so far.
     Found(u64, Found),
     /// Open the result at this place in the list. None is the selected one.
@@ -61,12 +66,19 @@ pub struct Search {
     pub agent: Option<Agent>,
     pub speaker: Speaker,
     pub reveal_held: bool,
+    pub from: SourceFilter,
+    pub show_noise: bool,
     state: State,
     pub selected: usize,
     /// The number of the newest search, which the threads read.
     latest: Arc<AtomicU64>,
     /// The agents the history has chats with, for the agent filter.
     pub(super) agents: Vec<Agent>,
+    /// The apps the history has imported chats from, for the source
+    /// filter. Empty: the filter is not shown.
+    pub(super) sources: Vec<Source>,
+    /// The history has imported chats marked as noise.
+    pub(super) has_noise: bool,
 }
 
 impl Search {
@@ -78,10 +90,14 @@ impl Search {
             agent: None,
             speaker: Speaker::Anyone,
             reveal_held: false,
+            from: SourceFilter::Anywhere,
+            show_noise: false,
             state: State::Waiting,
             selected: 0,
             latest: Arc::new(AtomicU64::new(0)),
             agents,
+            sources: Vec::new(),
+            has_noise: false,
         }
     }
 
@@ -98,6 +114,8 @@ impl Search {
             agent: self.agent,
             speaker: self.speaker,
             reveal_held: self.reveal_held,
+            from: self.from,
+            show_noise: self.show_noise,
         })
     }
 
@@ -217,13 +235,21 @@ impl App {
         self.palette = None;
         self.switcher = None;
         let mut agents: Vec<Agent> = Vec::new();
+        let mut sources: Vec<Source> = Vec::new();
         for entry in &self.recent {
-            if !agents.contains(&entry.agent) {
-                agents.push(entry.agent);
+            match &entry.origin {
+                Some(origin) if !sources.contains(&origin.source) => sources.push(origin.source),
+                Some(_) => {}
+                None if !agents.contains(&entry.agent) => agents.push(entry.agent),
+                None => {}
             }
         }
         agents.sort_by_key(|agent| Agent::ALL.iter().position(|known| known == agent));
-        self.search = Some(Search::new(self.place(), agents));
+        sources.sort_by_key(|source| Source::ALL.iter().position(|known| known == source));
+        let mut search = Search::new(self.place(), agents);
+        search.sources = sources;
+        search.has_noise = self.recent.iter().any(crate::shell::history::Entry::noise);
+        self.search = Some(search);
         // The word index is brought up to date while the first words are
         // typed, so the first search does not wait for it.
         if let Some(dir) = self.state_dir.clone() {
@@ -273,6 +299,8 @@ impl App {
             SearchMessage::Agent(agent) => search.agent = agent,
             SearchMessage::Speaker(speaker) => search.speaker = speaker,
             SearchMessage::Reveal(reveal) => search.reveal_held = reveal,
+            SearchMessage::From(from) => search.from = from,
+            SearchMessage::Noise(show) => search.show_noise = show,
             SearchMessage::Found(asked, found) => {
                 search.take(asked, found);
                 return Task::none();

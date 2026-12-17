@@ -4,6 +4,7 @@ pub mod alerts;
 pub mod chat_search;
 pub mod chime;
 pub mod history;
+pub mod import;
 pub mod jsonl;
 pub mod keychain;
 pub mod layout;
