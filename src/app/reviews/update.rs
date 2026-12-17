@@ -218,7 +218,8 @@ impl ReviewsPane {
             false => self.update(id, ReviewsMessage::Select(row), Vec::new()),
         };
         self.screens += 1;
-        let screen = Box::new(Screen::new(self.screens, target, self.state.clone()));
+        let mut screen = Box::new(Screen::new(self.screens, target, self.state.clone()));
+        screen.split = self.split;
         let read = screen::read(id, &screen);
         self.screen = Some(screen);
         Task::batch([selected, read])
@@ -231,6 +232,7 @@ impl ReviewsPane {
             return Task::none();
         };
         let (task, then) = screen.update(id, message);
+        self.split = screen.split;
         if matches!(screen.loaded, screen::Loaded::Ready) {
             let progress = Progress::of(&screen.record);
             self.marks.insert(screen.target.subject.clone(), progress);

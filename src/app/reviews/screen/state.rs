@@ -102,12 +102,10 @@ impl Screen {
         self.bounds.width - if files { look::FILES } else { 0.0 }
     }
 
-    pub fn may_split(&self) -> bool {
-        self.width() >= look::SPLIT
-    }
-
+    /// Two versions side by side, at any width. In a narrow pane each
+    /// side wraps its lines sooner.
     pub fn splits(&self) -> bool {
-        self.split && self.may_split()
+        self.split
     }
 
     /// How many characters of the data face fit in one line of one side.

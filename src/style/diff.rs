@@ -23,8 +23,6 @@ pub const SIGN: f32 = 16.0;
 /// The list of files beside the diff, and a row in it.
 pub const FILES: f32 = 248.0;
 pub const FILE_ROW: f32 = 42.0;
-/// The least width of the diff for two versions side by side.
-pub const SPLIT: f32 = 940.0;
 /// A pane narrower than this shows the files or the diff, not both.
 pub const NARROW: f32 = 700.0;
 /// The box a note is typed in.

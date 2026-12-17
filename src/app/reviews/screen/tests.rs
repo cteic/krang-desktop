@@ -138,16 +138,20 @@ fn the_place_is_kept_and_a_file_that_changed_says_so() {
 }
 
 #[test]
-fn two_versions_show_side_by_side_only_where_there_is_room() {
+fn two_versions_show_side_by_side_at_any_width() {
     let mut screen = screen(None, &diff());
     press(&mut screen, Act::File(1));
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(500.0)));
+    assert!(
+        shows(&screen, "Side by side"),
+        "offered in a narrow pane too"
+    );
+    let one = screen.columns();
     press(&mut screen, Act::Split);
-    assert!(!screen.splits());
+    assert!(screen.splits());
+    assert!(screen.columns() < one, "each side wraps sooner");
     let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1400.0)));
     assert!(screen.splits());
-    assert!(shows(&screen, "Side by side"));
-    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(500.0)));
-    assert!(!screen.splits());
     // A narrow pane shows the list or the diff, never both.
     assert!(shows(&screen, "What it is about"));
     press(&mut screen, Act::Files);
