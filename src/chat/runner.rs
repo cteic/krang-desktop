@@ -81,6 +81,9 @@ pub struct Launch {
     /// Who pays for the run, see [`super::billing`]. A chat that stays on
     /// this Mac is started on the login whatever this says.
     pub pay: super::billing::Pay,
+    /// A program to start in place of the agent's own, such as a stand-in
+    /// a test names. None finds the agent's program as usual.
+    pub program: Option<PathBuf>,
 }
 
 pub fn start(
@@ -97,6 +100,7 @@ pub fn start(
         env,
         stay,
         pay,
+        program,
     } = launch;
     let pay = match stay {
         Some(_) => super::billing::Pay::default(),
@@ -104,7 +108,10 @@ pub fn start(
     };
     let home = dirs::home_dir();
     let path = agent_path(home.as_deref(), std::env::var("PATH").ok().as_deref());
-    let program = find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?;
+    let program = match program {
+        Some(program) => program,
+        None => find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?,
+    };
     let mut command = match stay {
         None => Command::new(&program),
         Some(model) => {

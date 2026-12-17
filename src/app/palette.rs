@@ -46,7 +46,7 @@ pub enum Command {
     PreviewBoth,
 }
 
-pub const COMMANDS: [(Command, &str); 54] = [
+pub const COMMANDS: [(Command, &str); 55] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
@@ -59,6 +59,10 @@ pub const COMMANDS: [(Command, &str); 54] = [
     (
         Command::Show(Pinned::Plugins),
         "Go to plugins: what each agent has installed",
+    ),
+    (
+        Command::Show(Pinned::Compare),
+        "Compare agents: one prompt, answers side by side",
     ),
     (Command::Settings, "Open the settings"),
     (
