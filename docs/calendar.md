@@ -17,7 +17,7 @@ It is a viewer. Nothing is ever written to a calendar.
 | The strip at the top | Events that last the whole day. A week names three a day at most, then counts the rest |
 | The line across | The time now |
 | Free times | A click plans an hour there, in quarters of an hour, on the project beside "Plan on" |
-| Calendars | The list of calendars, and the form that adds one |
+| Calendars | The list of calendars with a tick and a colour each, and the form that adds one |
 
 - Events, entries and planned blocks that overlap sit side by side.
 - A planned block has **Done** and **Remove** in the day view only: a
@@ -28,6 +28,62 @@ It is a viewer. Nothing is ever written to a calendar.
 - Plans and entries are those of the Worklog tab, in the same file. See
   [worklog.md](worklog.md) for what the viewer reads of a calendar and
   what it leaves out.
+
+## Colours, and hiding a calendar
+
+Each calendar has its own colour and a tick. Untick a calendar to hide it
+everywhere, and tick it again to bring it back. Both are in the Calendars
+list.
+
+- **Colour.** An event wears its calendar's colour: a faint fill with a
+  solid edge down its side, in the week, the day, the strip of whole-day
+  events and the Worklog tab's day. Worked hours and planned blocks have
+  no edge, so an event is told apart from them whatever its colour.
+- **A new calendar** gets the first colour no other calendar has, in the
+  order below. Past eight it gets the colour fewest have.
+- **The dot** in front of a calendar's name opens its colours. Pick one
+  and the list closes again.
+- **The tick** is a checkbox with the calendar's name as its label, so a
+  click on the name works too.
+- **A hidden calendar** is still fetched and kept. Its events leave every
+  view, whole-day events too. Its time is free again: a click
+  where its event was plans an hour there. The list says "hidden" beside
+  when it was fetched.
+
+| Colour | Light | Dark |
+| --- | --- | --- |
+| Blue | `#257de0` | `#5aa2f0` |
+| Orange | `#c8561a` | `#f08a50` |
+| Violet | `#6a4ce2` | `#9887ef` |
+| Yellow | `#9a6a00` | `#e0b43c` |
+| Teal | `#00806f` | `#2fc4a6` |
+| Pink | `#c2407e` | `#f07ab0` |
+| Brown | `#8b5e3c` | `#c79a78` |
+| Grey | `#6b6874` | `#a39cae` |
+
+The first six follow the order of the usage charts, darkened or lightened
+so the edge has at least 3:1 against the pane in every theme. Green is
+left out: it is the colour of worked hours. Event text is the theme's ink,
+at least 4.5:1 on every fill. A test in `src/style/calendar.rs` checks
+both in all eight themes.
+
+### Where the tick and colour are kept
+
+The choices made in the app are in `calendar-looks.json` in the state
+folder, by the calendar's name. It holds a name, a colour and a tick, and
+never a link. A calendar named in `settings.toml` may give its own:
+
+```toml
+[[calendars]]
+name = "Availability"
+url = "https://calendar.example.com/private-abc123/basic.ics"
+colour = "violet"   # one of the eight above, in any case
+shown = false       # hidden until ticked in the app
+```
+
+What you choose in the app wins over those two keys, and `settings.toml`
+is never written. **Remove** forgets the calendar's colour and tick with
+its link.
 
 ## Add a calendar
 
