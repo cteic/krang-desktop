@@ -197,6 +197,19 @@ scene alerts-list - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-list
 # A tall window, so the Alerts section is in sight without scrolling.
 scene alerts-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-settings KRANG_NOW=$dashboard_now TZ=UTC KRANG_WINDOW_SIZE=1280x1640
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
+# A project's worktrees: the list, one that may not go, the question before
+# one goes and before its build output does, and one removed. They wait for
+# a look at every program on this Mac, so they take longer than the others.
+trees="KRANG_NOW=$dashboard_now TZ=UTC"
+scene worktrees - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees $trees
+scene worktrees-refused - 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-gauge-alarm $trees
+scene worktrees-remove - 16 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-old-export $trees
+scene worktrees-clear - 16 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-clear $trees
+scene worktrees-removed - 28 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-removed $trees
+# A new chat with a worktree of its own chosen, and one that made it.
+scene own-copy - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy
+scene own-copy-narrow - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy $narrow
+scene own-copy-sent - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy-sent
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 # Search chats over made-up chats: results, none found, and one opened at

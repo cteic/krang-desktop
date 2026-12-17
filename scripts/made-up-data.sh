@@ -434,3 +434,52 @@ for scene in preview-ios preview-android preview-none preview-ask \
 JSON
   done
 done
+
+# A project with three worktrees for the worktree scenes, and one where a
+# chat gets its own. Each picture has its own copy, because one of them
+# removes a worktree. `old-export` is merged and may go, `blank-dates` has an
+# unsaved file, and `gauge-alarm` has a commit found nowhere else and build
+# output. Every file's date is fixed, so "changed 3 h ago" never moves.
+for scene in worktrees worktrees-refused worktrees-remove worktrees-clear worktrees-removed \
+  own-copy own-copy-narrow own-copy-sent; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  gauge="$work/home/work/$scene-$theme/tide-gauge"
+  trees="$gauge/worktrees"
+  mkdir -p "$state" "$gauge/main" "$trees"
+  git -C "$gauge/main" init -q -b trunk
+  printf 'target/\nnode_modules/\n.env*\n' > "$gauge/main/.gitignore"
+  as_demo "$gauge/main" add . && as_demo "$gauge/main" commit -q -m "chore: start"
+  kind='{"type":"chat","agent":"claude","directory":"'$gauge/main'"}'
+  case $scene in worktrees*)
+    kind='{"type":"worktrees","directory":"'$gauge/main'"}'
+    git -C "$gauge/main" remote add origin git@github.com:cteic/tide-gauge.git
+    for name in old-export blank-dates gauge-alarm; do
+      git -C "$gauge/main" worktree add -q -b "feat/$name" "$trees/$name"
+      printf 'fn main() {}\n' > "$trees/$name/$name.rs"
+      as_demo "$trees/$name" add . && as_demo "$trees/$name" commit -q -m "feat: $name"
+    done
+    as_demo "$gauge/main" merge -q --ff-only feat/old-export
+    git -C "$gauge/main" update-ref refs/remotes/origin/trunk trunk
+    git -C "$gauge/main" update-ref refs/remotes/origin/feat/blank-dates feat/blank-dates
+    git -C "$gauge/main" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    echo "unsaved" > "$trees/blank-dates/notes.txt"
+    echo "made up" > "$trees/old-export/.env.local"
+    mkdir -p "$trees/old-export/node_modules/lamp" "$trees/gauge-alarm/target/debug"
+    dd if=/dev/zero of="$trees/old-export/node_modules/lamp/lamp.js" bs=1000 count=800 2>/dev/null
+    dd if=/dev/zero of="$trees/gauge-alarm/target/debug/gauge" bs=1000 count=4200 2>/dev/null
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' \
+      > "$trees/gauge-alarm/target/CACHEDIR.TAG"
+    logs="$gauge/main/.git/worktrees"
+    TZ=UTC touch -t 202603020600 "$trees/blank-dates/notes.txt" "$logs/blank-dates/logs/HEAD"
+    TZ=UTC touch -t 202602160900 "$logs/old-export/logs/HEAD" "$gauge/main/.git/logs/HEAD"
+    TZ=UTC touch -t 202603020815 "$logs/gauge-alarm/logs/HEAD" ;;
+  esac
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"tide-gauge","named":false,"project":"$gauge/main","tree":{"pane":$kind}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$gauge/main","favourite":true,"opened":1}]}
+JSON
+done
+done
