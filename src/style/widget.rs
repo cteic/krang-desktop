@@ -415,6 +415,23 @@ pub fn list_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
+/// A node in the graph's drawing. It is opaque, so a line that passes
+/// behind it does not run through its words.
+pub fn graph_node(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let tokens = tokens(theme);
+        let edge = match (open, status) {
+            (true, _) => tokens.accent,
+            (false, button::Status::Hovered | button::Status::Pressed) => tokens.muted,
+            (false, _) => tokens.line,
+        };
+        button::Style {
+            border: outline(edge, radius::S),
+            ..flat(tokens.ink, Some(tokens.paper), radius::S)
+        }
+    }
+}
+
 /// A row in an overlay panel. The chosen one is filled with the line
 /// colour, as a selected row is in a list.
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {

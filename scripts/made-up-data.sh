@@ -80,6 +80,13 @@ id = "graph"
 type = "graph"
 view = "code"
 TOML
+cat > "$work/graph-both.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "both"
+TOML
 cat > "$work/work.toml" <<TOML
 title = "demo-api"
 [[panes]]
