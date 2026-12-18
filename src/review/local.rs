@@ -178,7 +178,23 @@ pub fn branches(folder: &Path) -> Result<Vec<Branch>, String> {
     let default = default_base(folder);
     let mut found = Vec::new();
     for (name, upstream, head) in refs {
-        let Some(base) = upstream.or_else(|| default.clone()) else {
+        // A branch that was pushed under its own name is compared with what
+        // it will merge into. Against its own copy it would be level, and
+        // would leave the list before its pull request is opened.
+        let own = format!("origin/{name}");
+        let pushed = match upstream.as_deref() == Some(own.as_str()) {
+            true => match git(folder, &["rev-parse", "--verify", "--quiet", &own]) {
+                Ok(there) => Some(there.trim().to_string()),
+                // It was deleted there, as it is after a merge.
+                Err(_) => continue,
+            },
+            false => None,
+        };
+        let base = match pushed {
+            Some(_) => default.clone().or(upstream),
+            None => upstream.or_else(|| default.clone()),
+        };
+        let Some(base) = base else {
             continue;
         };
         let range = format!("{base}...{name}");
@@ -190,6 +206,10 @@ pub fn branches(folder: &Path) -> Result<Vec<Branch>, String> {
             .iter()
             .find(|tree| tree.1.as_deref() == Some(name.as_str()));
         let worktree = worktree.map(|tree| tree.0.clone());
+        // Wholly pushed and not checked out, so nobody works on it here.
+        if worktree.is_none() && pushed.as_ref() == Some(&head) {
+            continue;
+        }
         let dirty = worktree.as_deref().and_then(|tree| {
             let status = git(Path::new(tree), &["status", "--porcelain"]).ok()?;
             Some(status.lines().count())
@@ -199,10 +219,7 @@ pub fn branches(folder: &Path) -> Result<Vec<Branch>, String> {
         }
         let files = match ahead {
             0 => Vec::new(),
-            _ => {
-                let arguments = [&NUMSTAT[..], &[range.as_str()]].concat();
-                parse_numstat(&git(folder, &arguments).unwrap_or_default())
-            }
+            _ => files(folder, &base, &name).unwrap_or_default(),
         };
         found.push(Branch {
             name,
@@ -218,10 +235,30 @@ pub fn branches(folder: &Path) -> Result<Vec<Branch>, String> {
     Ok(found)
 }
 
+/// The files a branch changed since it left its base.
+pub fn files(folder: &Path, base: &str, branch: &str) -> Result<Vec<FileChange>, String> {
+    let range = format!("{base}...{branch}");
+    let arguments = [&NUMSTAT[..], &[range.as_str()]].concat();
+    git(folder, &arguments).map(|printed| parse_numstat(&printed))
+}
+
 /// The commits a branch has that its base does not, newest first.
 pub fn commits(folder: &Path, base: &str, branch: &str) -> Result<Vec<Commit>, String> {
-    let range = format!("{base}..{branch}");
-    git(folder, &["log", LOG_FORMAT, &range]).map(|printed| parse_commits(&printed))
+    log(folder, &[&format!("{base}..{branch}")])
+}
+
+/// The commits a range names, newest first.
+pub(super) fn log(folder: &Path, range: &[&str]) -> Result<Vec<Commit>, String> {
+    let arguments = [&["log", LOG_FORMAT][..], range].concat();
+    git(folder, &arguments).map(|printed| parse_commits(&printed))
+}
+
+/// The commit a local branch points at now.
+pub(super) fn tip(folder: &Path, branch: &str) -> Result<String, String> {
+    let named = format!("refs/heads/{branch}^{{commit}}");
+    git(folder, &["rev-parse", "--verify", "--quiet", &named])
+        .map(|head| head.trim().to_string())
+        .map_err(|_| format!("{branch} is gone"))
 }
 
 /// What a branch changed in one file since it left its base.
@@ -409,6 +446,50 @@ pub(crate) mod tests {
             identity(&main),
             ("Demo Person".into(), "demo@example.com".into())
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Pushed with `git push -u`, a branch tracks its own copy.
+    #[test]
+    fn a_pushed_branch_stays_listed_while_it_is_checked_out() {
+        let root = repository("pushed");
+        let main = root.join("demo-api");
+        let tree = root.join("blank");
+        let run = |folder: &Path, arguments: &[&str]| {
+            git(folder, arguments).unwrap_or_else(|error| panic!("git {arguments:?}: {error}"))
+        };
+        std::fs::remove_file(tree.join("scratch.txt")).unwrap_or_default();
+        run(
+            &main,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:cteic/demo-api.git",
+            ],
+        );
+        let copy = "refs/remotes/origin/fix/blank-dates";
+        run(&tree, &["update-ref", copy, "HEAD"]);
+        run(
+            &tree,
+            &["branch", "-q", "--set-upstream-to=origin/fix/blank-dates"],
+        );
+        let listed = || branches(&main).unwrap_or_default();
+        let found = listed();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].base.as_str(), found[0].ahead),
+            ("origin/trunk", 2)
+        );
+        // Nobody works on it here any more.
+        run(&tree, &["switch", "-q", "--detach"]);
+        assert!(listed().is_empty());
+        // It has a commit that was not pushed, checked out or not.
+        run(&main, &["update-ref", copy, "fix/blank-dates~1"]);
+        assert_eq!(listed().len(), 1);
+        // Its copy was deleted, as it is after a merge.
+        run(&main, &["update-ref", "-d", copy]);
+        assert!(listed().is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 

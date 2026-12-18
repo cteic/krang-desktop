@@ -436,8 +436,8 @@ bar.
 
 A worktree is a second working folder of one git repository, on its own
 branch. Each agent session that may edit files is meant to get one, so two
-sessions never edit the same files. `src/shell/worktree.rs` plans, makes,
-lists, checks and removes them. The window does not call it yet.
+sessions never edit the same files. `src/shell/worktree.rs` plans, makes
+and checks them, and `src/shell/worktree/removal.rs` removes them.
 
 | Project folder | A session's worktree goes in |
 | -- | ------- |
@@ -453,10 +453,69 @@ lists, checks and removes them. The window does not call it yet.
   else from the branch the project is on. No branch name is assumed.
 - Starting an issue fetches first. After 60 seconds the fetch is stopped and
   the branch starts from what is on disk. The window says so.
-- A worktree is removed only when it has no changed file, no new file and
-  no commit that is neither on a remote nor merged. There is no way to
-  force it. Ignored files, such as build output, do not stop a removal and
-  go with the folder. The branch is always kept.
+
+### Give a chat its own copy
+
+An empty chat in a git repository says **Where it works**. **Project
+folder** is the default. **Its own copy** makes a worktree when you send the
+first message.
+
+- The branch is named after the name you type, or else after the first line
+  of your message. The chat shows the branch before you send. In a chat held
+  to models on this Mac, your words are not used: without a typed name the
+  branch is `feat/session`.
+- The worktree starts from the project's default branch. Changes you have not
+  committed are not in it. Neither is any file git does not track, such as
+  `.env` and installed dependencies. The app does not copy them.
+- If no worktree can be made, nothing is sent. The chat says why, and your
+  message stays in the box. **Use the project folder** goes back.
+- What you set before the first message stays set: the agent, read only or
+  edit, and trust in the folder.
+- The choice is not saved. After a restart an empty chat is back on the
+  project folder.
+- The header of every chat shows its folder and branch. The branch is read
+  again when a turn ends.
+
+### See and remove worktrees
+
+Open the list with **Show worktrees** in an empty chat, **Worktrees** in a
+project's work pane, or **Show the project's worktrees** in the palette. Each
+row shows the folder, the branch, commits not merged into its base, unsaved
+files, whether it is pushed, what is open in it, when it last changed, and
+its size. Cargo's build output is counted apart from the rest.
+
+**Remove...** only looks, and shows what would go. **Remove this worktree**
+then does the same checks again and removes it. There is no way to force it.
+It is refused, with the reason, for:
+
+| Refused | Why |
+| -- | ------- |
+| The project folder | It is the repository's first checkout |
+| A changed or new file | It would be lost |
+| A commit on no other branch and no remote | Nothing else has it |
+| A chat, terminal, editor or preview open in it | It is still in use |
+| Any program that runs from a file in it, works in it or has a file in it open | It would lose its files. The row names the program |
+| A lock, or another worktree inside it | Someone put it there |
+
+If the check for programs fails, that is a refusal too. The check sees the
+programs your user may see. A program whose only link to the folder is a name
+in its arguments is not found.
+
+- Git deletes ignored files with a worktree and does not say so. The question
+  names the ones that look like your own, such as `.env.local`. Build output
+  it knows, such as `target` and `node_modules`, is not named.
+- A file marked `skip-worktree` or `assume-unchanged` in git looks unchanged,
+  so an edit to one is not seen.
+- "Pushed" is what the last fetch saw. The list does not fetch.
+- The branch stays. After a removal you can delete it with a button of its
+  own, which runs `git branch -d`. Git keeps a branch that is not merged into
+  the branch the project folder is on.
+- **Clear build output...** deletes cargo's `target` folder and nothing else,
+  also after a second click. It helps when the worktree has to stay. It needs
+  a real `target` folder at the top, with cargo's `CACHEDIR.TAG` in it and no
+  file that git tracks. The same check for programs applies, so close a
+  terminal that is in the worktree first.
+- Nothing is removed or cleared on its own.
 
 `docs/worktree-layout.md` compares the layouts and says how to move an
 existing flat checkout to `<project>/main`. The app never moves one.
@@ -580,6 +639,8 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 - The app cannot approve an issue or accept its result. The pane shows the
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
+- **Worktrees** lists the project's worktrees: see
+  [Worktrees](#worktrees).
 
 ## The graph
 
@@ -665,8 +726,13 @@ tab at the top of the rail, **Add a reviews pane** in the palette, and
 - **Read** opens a pull request or a branch on a review screen: files with
   viewed marks, a coloured diff, notes on lines, and a queue that goes up
   each stack from its base. `docs/reviewing.md` has the keys and the rules.
-- One thing can be posted: a review of one pull request, from a page that
-  shows exactly what it says. No push, no reply to a thread, no merge.
+- **What it is about** on that screen lists what is known before a merge:
+  files not read, checks, silenced checks, threads, conflicts and how far
+  behind. What is not known says so. It gives no verdict.
+- An open branch can be committed, pushed and opened as a pull request, in
+  three separate steps. A review of one pull request can be posted. Each is
+  shown exactly first and done on a click. No forced push, no push to the
+  default branch, no reply to a thread, no merge.
 - `KRANG_GH_BIN` and `KRANG_CODERABBIT_BIN` name other programs, such as
   `scripts/fake-gh` and `scripts/fake-coderabbit`, which hold made-up data.
 
@@ -1278,6 +1344,7 @@ mode = "split"              # edit, split or preview
 | `chat`     | `agent`, `directory`, `mode`                | as in the app                       |
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
 | `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
+| `worktrees` | `directory`                                | the list of the project's worktrees |
 | `graph`    | `view`: `chat`, `code` or `both`            | the graph pane; with a `directory`, as in the first version, the folder opens as a vault in an editor pane |
 
 Every pane also takes `title` and `is_focused`.

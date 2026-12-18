@@ -8,18 +8,19 @@ use iced::widget::{Column, button, column, row, text};
 use iced::{Element, Length, Padding};
 
 use crate::chat::Agent;
-use crate::review::checks::counted_lines;
+use crate::review::checks::{Outcome, counted_lines};
 use crate::review::local::Branch;
 use crate::review::marks::Subject;
 use crate::review::rabbit;
+use crate::review::repo::Repo;
 use crate::review::rules::LARGE;
 use crate::shell::layout::expand_home;
 use crate::style::{self, Step, Tone, size, space};
 
 use super::github::MAX_ROWS;
 use super::{
-    Detail, Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press,
-    project_line, quiet, read_button, starts, well,
+    Message, Project, ReviewsMessage, ReviewsPane, Selected, heading, label, press, project_line,
+    quiet, read_button, starts, well,
 };
 
 /// The most lines of a diff that are drawn.
@@ -94,9 +95,9 @@ fn row_of<'a>(
 }
 
 /// The checks to pass before a pull request, each with what failed it.
-fn checks<'a>(detail: &'a Detail, mut body: Column<'a, Message>) -> Column<'a, Message> {
+pub fn outcomes<'a>(checks: &'a [Outcome], mut body: Column<'a, Message>) -> Column<'a, Message> {
     body = body.push(quiet("Before a pull request"));
-    for outcome in &detail.checks {
+    for outcome in checks {
         let (step, word) = if outcome.passed {
             (Step::Done, "passed")
         } else {
@@ -261,7 +262,7 @@ fn review<'a>(
 fn details<'a>(
     pane: &'a ReviewsPane,
     id: u64,
-    branch: &'a Branch,
+    (branch, repo): (&'a Branch, Option<&Repo>),
     available: &[Agent],
 ) -> Element<'a, Message> {
     let mut body = column![].spacing(space::M);
@@ -283,9 +284,10 @@ fn details<'a>(
                 ];
                 body = body.push(line.spacing(space::L));
             }
-            body = checks(detail, body);
+            body = outcomes(&detail.checks, body);
         }
     }
+    body = super::ship_view::steps(id, branch, repo, body);
     body = files(pane, id, branch, body);
     body = review(pane, id, branch, body);
     body = body.push(press(
@@ -350,7 +352,7 @@ fn project<'a>(
         let progress = pane.progress(&subject, &branch.head);
         body = body.push(row_of(id, &project.folder, branch, selected, progress));
         if selected {
-            body = body.push(details(pane, id, branch, available));
+            body = body.push(details(pane, id, (branch, project.repo()), available));
         }
     }
     let (opened, hidden) = (

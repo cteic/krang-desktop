@@ -101,9 +101,22 @@ scene reviews - 3 KRANG_SELFTEST_PROMPTS=' ' $reviews
 scene reviews-pull - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-pull $reviews
 scene reviews-branch - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-branch $reviews
 scene reviews-review - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-review $reviews
+# The three steps from that branch to a pull request, up to the page that
+# shows what each would do. One file is changed, one is staged and a hook
+# is set up, and all of it is put back for the scenes after these.
+printf 'fn rows() {}\nfn blank() -> bool {\n    true\n}\n' > "$blank/src/import/rows.rs"
+printf '# Import format\n\nA blank date is kept.\n\nThe report shows a dash.\n' > "$blank/import-format.md"
+git -C "$blank" add import-format.md
+printf '#!/bin/sh\nexit 0\n' > "$demo/.git/hooks/pre-commit" && chmod +x "$demo/.git/hooks/pre-commit"
+for step in commit commit-shown push open open-shown; do
+  scene "ship-$step" - 5 KRANG_SELFTEST_PROMPTS=' ' "KRANG_SELFTEST_SHOW=ship-$step" $reviews
+done
+rm -f "$demo/.git/hooks/pre-commit"
+git -C "$blank" restore --staged --worktree src/import/rows.rs import-format.md
 # The review screen. After the number come the keys that are pressed.
 read="KRANG_SELFTEST_SHOW=read-41"
 scene review-about - 4 KRANG_SELFTEST_PROMPTS=' ' $read $reviews
+scene review-about-branch - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=read-branch $reviews
 scene review-diff - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]n" $reviews
 scene review-split - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]dn" KRANG_WINDOW_SIZE=1680x900 $reviews
 scene review-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]f" KRANG_WINDOW_SIZE=820x700 $reviews
@@ -215,6 +228,19 @@ scene alerts-list - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-list
 # A tall window, so the Alerts section is in sight without scrolling.
 scene alerts-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=alerts-settings KRANG_NOW=$dashboard_now TZ=UTC KRANG_WINDOW_SIZE=1280x1640
 scene glance usage 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=glance $usage
+# A project's worktrees: the list, one that may not go, the question before
+# one goes and before its build output does, and one removed. They wait for
+# a look at every program on this Mac, so they take longer than the others.
+trees="KRANG_NOW=$dashboard_now TZ=UTC"
+scene worktrees - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees $trees
+scene worktrees-refused - 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-gauge-alarm $trees
+scene worktrees-remove - 16 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-old-export $trees
+scene worktrees-clear - 16 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-clear $trees
+scene worktrees-removed - 28 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=worktrees-removed $trees
+# A new chat with a worktree of its own chosen, and one that made it.
+scene own-copy - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy
+scene own-copy-narrow - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy $narrow
+scene own-copy-sent - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=own-copy-sent
 scene documents - 3 KRANG_SELFTEST_PROMPTS=' '
 scene documents-changed - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=document-changed
 # Search chats over made-up chats: results, none found, and one opened at

@@ -27,8 +27,10 @@ mod asking;
 mod choosing;
 mod finding;
 mod noting;
+mod own_copy;
 
 pub use finding::FindMessage;
+pub use own_copy::CopyMessage;
 
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
@@ -70,6 +72,8 @@ pub enum ChatMessage {
     NoteDismiss(u64),
     /// The find bar over the transcript.
     Find(FindMessage),
+    /// Where the chat works: its folder, or a worktree of its own.
+    OwnCopy(CopyMessage),
 }
 
 struct Run {
@@ -131,6 +135,11 @@ pub struct ChatPane {
     billed: crate::chat::billing::Billing,
     /// What the find bar looks for, while it is open. Not saved.
     finding: Option<finding::Finding>,
+    /// The git checkout the folder is in, read when the chat opens, moves
+    /// or ends a turn. None in a folder that is in no repository.
+    pub(super) checkout: Option<crate::shell::worktree::Checkout>,
+    /// The worktree of its own the person chose for this chat, until made.
+    copy: Box<own_copy::OwnCopy>,
 }
 
 pub fn usage_line(usage: &Usage) -> String {
@@ -192,7 +201,10 @@ impl ChatPane {
             refuses_notes: false,
             billed: crate::chat::billing::Billing::Login,
             finding: None,
+            checkout: None,
+            copy: Box::default(),
         };
+        pane.look_at_checkout();
         pane.refresh();
         pane
     }
@@ -675,6 +687,7 @@ impl ChatPane {
                 self.transcript.exit(code, &stderr);
                 self.run = None;
                 self.ended = Some(std::time::Instant::now());
+                self.look_at_checkout();
                 true
             }
         };
@@ -797,10 +810,7 @@ impl ChatPane {
     /// What an empty chat shows: which agent it is on, where, and what
     /// the agent may do.
     fn welcome(&self) -> Element<'_, ChatMessage> {
-        let place = match self.directory.as_deref() {
-            Some(directory) => style::tilde(&expand_home(directory)),
-            None => String::from("~"),
-        };
+        let place = self.workplace(false);
         let may = match (self.agent.has_tools(), self.mode) {
             // Antigravity has no read-only mode. Its plan mode is the
             // nearest, and it writes its plan to a file of its own.
@@ -1012,7 +1022,7 @@ impl ChatPane {
         )
         .padding(Padding::from([space::S, space::XXL]))
         .style(look)
-        .on_press(action);
+        .on_press_maybe((!self.is_making_copy()).then_some(action));
         let input = text_editor(&self.draft)
             .id(Self::input_id(id))
             .placeholder("Ask anything")
@@ -1138,6 +1148,11 @@ impl ChatPane {
                 .style(style::notice)
         };
         let mut foot = column![].spacing(space::M);
+        // Down here and not under the agent's name, because a short pane
+        // cuts that part and never this one.
+        if self.transcript.items.is_empty() {
+            foot = foot.extend(self.copy_view(id));
+        }
         if self.agent.asks_trust() && !self.trusted {
             foot = foot.push(
                 container(
@@ -1173,6 +1188,7 @@ impl ChatPane {
         {
             foot = foot.push(notice(String::from(note)));
         }
+        foot = foot.extend(self.copy_notice());
         foot = foot.extend(self.permit_view());
         foot = foot.extend(self.limit_view());
         foot = foot.extend(self.choose_view());

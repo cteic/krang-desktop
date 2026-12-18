@@ -12,11 +12,11 @@ use crate::review::local::FileChange;
 use crate::review::rabbit::Finding;
 use crate::review::tests::pulls;
 
-const PANE: u64 = 9;
-const FOLDER: &str = "/Users/demo/src/demo-api";
+pub const PANE: u64 = 9;
+pub const FOLDER: &str = "/Users/demo/src/demo-api";
 const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
-fn branch() -> Branch {
+pub fn branch() -> Branch {
     Branch {
         name: "fix/date-range".into(),
         worktree: Some("/Users/demo/src/demo-api-worktrees/blank".into()),
@@ -50,7 +50,7 @@ fn project(folder: &str, source: Source) -> Project {
 /// A pane that holds made-up work and asked nothing for it: one project
 /// with a branch and two pull requests, one outside the namespaces and
 /// one with no remote.
-fn pane() -> ReviewsPane {
+pub fn pane() -> ReviewsPane {
     let demo = Repo {
         owner: "cteic".into(),
         name: "demo-api".into(),
@@ -75,7 +75,7 @@ fn pane() -> ReviewsPane {
     }
 }
 
-fn shows(pane: &ReviewsPane, words: &str) -> bool {
+pub fn shows(pane: &ReviewsPane, words: &str) -> bool {
     simulator(pane.view(PANE, &AGENTS, style::Mode::Dark))
         .find(words)
         .is_ok()
@@ -83,7 +83,7 @@ fn shows(pane: &ReviewsPane, words: &str) -> bool {
 
 /// Clicks the text that reads `words`, gives the pane every message the
 /// click sent, and returns them.
-fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
+pub fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
     let mut ui = simulator(pane.view(PANE, &AGENTS, style::Mode::Dark));
     let clicked = ui.click(words);
     assert!(clicked.is_ok(), "nothing to click reads {words:?}");
@@ -100,7 +100,7 @@ fn click(pane: &mut ReviewsPane, words: &str) -> Vec<ReviewsMessage> {
     sent
 }
 
-fn open_branch(pane: &mut ReviewsPane) -> Selected {
+pub fn open_branch(pane: &mut ReviewsPane) -> Selected {
     let of = Selected::Branch(FOLDER.into(), "fix/date-range".into());
     pane.selected = Some(of.clone());
     let commit = |hash: &str, subject: &str| Commit {

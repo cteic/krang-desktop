@@ -3,7 +3,11 @@
 //!
 //! A worktree is a second working folder of one repository, on its own
 //! branch. `docs/worktree-layout.md` says why they go where they go.
-//! Nothing here can force a removal, on purpose.
+//! Nothing here can force a removal, on purpose: `removal` has the rules.
+
+pub mod build;
+pub mod programs;
+pub mod removal;
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -86,12 +90,15 @@ impl Settings {
 
 /// Runs git in a folder and gives what it printed, or what it complained
 /// about. The folder is passed with `-C`, so a path with spaces is safe.
+/// Git takes no lock it can do without, because another session may be
+/// working in the folder that is only being looked at.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .map_err(|error| format!("git could not be run: {error}"))?;
     if output.status.success() {
@@ -416,6 +423,8 @@ pub struct Entry {
     pub head: String,
     /// Locked, so git will not remove or prune it.
     pub locked: bool,
+    /// Why it was locked, when whoever locked it said.
+    pub lock_reason: String,
     /// Its folder is gone, so `git worktree prune` would forget it.
     pub prunable: bool,
 }
@@ -442,7 +451,10 @@ pub fn parse_list(text: &str) -> Vec<Entry> {
                 let name = rest.strip_prefix("refs/heads/").unwrap_or(rest);
                 entry.branch = Some(name.to_string());
             }
-            "locked" => entry.locked = true,
+            "locked" => {
+                entry.locked = true;
+                entry.lock_reason = rest.to_string();
+            }
             "prunable" => entry.prunable = true,
             _ => {}
         }
@@ -462,119 +474,151 @@ pub fn list(project_dir: &Path) -> Result<Vec<Entry>, String> {
 pub struct State {
     /// Files git follows that are changed, staged or not.
     pub dirty_files: usize,
-    /// Files and folders git does not follow. Ignored ones are not counted.
+    /// Files git does not follow. Ignored ones are not counted.
     pub untracked_files: usize,
     /// Commits on this branch that are on no remote.
     pub unpushed_commits: usize,
-    /// The branch follows a remote branch.
-    pub has_upstream: bool,
-    /// Every commit here is already in the base branch.
-    pub merged_into_base: bool,
+    /// Commits here that are on no remote and on no other branch.
+    pub only_here: usize,
+    /// The branch it is judged against. None when there is none to find.
+    pub base: Option<String>,
+    /// Commits here that the base does not have.
+    pub unmerged: Option<usize>,
+    /// When a commit, a checkout or an unsaved file last changed it, in
+    /// seconds since 1970.
+    pub changed: Option<u64>,
+}
+
+impl State {
+    /// How many files a commit does not have yet.
+    pub fn unsaved(&self) -> usize {
+        self.dirty_files + self.untracked_files
+    }
+}
+
+/// When a file was last written, in seconds since 1970.
+fn written_at(path: &Path) -> Option<u64> {
+    let written = std::fs::symlink_metadata(path).ok()?.modified().ok()?;
+    let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
+}
+
+/// Commits that `tip` has and no remote and no other branch has. `branch`
+/// is the one `tip` is on, which does not count as another.
+fn only_on(dir: &Path, tip: &str, branch: Option<&str>) -> Result<usize, String> {
+    let own = branch.map(|branch| format!("--exclude={branch}"));
+    let mut args = vec!["rev-list", "--count", tip, "--not"];
+    args.extend(own.as_deref());
+    args.extend(["--branches", "--remotes"]);
+    counted(&git(dir, &args)?)
+}
+
+fn counted(count: &str) -> Result<usize, String> {
+    count
+        .parse()
+        .map_err(|_| format!("git counted `{count}` commits"))
 }
 
 /// Looks at a worktree. The base is the one `create` wrote down for the
 /// branch, or else what `base` finds now. A squashed merge is not seen as
-/// merged, because its commits differ.
+/// merged, because its commits differ. The person's own git settings cannot
+/// hide a new file or a changed submodule from it.
 pub fn state(path: &Path) -> Result<State, String> {
-    let status = git(path, &["status", "--porcelain"])
-        .map_err(|error| format!("{} could not be checked: {error}", path.display()))?;
-    let untracked_files = status.lines().filter(|line| line.starts_with("??")).count();
-    let dirty_files = status.lines().count() - untracked_files;
-    let count = git(path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-    let unpushed_commits = count
-        .parse()
-        .map_err(|_| format!("git counted `{count}` commits"))?;
-    let has_upstream = git(path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok();
-    let noted = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .and_then(|branch| git(path, &["config", "--get", &base_key(&branch)]));
-    let base = match noted {
-        Ok(base) => base,
-        Err(_) => base(path)?,
-    };
-    let merged_into_base = git(path, &["merge-base", "--is-ancestor", "HEAD", &base]).is_ok();
+    let status = git(
+        path,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+    )
+    .map_err(|error| format!("{} could not be checked: {error}", path.display()))?;
+    let files: Vec<&str> = status.split('\0').filter(|line| !line.is_empty()).collect();
+    let untracked_files = files.iter().filter(|line| line.starts_with("??")).count();
+    let branch = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
+    let unpushed = git(path, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
+    let noted = branch
+        .as_deref()
+        .and_then(|branch| git(path, &["config", "--get", &base_key(branch)]).ok());
+    let base = noted.or_else(|| base(path).ok());
+    let unmerged = base.as_deref().and_then(|base| {
+        let count = git(path, &["rev-list", "--count", "HEAD", "--not", base, "--"]).ok()?;
+        counted(&count).ok()
+    });
+    // Git writes this log at each commit and checkout.
+    let log = git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "logs/HEAD",
+        ],
+    )?;
+    let touched = files.iter().filter_map(|line| line.get(3..));
+    let changed = touched
+        .filter_map(|file| written_at(&path.join(file)))
+        .chain(written_at(Path::new(&log)))
+        .max();
     Ok(State {
-        dirty_files,
+        dirty_files: files.len() - untracked_files,
         untracked_files,
-        unpushed_commits,
-        has_upstream,
-        merged_into_base,
+        unpushed_commits: counted(&unpushed)?,
+        only_here: only_on(path, "HEAD", branch.as_deref())?,
+        base,
+        unmerged,
+        changed,
     })
 }
 
-/// Why a worktree may not be removed. Each one is work that would be lost
-/// or left where nobody looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reason {
-    /// This many followed files have changes that are not committed.
-    Uncommitted(usize),
-    /// This many files or folders are not followed by git.
-    Untracked(usize),
-    /// This many commits are on no remote and not in the base branch.
-    Unpushed(usize),
+/// The checkout a folder is in, read from git's own files, so that asking
+/// costs the window's thread no more than three small reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkout {
+    /// The folder at its top.
+    pub top: PathBuf,
+    /// The branch it is on. None between branches, such as in a rebase.
+    pub branch: Option<String>,
+    /// It is a worktree, not the repository's first checkout.
+    pub linked: bool,
 }
 
-impl std::fmt::Display for Reason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Uncommitted(count) => write!(
-                f,
-                "{count} changed file(s) are not committed. Commit or discard them first."
-            ),
-            Self::Untracked(count) => write!(
-                f,
-                "{count} new file(s) are not in git. Add and commit them, or delete them first."
-            ),
-            Self::Unpushed(count) => write!(
-                f,
-                "{count} commit(s) are on no remote and not merged. Push or merge the branch first."
-            ),
+/// The checkout `dir` is in, or none when it is in no git repository.
+pub fn checkout(dir: &Path) -> Option<Checkout> {
+    let top = dir.ancestors().find(|at| at.join(".git").exists())?;
+    let mark = top.join(".git");
+    let inside = match mark.is_dir() {
+        true => mark,
+        false => {
+            let pointer = std::fs::read_to_string(&mark).ok()?;
+            top.join(pointer.strip_prefix("gitdir:")?.trim())
         }
-    }
+    };
+    let head = std::fs::read_to_string(inside.join("HEAD")).ok()?;
+    let branch = head.trim().strip_prefix("ref: refs/heads/");
+    Some(Checkout {
+        top: top.to_path_buf(),
+        // A repository with its branches in a table writes this name here.
+        branch: branch.filter(|name| *name != ".invalid").map(String::from),
+        linked: inside.join("commondir").is_file(),
+    })
 }
 
-/// Whether removing a worktree in this state loses nothing. There is no
-/// way to overrule a refusal here: the person fixes the cause instead.
-pub fn may_remove(state: &State) -> Result<(), Reason> {
-    if state.dirty_files > 0 {
-        return Err(Reason::Uncommitted(state.dirty_files));
-    }
-    if state.untracked_files > 0 {
-        return Err(Reason::Untracked(state.untracked_files));
-    }
-    if state.unpushed_commits > 0 && !state.merged_into_base {
-        return Err(Reason::Unpushed(state.unpushed_commits));
-    }
-    Ok(())
-}
-
-/// Removes a session's worktree when `may_remove` allows it, and says why
-/// when it does not. The branch is kept. Git is asked plainly, so it still
-/// refuses a locked worktree or a file that changed a moment ago.
-pub fn remove(path: &Path) -> Result<(), String> {
-    let repo = main_checkout(path)?;
-    let top = git(
-        path,
-        &["rev-parse", "--path-format=absolute", "--show-toplevel"],
-    )?;
-    if Path::new(&top) == repo {
-        return Err(format!(
-            "{top} is the project's own checkout, not a session worktree, so it is not removed"
-        ));
-    }
-    may_remove(&state(Path::new(&top))?)
-        .map_err(|reason| format!("{top} was not removed: {reason}"))?;
-    git(&repo, &["worktree", "remove", &top])
-        .map(|_| ())
-        .map_err(|error| format!("{top} was not removed: {error}"))
+/// The branch a new worktree for this task gets, when the name is free.
+pub fn branch_for(title: &str) -> String {
+    format!("{BRANCH_KIND}/{}", slug(None, title))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Runs git for a test with a made-up author and no settings of the
     /// person's own.
-    fn run(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -594,7 +638,7 @@ mod tests {
 
     /// An empty folder for one test, with the links in its path resolved
     /// because git prints resolved paths.
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("krang-worktree-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -603,7 +647,7 @@ mod tests {
     }
 
     /// A repository with one commit on `trunk`, in a new folder.
-    fn repo(dir: &Path) {
+    pub(crate) fn repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         run(dir, &["init", "-q", "-b", "trunk"]);
         std::fs::write(dir.join("a.txt"), "a\n").unwrap();
@@ -782,7 +826,7 @@ mod tests {
     }
 
     /// A clone of a one-commit repository, with a session worktree in it.
-    fn session(dir: &Path) -> Plan {
+    pub(crate) fn session(dir: &Path) -> Plan {
         repo(&dir.join("upstream"));
         run(dir, &["clone", "-q", "upstream", "my demo/main"]);
         let plan = plan_from(&dir.join("my demo/main"), "t", &Settings::default(), None).unwrap();
@@ -790,7 +834,7 @@ mod tests {
         plan
     }
 
-    fn commit(dir: &Path, file: &str) {
+    pub(crate) fn commit(dir: &Path, file: &str) {
         std::fs::write(dir.join(file), "more\n").unwrap();
         run(dir, &["add", file]);
         run(dir, &["commit", "-q", "-m", file]);
@@ -842,6 +886,7 @@ mod tests {
         assert!(!entries[0].locked && !entries[0].prunable);
         assert_eq!(entries[1].branch.as_deref(), Some("feat/a"));
         assert!(entries[1].locked && !entries[1].prunable);
+        assert_eq!(entries[1].lock_reason, "agent running");
         assert_eq!(
             (entries[2].branch.as_deref(), entries[2].head.as_str()),
             (None, "3333")
@@ -875,11 +920,15 @@ mod tests {
     fn state_counts_changed_untracked_and_unpushed() {
         let dir = scratch("state");
         let plan = session(&dir);
+        let found = state(&plan.path).unwrap();
+        assert!(found.changed.is_some());
         let clean = State {
-            merged_into_base: true,
+            base: Some(String::from("origin/trunk")),
+            unmerged: Some(0),
+            changed: found.changed,
             ..State::default()
         };
-        assert_eq!(state(&plan.path).unwrap(), clean);
+        assert_eq!(found, clean);
         std::fs::write(plan.path.join("a.txt"), "changed\n").unwrap();
         std::fs::write(plan.path.join("new.txt"), "new\n").unwrap();
         std::fs::write(plan.path.join("staged.txt"), "new\n").unwrap();
@@ -889,11 +938,11 @@ mod tests {
         run(&plan.path, &["commit", "-q", "-a", "-m", "work"]);
         let found = state(&plan.path).unwrap();
         assert_eq!((found.dirty_files, found.unpushed_commits), (0, 1));
-        assert!(!found.has_upstream && !found.merged_into_base);
+        assert_eq!((found.only_here, found.unmerged), (1, Some(1)));
         run(&plan.path, &["push", "-q", "-u", "origin", "feat/t"]);
         let found = state(&plan.path).unwrap();
-        assert_eq!(found.unpushed_commits, 0);
-        assert!(found.has_upstream && !found.merged_into_base);
+        assert_eq!((found.unpushed_commits, found.only_here), (0, 0));
+        assert_eq!(found.unmerged, Some(1));
     }
 
     #[test]
@@ -904,120 +953,39 @@ mod tests {
         let plan = plan_from(&main, "t", &Settings::default(), None).unwrap();
         create(&plan).unwrap();
         commit(&plan.path, "b.txt");
-        assert!(!state(&plan.path).unwrap().merged_into_base);
+        assert_eq!(state(&plan.path).unwrap().unmerged, Some(1));
         run(&main, &["merge", "-q", "feat/t"]);
         // The first checkout moves to another branch. The base stays trunk.
         run(&main, &["checkout", "-q", "-b", "elsewhere", "HEAD~1"]);
         let found = state(&plan.path).unwrap();
-        assert!(found.merged_into_base);
-        assert_eq!(found.unpushed_commits, 2);
+        assert_eq!(found.unmerged, Some(0));
+        assert_eq!((found.unpushed_commits, found.only_here), (2, 0));
         assert!(state(&dir).unwrap_err().contains("could not be checked"));
     }
 
     #[test]
-    fn only_a_worktree_with_nothing_to_lose_may_be_removed() {
-        let clean = State::default();
-        assert_eq!(may_remove(&clean), Ok(()));
-        let dirty = State {
-            dirty_files: 2,
-            untracked_files: 1,
-            ..clean.clone()
-        };
-        assert_eq!(may_remove(&dirty), Err(Reason::Uncommitted(2)));
-        let untracked = State {
-            untracked_files: 1,
-            merged_into_base: true,
-            ..clean.clone()
-        };
-        assert_eq!(may_remove(&untracked), Err(Reason::Untracked(1)));
-        let unpushed = State {
-            unpushed_commits: 3,
-            has_upstream: true,
-            ..clean.clone()
-        };
-        assert_eq!(may_remove(&unpushed), Err(Reason::Unpushed(3)));
-        let merged = State {
-            unpushed_commits: 3,
-            merged_into_base: true,
-            ..clean
-        };
-        assert_eq!(may_remove(&merged), Ok(()));
-        assert!(
-            Reason::Unpushed(3)
-                .to_string()
-                .starts_with("3 commit(s) are on no remote")
-        );
-    }
-
-    #[test]
-    fn a_dirty_worktree_is_refused_and_left_alone() {
-        let dir = scratch("dirty");
+    fn a_setting_that_hides_new_files_does_not_hide_them_from_the_check() {
+        let dir = scratch("hidden");
         let plan = session(&dir);
-        std::fs::write(plan.path.join("a.txt"), "changed\n").unwrap();
-        let error = remove(&plan.path).unwrap_err();
-        assert!(
-            error.contains("1 changed file(s) are not committed"),
-            "{error}"
-        );
-        run(&plan.path, &["checkout", "-q", "a.txt"]);
+        run(&plan.repo, &["config", "status.showUntrackedFiles", "no"]);
         std::fs::write(plan.path.join("new.txt"), "new\n").unwrap();
-        let error = remove(&plan.path).unwrap_err();
-        assert!(error.contains("1 new file(s) are not in git"), "{error}");
-        assert_eq!(
-            std::fs::read_to_string(plan.path.join("new.txt")).unwrap(),
-            "new\n"
-        );
+        assert_eq!(state(&plan.path).unwrap().untracked_files, 1);
     }
 
     #[test]
-    fn an_unpushed_commit_is_refused_and_a_pushed_one_is_not() {
-        let dir = scratch("unpushed");
+    fn a_folder_s_branch_is_read_without_running_git() {
+        let dir = scratch("checkout");
         let plan = session(&dir);
-        commit(&plan.path, "b.txt");
-        let error = remove(&plan.path).unwrap_err();
-        assert!(error.contains("1 commit(s) are on no remote"), "{error}");
-        assert!(plan.path.join("b.txt").is_file());
-        run(&plan.path, &["push", "-q", "origin", "feat/t"]);
-        remove(&plan.path).unwrap();
-        assert!(!plan.path.exists());
-        assert_eq!(list(&plan.repo).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn a_merged_clean_worktree_is_removed_and_its_branch_kept() {
-        let dir = scratch("merged");
-        let main = dir.join("my demo/main");
-        repo(&main);
-        let plan = plan_from(&main, "t", &Settings::default(), None).unwrap();
-        create(&plan).unwrap();
-        commit(&plan.path, "b.txt");
-        assert!(remove(&plan.path).is_err());
-        run(&main, &["merge", "-q", "feat/t"]);
-        // Asked from a folder inside it, the whole worktree goes.
         std::fs::create_dir(plan.path.join("sub")).unwrap();
-        remove(&plan.path.join("sub")).unwrap();
-        assert!(!plan.path.exists());
-        assert_eq!(run(&main, &["branch", "--list", "feat/t"]), "feat/t");
-    }
-
-    #[test]
-    fn the_first_checkout_and_a_locked_worktree_are_never_removed() {
-        let dir = scratch("kept");
-        let plan = session(&dir);
-        let error = remove(&plan.repo).unwrap_err();
-        assert!(error.contains("is the project's own checkout"), "{error}");
-        assert!(plan.repo.join("a.txt").is_file());
-        run(
-            &plan.repo,
-            &["worktree", "lock", plan.path.to_str().unwrap()],
-        );
-        let error = remove(&plan.path).unwrap_err();
-        assert!(error.contains("locked"), "{error}");
-        assert!(plan.path.join("a.txt").is_file());
-        assert!(
-            remove(&dir)
-                .unwrap_err()
-                .contains("is not in a git repository")
-        );
+        let found = checkout(&plan.path.join("sub")).unwrap();
+        assert_eq!(found.top, plan.path);
+        assert_eq!(found.branch.as_deref(), Some("feat/t"));
+        assert!(found.linked);
+        let found = checkout(&plan.repo).unwrap();
+        assert_eq!(found.branch.as_deref(), Some("trunk"));
+        assert!(!found.linked);
+        run(&plan.path, &["checkout", "-q", "--detach"]);
+        assert_eq!(checkout(&plan.path).unwrap().branch, None);
+        assert_eq!(checkout(&dir), None);
     }
 }

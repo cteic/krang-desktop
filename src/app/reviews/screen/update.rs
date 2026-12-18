@@ -39,7 +39,17 @@ impl Screen {
 
     pub fn update(&mut self, id: u64, message: ScreenMessage) -> (Task<Message>, Then) {
         let task = match message {
-            ScreenMessage::Read(reading) => self.arrived(id, &reading),
+            ScreenMessage::Read(reading) => {
+                let shown = self.arrived(id, &reading);
+                match self.loaded {
+                    Loaded::Ready => Task::batch([shown, self.ask_git(id)]),
+                    _ => shown,
+                }
+            }
+            ScreenMessage::Local(local) => {
+                self.local = Some(local);
+                Task::none()
+            }
             ScreenMessage::Painted(path, paints) => {
                 self.paints.insert(path, paints);
                 Task::none()

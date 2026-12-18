@@ -67,6 +67,7 @@ impl Screen {
             remote: false,
             record,
             entries: Vec::new(),
+            local: None,
             at: None,
             page: Page::default(),
             paints: HashMap::new(),
