@@ -109,8 +109,25 @@ scene review-split - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]dn" KRANG_WINDOW_SIZE
 scene review-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]f" KRANG_WINDOW_SIZE=820x700 $reviews
 scene review-since - 4 KRANG_SELFTEST_PROMPTS=' ' "${read}S]s" $reviews
 scene review-note - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTnc" $reviews
+scene review-note-kind - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncK" $reviews
 scene review-post - 5 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTwL" $reviews
+# The PR feedback tab, over made-up notes posted before, in
+# scripts/fake-feedback.jsonl. It asks the stand-in for
+# GitHub what became of them.
+for theme in dark light; do
+  mkdir -p "$work/state-reviews-feedback-$theme"
+  cp scripts/fake-feedback.jsonl "$work/state-reviews-feedback-$theme/pr-feedback.jsonl"
+done
+scene reviews-feedback - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=reviews-feedback $reviews
 scene work-list work 2 KRANG_SELFTEST_PROMPTS=' '
+# The graph's Code side as a map and as a list, both sides as a map, then a
+# node drawn whose link crosses to Chat, and
+# the same in a narrow window.
+scene graph graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
+scene graph-list graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-list KRANG_NOW=1772442000 TZ=UTC
+scene graph-both graph-both 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph KRANG_NOW=1772442000 TZ=UTC
+scene graph-open graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC
+scene graph-narrow graph 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=graph-open KRANG_NOW=1772442000 TZ=UTC KRANG_WINDOW_SIZE=820x700
 scene work-issue work 2 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work
 scene work-start work 6 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=work-start
 plan="KRANG_NOW=$dashboard_now TZ=UTC"
@@ -149,8 +166,15 @@ scene plugins - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins $plugin
 scene plugins-open - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-open $plugins
 scene plugins-ask - 7 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-ask $plugins
 scene plugins-failed - 9 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=plugins-failed FAKE_PLUGINS_FAIL=codex,act $plugins
+# One prompt on three made-up agents side by side, a prompt kept on this
+# Mac with the hosted agents greyed out, and an eval set's table of results.
+compare="KRANG_NOW=$dashboard_now TZ=UTC"
+scene compare - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare $compare
+scene compare-local - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-local $compare
+scene compare-eval - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=compare-eval $compare
 # The same week in the Calendar tab, a day of it in a narrow window, the
-# list of calendars, and the way to add one when there is none.
+# list of calendars, and the way to add one when there is none. Two
+# calendars are drawn in their own colours, and a third is hidden.
 calendar="KRANG_NOW=$worklog_now TZ=UTC"
 scene calendar - 4 KRANG_SELFTEST_PROMPTS=' ' $calendar
 scene calendar-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=640x700 $calendar
@@ -167,6 +191,10 @@ scene worklog-output - 5 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=output K
 # the same plan edited in the pane and changed on disk.
 scene project - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+# The switch at the top of the rail: Chat lists the chats with no folder,
+# Code the chats and files in one. The chat on show stays listed on Code.
+scene rail-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 # Billing in Settings: the login for every agent, then a key saved, then a
 # made-up key exported before the app started. The other scenes empty every

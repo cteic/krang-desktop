@@ -51,10 +51,10 @@ pub enum PreviewMessage {
     Project(Option<(Project, Metro)>),
     /// Show this device.
     Watch(String),
-    /// Show the devices that are off, or the picture again.
-    More,
+    /// Show this platform's devices only.
+    Platform(Platform),
     Start(Device),
-    Started(Result<(), String>),
+    Started(u64, Result<(), String>),
     /// From the device with this id.
     Seen(String, Seen),
     /// How many points high the picture is drawn.
@@ -80,6 +80,12 @@ pub enum PreviewMessage {
     Bounds(iced::Rectangle),
 }
 
+struct Launch {
+    device: Device,
+    request: u64,
+    looks: u32,
+}
+
 pub struct PreviewPane {
     pub directory: Option<String>,
     /// Only devices of this platform. None for any.
@@ -88,7 +94,8 @@ pub struct PreviewPane {
     tools: Option<Tools>,
     found: Found,
     looking: bool,
-    /// The device on show, by its id.
+    /// The device chosen, by its id. It may be off: then the pane offers
+    /// to start it.
     watched: Option<String>,
     picture: Option<Picture>,
     /// Why the live picture stopped.
@@ -96,10 +103,9 @@ pub struct PreviewPane {
     turn: u32,
     tall: u32,
     poke: Arc<Notify>,
-    /// The person asked for the devices that are off.
-    more: bool,
     /// The device being started, and how many more times to look for it.
-    starting: Option<(Device, u32)>,
+    starting: Option<Launch>,
+    launch_request: u64,
     project: Option<(Project, Metro)>,
     typing: String,
     waiting: VecDeque<Act>,
@@ -119,6 +125,17 @@ pub struct PreviewPane {
     ticking: bool,
     /// Where the hub's page goes, once the layout has said.
     pub bounds: Option<iced::Rectangle>,
+}
+
+fn running_as<'a>(selected: &Device, devices: &'a [Device]) -> Option<&'a Device> {
+    devices.iter().find(|up| {
+        up.power == Power::On
+            && up.platform == selected.platform
+            && match selected.platform {
+                Platform::Ios => up.id == selected.id,
+                Platform::Android => up.name == selected.name,
+            }
+    })
 }
 
 fn look(id: u64, known: Option<Tools>) -> Task<Message> {
@@ -162,8 +179,8 @@ impl PreviewPane {
             turn: 0,
             tall: 0,
             poke: Arc::default(),
-            more: false,
             starting: None,
+            launch_request: 0,
             project: None,
             typing: String::new(),
             waiting: VecDeque::new(),
@@ -210,7 +227,7 @@ impl PreviewPane {
     pub fn watch(&self, pane: u64, front: bool, state_dir: &Path) -> Option<Watch> {
         let device = self.device().filter(|device| device.power == Power::On)?;
         // The hub's page shows the device meanwhile.
-        if self.lost.is_some() || self.tall == 0 || self.more || self.hub().is_some() {
+        if self.lost.is_some() || self.tall == 0 || self.hub().is_some() {
             return None;
         }
         Some(Watch {
@@ -239,39 +256,66 @@ impl PreviewPane {
     /// that was being started is shown once it is up. Otherwise the first
     /// that runs is shown: this never starts one.
     fn looked(&mut self, id: u64, found: Found) -> Task<Message> {
+        let previous = self.device().cloned();
         self.looking = false;
         self.found = found;
-        let on = |device: &&Device| device.power == Power::On;
-        let running: Vec<Device> = self.found.devices.iter().filter(on).cloned().collect();
-        if let Some((device, looks)) = self.starting.take() {
-            let up = running
-                .iter()
-                .find(|up| up.platform == device.platform && up.name == device.name);
-            if let Some(up) = up {
-                self.more = false;
+        if let Some(mut launch) = self.starting.take() {
+            if let Some(up) = running_as(&launch.device, &self.found.devices) {
                 self.show(Some(up.id.clone()));
-            } else if looks > 0 {
-                self.starting = Some((device, looks - 1));
+            } else if launch.looks > 0 {
+                launch.looks -= 1;
+                self.starting = Some(launch);
                 return Task::perform(
                     async { tokio::time::sleep(STARTING_LOOK).await },
                     move |()| Message::Preview(id, PreviewMessage::Look),
                 );
             } else {
-                self.problem = Some(format!("{} did not come up", device.name));
+                self.problem = Some(format!("{} did not come up", launch.device.name));
             }
         }
-        if !self.holds_device()
-            && !running
-                .iter()
-                .any(|up| Some(&up.id) == self.watched.as_ref())
-        {
-            let platform = self.platform;
-            let first = running
-                .iter()
-                .find(|up| platform.is_none_or(|only| up.platform == only));
-            self.show(first.map(|up| up.id.clone()));
+        if !self.holds_device() {
+            let platform = self.shown_platform();
+            let kept = self.device().filter(|device| device.platform == platform);
+            let next = match kept {
+                Some(device) => Some(device.id.clone()),
+                // One that was off may have been started elsewhere: an
+                // emulator then has a new id.
+                None => previous
+                    .filter(|device| {
+                        device.platform == Platform::Android && device.power == Power::Off
+                    })
+                    .and_then(|device| running_as(&device, &self.found.devices))
+                    .map(|up| up.id.clone())
+                    .or_else(|| self.first(platform)),
+            };
+            self.show(next);
+            if self
+                .device()
+                .is_none_or(|device| device.power == Power::Off)
+            {
+                self.picture = None;
+            }
         }
         self.follow_device(id)
+    }
+
+    /// The platform whose devices the pane lists: the one chosen, else the
+    /// one of the device on show, else the first that runs.
+    fn shown_platform(&self) -> Platform {
+        self.platform
+            .or_else(|| self.device().map(|device| device.platform))
+            .or_else(|| self.found.devices.first().map(|device| device.platform))
+            .unwrap_or(Platform::Ios)
+    }
+
+    /// The first running device of this platform, else its first one.
+    fn first(&self, platform: Platform) -> Option<String> {
+        let of = |device: &&Device| device.platform == platform;
+        let mut devices = self.found.devices.iter().filter(of);
+        let running = devices.clone().find(|device| device.power == Power::On);
+        running
+            .or_else(|| devices.next())
+            .map(|device| device.id.clone())
     }
 
     /// Sends the next waiting touch, one at a time and in order.
@@ -309,23 +353,57 @@ impl PreviewPane {
             }
             PreviewMessage::Project(read) => self.project = read,
             PreviewMessage::Watch(device) => {
-                self.more = false;
-                self.show(Some(device));
+                if let Some(chosen) = self.found.devices.iter().find(|found| found.id == device) {
+                    self.platform = Some(chosen.platform);
+                    if self.watched.as_deref() != Some(device.as_str()) {
+                        self.starting = None;
+                        self.show(Some(device));
+                    }
+                }
             }
-            PreviewMessage::More => self.more = !self.more,
+            PreviewMessage::Platform(platform) => {
+                if self.shown_platform() != platform {
+                    self.starting = None;
+                }
+                self.platform = Some(platform);
+                if self.device().map(|device| device.platform) != Some(platform) {
+                    let first = self.first(platform);
+                    self.show(first);
+                }
+            }
             PreviewMessage::Start(device) => {
                 let Some(tools) = self.tools.clone() else {
                     return Task::none();
                 };
+                let Some(device) = self
+                    .device()
+                    .filter(|chosen| {
+                        chosen.id == device.id
+                            && chosen.platform == device.platform
+                            && chosen.power == Power::Off
+                            && self.starting.is_none()
+                    })
+                    .cloned()
+                else {
+                    return Task::none();
+                };
                 self.problem = None;
-                self.starting = Some((device.clone(), STARTING_LOOKS));
+                self.launch_request += 1;
+                let request = self.launch_request;
+                self.starting = Some(Launch {
+                    device: device.clone(),
+                    request,
+                    looks: STARTING_LOOKS,
+                });
                 return Task::perform(
                     async move { devices::start(&tools, &device).await },
-                    move |started| Message::Preview(id, PreviewMessage::Started(started)),
+                    move |started| Message::Preview(id, PreviewMessage::Started(request, started)),
                 );
             }
-            PreviewMessage::Started(Ok(())) => return look(id, self.tools.clone()),
-            PreviewMessage::Started(Err(why)) => {
+            PreviewMessage::Started(request, _)
+                if self.starting.as_ref().map(|launch| launch.request) != Some(request) => {}
+            PreviewMessage::Started(_, Ok(())) => return look(id, self.tools.clone()),
+            PreviewMessage::Started(_, Err(why)) => {
                 (self.starting, self.problem) = (None, Some(why));
             }
             // The last word of a stream that ended when another was chosen.

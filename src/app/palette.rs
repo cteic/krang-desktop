@@ -44,21 +44,39 @@ pub enum Command {
     Show(Pinned),
     /// An iOS and an Android preview side by side.
     PreviewBoth,
+    /// Set the rail's switch.
+    Side(super::side::Side),
 }
 
-pub const COMMANDS: [(Command, &str); 54] = [
+pub const COMMANDS: [(Command, &str); 58] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
+    (
+        Command::Show(Pinned::Graph),
+        "Go to the graph: questions, claims and evidence",
+    ),
     (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
     (
         Command::Show(Pinned::Plugins),
         "Go to plugins: what each agent has installed",
+    ),
+    (
+        Command::Show(Pinned::Compare),
+        "Compare agents: one prompt, answers side by side",
+    ),
+    (
+        Command::Side(super::side::Side::Chat),
+        "Switch to Chat: chats with no folder",
+    ),
+    (
+        Command::Side(super::side::Side::Code),
+        "Switch to Code: chats and terminals in a folder",
     ),
     (Command::Settings, "Open the settings"),
     (

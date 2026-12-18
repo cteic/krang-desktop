@@ -42,6 +42,10 @@ while running. Dark is used when the system does not say.
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
 
+The **Chat** and **Code** switch at the top of the rail shows one half of
+Home: chats with no folder, or chats and terminals in a folder. It only
+filters the rail. See [chat-code.md](chat-code.md).
+
 Drag the rail's right edge to make the rail wider or narrower. Double-click
 the edge to put it back. What you choose in the settings panel, and the
 rail's width, are kept in `preferences.json` in the state folder.
@@ -495,6 +499,7 @@ Cmd is the Super key on Linux.
 | Cmd+C, Cmd+V in a terminal | Copy the selection, paste                    |
 | Cmd+O                    | Open a note, or a document of the tab's project, by name |
 | Cmd+Y                    | Search chats: find a kept chat by what was said |
+| Cmd+Shift+M              | The rail's switch: Chat or Code                |
 | Cmd+F                    | Chat: find in the chat, Up and Down to move    |
 | Cmd+F, Cmd+Shift+F       | Editor: find in the note, search the vault     |
 | Cmd+E                    | Editor: from reading to editing and back       |
@@ -575,6 +580,12 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 - The app cannot approve an issue or accept its result. The pane shows the
   command for each: `krang issue approve` and `krang issue review`.
 - The list is read again when a chat reply ends and on **Refresh**.
+
+## The graph
+
+**Graph** in the rail lists Krang's questions, claims, evidence and
+decisions, and how they link your projects. Chat and Code are two views of
+one store, so a link may cross between them. `docs/graph.md` has the rules.
 
 ## The planner
 
@@ -1267,7 +1278,7 @@ mode = "split"              # edit, split or preview
 | `chat`     | `agent`, `directory`, `mode`                | as in the app                       |
 | `files`    | `directory`, `hidden`                       | the files pane; `hidden = true` shows hidden files |
 | `work`     | `directory`, `everything`                   | the work pane; `everything = true` shows every project |
-| `graph`    | `directory`                                 | opens the folder as a vault in an editor pane; there is no graph pane |
+| `graph`    | `view`: `chat`, `code` or `both`            | the graph pane; with a `directory`, as in the first version, the folder opens as a vault in an editor pane |
 
 Every pane also takes `title` and `is_focused`.
 

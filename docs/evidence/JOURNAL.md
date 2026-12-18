@@ -2189,3 +2189,168 @@ cost.
 
 Not checked: whether a plugin is used, which no CLI here says; Gemini's
 extensions; a real update that fetches a new version.
+
+## 2026-12-17, morning: one prompt to several agents, side by side
+
+Pete asked for a way to compare models on the same prompt, and to keep
+sets of prompts that check the answers.
+
+**What.** A **Compare** tab, in the rail and the palette. Tick 2 to 4
+agents, type one prompt, and each answer streams into its own column, with
+the model, the wall time, and cost and tokens only when the agent's own
+output reports them. Each column has a Best pick and a 1 to 5 score.
+**Eval sets** run a saved list of cases, each a prompt with `contains`,
+`pattern` or `command` checks, into a table of pass and fail per agent,
+with totals and the median time. Runs and sets are JSON under
+`compare/` in the state folder, and earlier runs open again from a list.
+
+- **One guard for a prompt kept on this Mac.** The same rule a held chat
+  uses greys out every hosted agent with its reason, and is asked again
+  just before each agent starts. Removing either half makes the window
+  test fail: with the check at start gone, a made-up Claude Code ran on a
+  kept prompt.
+- **A command check never runs without a yes** to the set as it is. Any
+  change to the set asks again.
+- **No new credential handling.** Each agent runs on its login or the key
+  chosen for it in Billing, read only, in an empty folder.
+
+`docs/compare.md` has the rules. Evidence: three window tests run made-up
+agents through the real runner (a comparison, an eval table, the kept
+prompt), beside unit tests for the checks, the store and the guard.
+Pictures: `compare`, `compare-local` and `compare-eval`, dark and light.
+
+**Not checked.** A real agent on a real prompt: every run here was a
+made-up script. Answers show as plain text, not Markdown.
+
+## 2026-12-17, afternoon: PR feedback, notes kept as ground truth
+
+Pete asked for his review notes to build up as data for judging AI code
+reviewers, the reviewer study in CTE-321 to CTE-324.
+
+**What.** Each line note now takes a kind, **Fix now** or **Follow-up**, and
+an optional category and severity, one press each. Once GitHub says the
+review was posted, each note goes to `pr-feedback.jsonl` in the state
+folder. A follow-up also runs `krang issue add` once, unapproved, with the
+label `pr-feedback`. A **PR feedback** tab lists the notes with filters,
+reads what became of each from GitHub (fixed by a later commit, resolved,
+answered, merged), marks which CodeRabbit found within 3 lines, and exports
+CSV and JSONL for the study.
+
+- **Drafts never count.** A note is written only after the post succeeds.
+  A screen test keeps a note, fails a post, then posts: only the posted
+  notes with a line are in the file.
+- **A failed issue keeps the post.** The page says why, and the note keeps
+  the reason. Tested with the stand-in tracker refusing.
+- **Still one write to GitHub.** The outcome read is one GraphQL query and
+  one compare per commit. A test runs it through a wrapper that logs every
+  `gh` command: two queries and one compare, no write.
+- **Export drops other owners** a second time, whatever the file holds.
+
+`docs/pr-feedback.md` has the rules and the columns. Pictures:
+`reviews-feedback` and `review-note-kind`, dark and light.
+
+**Not checked.** A real pull request on GitHub: every read here was the
+stand-in. Real `krang issue add` was not run; its flags were read from the
+tracker's source. Issues get the tracker's default sensitivity and no
+project, which Pete may want to change.
+
+## 2026-12-17: a colour and a tick for each calendar
+
+Pete adds several calendars, such as a family one and an availability one
+for work blocks, and could not tell them apart or hide one without
+removing it.
+
+**What.** The Calendars list gives each calendar a checkbox, labelled
+with its name, and a dot that opens eight colours. An event wears its
+calendar's colour as a faint fill with a solid edge, in the week, the day,
+the whole-day strip and the Worklog tab's day. A new calendar takes the
+first colour no other has. An unticked calendar is still fetched and
+kept, but its events leave every view and its time is free to plan on.
+
+- **Kept apart from the links.** Tick and colour are in
+  `calendar-looks.json`, by name. A test reads the file and finds no link.
+  A calendar in `settings.toml` may give `colour` and `shown`. A choice
+  in the app wins, and `settings.toml` is never written.
+- **Readable in every theme.** The edge is at least 3:1 against the pane
+  and the text at least 4.5:1 on the fill, in all eight themes. Green is
+  left out, as worked hours use it.
+
+Evidence: window tests hide a calendar from the week and the day and plan
+in its freed time, give two new calendars two colours, and read both
+choices back in a new pane. Pictures: `calendar`, `calendar-narrow`,
+`calendar-list` and `worklog`, dark and light, with a third calendar
+hidden.
+
+**Not checked.** A real Google calendar. The colour list was clicked in
+tests, not by a person.
+
+## 2026-12-17, afternoon: a Chat and Code switch in the rail
+
+Pete asked for a switch between personal chats and code work, like the one
+in other chat apps.
+
+**What.** Two parts at the top of the rail, **Chat** and **Code**. At Home,
+Chat lists the chats with no folder and Dashboard, Calendar and Worklog.
+Code lists the chats and terminals in a folder and Reviews, Compare and
+Plugins. Usage is on both. A new chat on Chat starts with no folder, read
+only; on Code it starts where the focused pane works. Cmd+Shift+M and the
+palette switch too, and the choice is kept in `preferences.json`.
+
+- **Only the rail is filtered.** No tab closes, and the tab on show is
+  always listed, so the switch never hides the pane in use.
+- **A project is Code.** Its rail lists everything in it, and Chat from a
+  project goes Home.
+- **Search chats is not filtered.** Cmd+Y finds a chat from either side.
+
+`docs/chat-code.md` has the rules. Evidence: five window tests (each side's
+rows and chats, the choice kept and read back, the tab on show kept in
+sight, where a new chat starts, Chat from a project) and a unit test for
+the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
+
+**Not checked.** The hero and plugins demo tours were changed to press
+Code first, and were not recorded again.
+
+## 2026-12-17, evening: a graph of questions, claims and evidence
+
+Pete asked what happened to the discourse graph that was to link projects
+and ideas. The first version drew one from a notes folder, and it left with
+that version. The tracker had since gained nodes, and held none.
+
+**What.** A **Graph** tab in the rail and the palette. It lists the
+questions, claims, evidence and decisions kept in Krang, by project, with
+every link read from both ends. Chat and Code are two views of one store,
+and a link may cross between them. **Needs work** lists what is missing: a
+question with no answer, a claim with no evidence, a decision past its
+review date.
+
+- **One store, not two.** Two graphs were asked for, and they overlap. The
+  tracker refuses a link between stores, so the domain of a node picks its
+  side and the store stays whole.
+- **An unknown domain is private.** It goes to Chat, so a new one is never
+  taken for code work by mistake.
+- **Two counts, no score.** A claim says `1 for, 1 against`. A single number
+  would hide that it is contested.
+- **The source comes before the text**, and reject is as near as confirm.
+  In published experiments people took a model's suggestion too readily.
+- **An agent reads none of it here.** `kd panes` says only `graph`.
+
+`docs/graph.md` has the rules. Evidence: unit tests for the sides, the
+links, the gaps and the filters, pane tests over `scripts/fake-krang`, and
+a window test that opens every made-up node and finds no title in what `kd`
+is told. Pictures: `graph` and `graph-open`, dark and light.
+
+**Not checked.** The pane over the real tracker, and a store of hundreds of
+nodes.
+
+**The drawing.** Opening a node now draws what is at most two links away.
+It runs from left to right, evidence to claim to decision, so its shape says
+how well a decision is held up. Nodes are ordinary buttons placed over a
+canvas that draws only the lines, so titles wrap and a test can press them.
+At most 50 nodes are drawn. The canvas is a feature of iced and adds the
+`lyon` path crates.
+
+**The map.** The first build opened on the list, and drew a node only once it
+was pressed. Nothing on screen said so. Pete opened it and asked where the
+graph was. The pane now opens on a map of every node in view, with the list
+one press away. The 50 node limit stays: past it the pane lists the nodes and
+asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.

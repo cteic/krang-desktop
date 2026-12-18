@@ -155,11 +155,11 @@ where the app keeps its state.
 
 ## The first version
 
-The Tauri and React prototype had one pane the native app does not have yet:
-**Graph**, the questions, claims and evidence of a Discourse Graphs vault,
-drawn as a graph.
+The Tauri and React prototype drew a Discourse Graphs vault. The native app's
+**Graph** pane reads Krang's own nodes in its place: see
+[docs/graph.md](docs/graph.md).
 
-Its code left the repo when the native app replaced it. This names the commit
+The prototype's code left the repo when the native app replaced it. This names the commit
 that removed it, and the commit before that one has the code:
 
 ```sh

@@ -431,3 +431,151 @@ fn only_the_branch_on_show_is_sent_for_review() {
     assert!(send(&branch).unwrap_err().contains("now has no branch"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_next_review_opens_side_by_side_when_the_last_one_was() {
+    let mut pane = pane();
+    let row = open_branch(&mut pane);
+    let _ = pane.update(PANE, ReviewsMessage::Read(row.clone()), Vec::new());
+    let serial = pane.screen.as_ref().map(|screen| screen.serial);
+    let serial = serial.unwrap_or_else(|| panic!("no screen opened"));
+    let split = screen::ScreenMessage::Act(screen::Act::Split);
+    let _ = pane.update(PANE, ReviewsMessage::Screen(serial, split), Vec::new());
+    let _ = pane.update(PANE, ReviewsMessage::Read(row), Vec::new());
+    let next = pane
+        .screen
+        .as_ref()
+        .map(|screen| (screen.serial, screen.split));
+    assert_eq!(next, Some((serial + 1, true)));
+}
+
+/// A note posted on pull request `number`, as PR feedback keeps it.
+fn posted(
+    repo: &str,
+    number: u32,
+    line: u32,
+    kind: crate::review::feedback::Kind,
+) -> crate::review::feedback::Posted {
+    use crate::review::feedback::{self, Category, Label, Outcome, Posted};
+    let text = format!("Return before the range check on {line}.");
+    Posted {
+        id: feedback::id(
+            repo,
+            number,
+            "src/import/rows.rs",
+            line,
+            &text,
+            1_772_442_000,
+        ),
+        repo: repo.into(),
+        number,
+        title: format!("Pull request {number}"),
+        url: format!("https://github.com/{repo}/pull/{number}"),
+        review_url: String::new(),
+        head: format!("{number:040}"),
+        path: "src/import/rows.rs".into(),
+        old: false,
+        start: line,
+        end: line,
+        text,
+        label: Label {
+            kind,
+            category: Some(Category::Bug),
+            severity: None,
+        },
+        posted_at: 1_772_442_000,
+        outcome: Outcome::default(),
+        caught_by: Vec::new(),
+        issue: None,
+        issue_error: None,
+    }
+}
+
+#[test]
+fn the_feedback_tab_lists_posted_notes_filters_them_and_exports_them() {
+    use super::feedback::FeedbackMessage as Said;
+    use crate::review::feedback::{self, Kind, ON_GITHUB};
+    let dir = std::env::temp_dir().join(format!("krang-pane-feedback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut caught = posted("cteic/demo-api", 41, 88, Kind::FollowUp);
+    caught.caught_by = vec![ON_GITHUB.into()];
+    caught.issue = Some("DEMO-20".into());
+    let notes = [
+        caught,
+        posted("cteic/demo-api", 41, 140, Kind::FixNow),
+        posted("pete-watters/tide-times", 99, 7, Kind::FixNow),
+    ];
+    assert!(feedback::add(&dir, &notes).is_ok());
+    let mut pane = pane();
+    pane.state = Some(dir.clone());
+    let say = |pane: &mut ReviewsPane, said: Said| {
+        let _ = pane.update(PANE, ReviewsMessage::Feedback(said), Vec::new());
+    };
+    let asking = "3 notes posted · Asking GitHub what became of them...";
+    assert!(!shows(&pane, asking));
+    say(&mut pane, Said::Show);
+    assert!(shows(&pane, asking));
+    assert!(shows(&pane, "Follow-up DEMO-20"));
+    assert!(shows(&pane, "caught by CodeRabbit on GitHub"));
+    assert!(shows(&pane, "AI missed it"));
+    assert!(shows(&pane, "not read yet"));
+    assert!(shows(&pane, "src/import/rows.rs, line 140"));
+    say(&mut pane, Said::Kind(Some(Kind::FollowUp)));
+    assert!(!shows(&pane, "src/import/rows.rs, line 140"));
+    assert!(shows(&pane, "src/import/rows.rs, line 88"));
+    say(&mut pane, Said::Kind(None));
+    say(
+        &mut pane,
+        Said::Repo(Some("pete-watters/tide-times".into())),
+    );
+    assert!(!shows(&pane, "src/import/rows.rs, line 88"));
+    assert!(shows(&pane, "Pull request 99"));
+    // A queue filter goes back to the queue.
+    let _ = pane.update(PANE, ReviewsMessage::Filter(Filter::All), Vec::new());
+    assert!(!shows(&pane, asking));
+    say(&mut pane, Said::Show);
+    // The export goes to the folder typed, and makes it.
+    let out = dir.join("export/feedback");
+    say(&mut pane, Said::Folder(out.display().to_string()));
+    say(&mut pane, Said::Export);
+    let csv = std::fs::read_to_string(out.join("pr-feedback.csv")).unwrap_or_default();
+    assert_eq!(csv.lines().count(), 4);
+    assert!(out.join("pr-feedback.jsonl").is_file());
+    let wrote = format!("Wrote 3 notes to {} as CSV and JSONL.", out.display());
+    assert!(shows(&pane, &wrote));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_feedback_row_opens_its_review_at_the_line_or_else_github() {
+    use super::feedback::FeedbackMessage as Said;
+    use crate::review::feedback::{self, Kind};
+    let dir = std::env::temp_dir().join(format!("krang-pane-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = posted("cteic/demo-api", 41, 88, Kind::FixNow);
+    let gone = posted("cteic/demo-api", 99, 3, Kind::FixNow);
+    assert!(feedback::add(&dir, &[open.clone(), gone.clone()]).is_ok());
+    let mut pane = pane();
+    pane.state = Some(dir.clone());
+    let _ = pane.update(PANE, ReviewsMessage::Feedback(Said::Show), Vec::new());
+    let _ = pane.update(
+        PANE,
+        ReviewsMessage::Feedback(Said::Open(gone.id)),
+        Vec::new(),
+    );
+    assert!(
+        pane.screen.is_none(),
+        "a pull request not in the queue opens on GitHub"
+    );
+    let _ = pane.update(
+        PANE,
+        ReviewsMessage::Feedback(Said::Open(open.id)),
+        Vec::new(),
+    );
+    let place = pane
+        .screen
+        .as_ref()
+        .map(|screen| (screen.record.file.clone(), screen.record.line));
+    assert_eq!(place, Some((Some("src/import/rows.rs".into()), 88)));
+    let _ = std::fs::remove_dir_all(dir);
+}

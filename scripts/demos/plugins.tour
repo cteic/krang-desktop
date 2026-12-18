@@ -1,5 +1,8 @@
 # The plugins each agent has, one opened, and one switched off after a yes.
 cut
+# Plugins is on the Code side of the rail.
+await "Code"
+click "Code"
 await "Plugins"
 point @700,560
 wait 500

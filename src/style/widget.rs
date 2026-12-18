@@ -415,6 +415,23 @@ pub fn list_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
+/// A node in the graph's drawing. It is opaque, so a line that passes
+/// behind it does not run through its words.
+pub fn graph_node(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let tokens = tokens(theme);
+        let edge = match (open, status) {
+            (true, _) => tokens.accent,
+            (false, button::Status::Hovered | button::Status::Pressed) => tokens.muted,
+            (false, _) => tokens.line,
+        };
+        button::Style {
+            border: outline(edge, radius::S),
+            ..flat(tokens.ink, Some(tokens.paper), radius::S)
+        }
+    }
+}
+
 /// A row in an overlay panel. The chosen one is filled with the line
 /// colour, as a selected row is in a list.
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -975,8 +992,8 @@ pub fn guide<'a, Message: 'a>() -> Element<'a, Message> {
 /// in words, so the fills are not the only difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
-    /// An event from a calendar.
-    Event,
+    /// An event from a calendar, in the calendar's colour.
+    Event(crate::shell::worklog::looks::Hue),
     /// Time that was worked.
     Worked,
     /// A block planned for later.
@@ -988,7 +1005,7 @@ pub fn block(kind: Block) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let tokens = tokens(theme);
         let background = match kind {
-            Block::Event => tokens.line,
+            Block::Event(hue) => super::calendar::wash(theme, hue),
             Block::Worked => tokens.ok_soft,
             Block::Planned => tokens.accent_soft,
         };

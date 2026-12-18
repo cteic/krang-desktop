@@ -54,7 +54,8 @@
 //! `KRANG_SELFTEST_SHOW=reviews`
 //! shows the Reviews tab, `reviews-pull` opens its first pull request with
 //! a failed check, `reviews-branch` its first local branch, and
-//! `reviews-review` also reviews that branch. `KRANG_SELFTEST_SHOW=permit`
+//! `reviews-review` also reviews that branch. `reviews-feedback` shows
+//! its PR feedback tab. `KRANG_SELFTEST_SHOW=permit`
 //! waits for the first chat to show a permission request and leaves it on
 //! screen. `KRANG_SELFTEST_PERMIT=allow` or `deny` then answers it as a
 //! click on that button would. That variable does nothing in a normal run.
@@ -829,6 +830,29 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 None => Task::none(),
             }
         }
+        // Opens the graph's map, its list, or a node whose link crosses.
+        Ok(show @ ("graph" | "graph-list" | "graph-open")) => {
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Graph(graph) => {
+                    Some((*id, graph.first_crossing().map(|node| node.id.clone())))
+                }
+                _ => None,
+            });
+            match found {
+                Some((id, Some(node))) if show == "graph-open" => {
+                    Task::done(Message::Graph(id, super::graph::GraphMessage::Open(node)))
+                }
+                Some((id, Some(_))) if show == "graph-list" => {
+                    Task::done(Message::Graph(id, super::graph::GraphMessage::Map(false)))
+                }
+                Some((_, Some(_))) => Task::none(),
+                Some((_, None)) => after(Duration::from_millis(200), Step::Show(number)),
+                None => Task::batch([
+                    Task::done(Message::Pinned(super::Pinned::Graph)),
+                    after(Duration::from_millis(200), Step::Show(number)),
+                ]),
+            }
+        }
         // Opens a panel of the top bar.
         Ok("glance") => Task::done(Message::Bar(super::topbar::BarMessage::Toggle(
             super::topbar::Drawer::Usage,
@@ -950,7 +974,27 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
                 Some((_, None)) => again,
             }
         }
+        // Shows the PR feedback tab, which asks GitHub what became of the
+        // notes kept in the state folder.
+        Ok("reviews-feedback") => {
+            use super::reviews::{ReviewsMessage, feedback::FeedbackMessage};
+            let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
+                Body::Reviews(_) => Some(*id),
+                _ => None,
+            });
+            match found {
+                None => Task::batch([
+                    Task::done(Message::Pinned(super::Pinned::Reviews)),
+                    after(Duration::from_millis(200), Step::Show(number)),
+                ]),
+                Some(id) => {
+                    let show = ReviewsMessage::Feedback(FeedbackMessage::Show);
+                    Task::done(Message::Reviews(id, show))
+                }
+            }
+        }
         Ok(show) if show.starts_with("plugins") => super::plugins::scene::show(app, show, number),
+        Ok(show) if show.starts_with("compare") => super::compare::scene::show(app, show, number),
         // `read-41]n` opens the review of pull request 41 and presses keys.
         Ok(show) if show.starts_with("read-") => {
             super::reviews::selftest::show(app, &show["read-".len()..], number)
@@ -1068,6 +1112,8 @@ fn report_panes(app: &App, name: &str) {
             Body::Reviews(_) => String::from("reviews"),
             Body::Preview(_) => String::from("preview"),
             Body::Plugins(_) => String::from("plugins"),
+            Body::Compare(_) => String::from("compare"),
+            Body::Graph(_) => String::from("graph"),
             Body::Files(files) => format!("files:{}", files.selected().unwrap_or("")),
             Body::Editor(editor) => format!("editor:{}", editor.path.as_deref().unwrap_or("")),
             Body::Web(web) => format!(

@@ -33,7 +33,7 @@ The last line of the screen shows them.
 | `N` `P` | Next and previous review that is not read |
 | `o` or Enter | Open the fold you are on, or a folded file |
 | `s` | Only what is new since you viewed each file |
-| `d` | Side by side, where the diff is 940 points wide or more |
+| `d` | Side by side at any width. In a narrow pane each side wraps sooner. The next review opens the same way |
 | `f` | Show or hide the files. In a narrow pane it is the list or the diff |
 | `i` | What the change is about: the author's words, checks, threads |
 | `c` | A note on this line, or edit the note you are on |
@@ -95,6 +95,15 @@ documentation, so that is not offered either.
 
 There is no merge, no bulk action and no reply to a thread. No `kd`
 command, agent or timer can post.
+
+## PR feedback
+
+Each note can be **Fix now** or **Follow-up**, with a category and a
+severity. Once posted, it is kept with what became of it: fixed by a later
+commit, resolved, answered, merged, and whether CodeRabbit found the same
+thing. A follow-up also makes a Krang Work issue. The **PR feedback** tab
+lists them and exports them for the reviewer study. See
+[pr-feedback.md](pr-feedback.md).
 
 ## Limits
 

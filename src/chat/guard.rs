@@ -225,10 +225,15 @@ fn codex_model(home: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Where [`loose_folder`] is, without making it.
+pub fn loose_path(state: &Path) -> PathBuf {
+    state.join("chats-without-a-project")
+}
+
 /// A folder for chats that belong to no project, so that none is started in
 /// the home folder, where everything is.
 pub fn loose_folder(state: &Path) -> std::io::Result<PathBuf> {
-    let folder = state.join("chats-without-a-project");
+    let folder = loose_path(state);
     std::fs::create_dir_all(&folder)?;
     Ok(folder)
 }

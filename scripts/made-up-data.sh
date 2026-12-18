@@ -62,6 +62,20 @@ type = "chat"
 agent = "claude"
 directory = "$HOME/src/demo-api"
 TOML
+cat > "$work/graph.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "code"
+TOML
+cat > "$work/graph-both.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "both"
+TOML
 cat > "$work/work.toml" <<TOML
 title = "demo-api"
 [[panes]]
@@ -96,7 +110,8 @@ done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
 for scene in reviews reviews-pull reviews-branch reviews-review \
-  review-about review-diff review-split review-narrow review-since review-note review-post; do
+  review-about review-diff review-split review-narrow review-since review-note review-note-kind \
+  review-post reviews-feedback; do
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
@@ -112,12 +127,17 @@ JSON
 done
 
 # The rail, with as many tabs as a working day leaves: each side of its
-# switch, and the settings.
-for scene in project home settings glance; do
-  case $scene in home) active=8 ;; *) active=1 ;; esac
+# switch, and the settings. rail-chat and rail-code set the Chat and Code
+# switch, each with a chat with no folder on show.
+for scene in project home settings glance rail-chat rail-code; do
+  case $scene in home|rail-code) active=8 ;; rail-chat) active=9 ;; *) active=1 ;; esac
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
+    case $scene in
+      rail-chat) echo '{"side":"chat"}' > "$state/preferences.json" ;;
+      rail-code) echo '{"side":"code"}' > "$state/preferences.json" ;;
+    esac
     api="$HOME/src/demo-api" tides="$HOME/src/tide-times"
     cat > "$state/workspace.json" <<JSON
 {"version":1,"active":$active,"tabs":[
@@ -277,8 +297,9 @@ done
 done
 
 # The calendar at the worklog's time, with its entries and its plan. One
-# calendar is named in the settings and one was added in the app. The setup
-# scene has neither.
+# calendar is named in the settings and two were added in the app. Each
+# gets its own colour, and Availability is hidden, so its blocks are not
+# drawn. The setup scene has none.
 cat > "$work/made-up-home.ics" <<ICS
 BEGIN:VCALENDAR
 VERSION:2.0
@@ -313,6 +334,18 @@ DTSTART;VALUE=DATE:20260305
 END:VEVENT
 END:VCALENDAR
 ICS
+cat > "$work/made-up-availability.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:focus@example.com
+SUMMARY:Focus block
+DTSTART:20260302T140000Z
+DTEND:20260302T160000Z
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+END:VEVENT
+END:VCALENDAR
+ICS
 for scene in calendar calendar-narrow calendar-list calendar-setup; do
 for theme in dark light; do
   state="$work/state-$scene-$theme"
@@ -324,7 +357,11 @@ JSON
     rm "$state/settings.toml"
   else
     cat > "$state/calendar-links.json" <<JSON
-{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"}]}
+{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"},
+{"name":"Availability","url":"file://$work/made-up-availability.ics"}]}
+JSON
+    cat > "$state/calendar-looks.json" <<JSON
+{"calendars":[{"name":"Availability","shown":false}]}
 JSON
   fi
 done

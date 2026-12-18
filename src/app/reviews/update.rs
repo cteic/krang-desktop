@@ -57,7 +57,11 @@ impl ReviewsPane {
         match message {
             ReviewsMessage::Refresh => {
                 self.loading = true;
-                return read_local(id, folders);
+                let outcomes = match self.board.shown {
+                    true => self.feedback(id, super::feedback::FeedbackMessage::Refresh),
+                    false => Task::none(),
+                };
+                return Task::batch([read_local(id, folders), outcomes]);
             }
             ReviewsMessage::Local(read) => {
                 let before = std::mem::take(&mut self.projects);
@@ -96,7 +100,11 @@ impl ReviewsPane {
                     }
                 }
             }
-            ReviewsMessage::Filter(filter) => self.filter = filter,
+            ReviewsMessage::Filter(filter) => {
+                self.filter = filter;
+                self.board.shown = false;
+            }
+            ReviewsMessage::Feedback(message) => return self.feedback(id, message),
             ReviewsMessage::Select(selected) => {
                 let open = self.selected.as_ref() == Some(&selected);
                 self.selected = (!open).then_some(selected);
@@ -209,7 +217,7 @@ impl ReviewsPane {
 
     /// Opens a row's diff over the queue. The row is the open one when the
     /// person comes back.
-    fn read_row(&mut self, id: u64, row: Selected) -> Task<Message> {
+    pub(super) fn read_row(&mut self, id: u64, row: Selected) -> Task<Message> {
         let Some(target) = self.target(&row) else {
             return Task::none();
         };
@@ -218,7 +226,8 @@ impl ReviewsPane {
             false => self.update(id, ReviewsMessage::Select(row), Vec::new()),
         };
         self.screens += 1;
-        let screen = Box::new(Screen::new(self.screens, target, self.state.clone()));
+        let mut screen = Box::new(Screen::new(self.screens, target, self.state.clone()));
+        screen.split = self.split;
         let read = screen::read(id, &screen);
         self.screen = Some(screen);
         Task::batch([selected, read])
@@ -231,6 +240,7 @@ impl ReviewsPane {
             return Task::none();
         };
         let (task, then) = screen.update(id, message);
+        self.split = screen.split;
         if matches!(screen.loaded, screen::Loaded::Ready) {
             let progress = Progress::of(&screen.record);
             self.marks.insert(screen.target.subject.clone(), progress);

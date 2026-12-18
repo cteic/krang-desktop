@@ -2,7 +2,8 @@
 //! done with this device and this project.
 
 use iced::widget::{
-    Column, button, column, container, image, responsive, row, scrollable, stack, text, text_input,
+    Column, button, column, container, image, pick_list, responsive, row, scrollable, stack, text,
+    text_input,
 };
 use iced::{ContentFit, Element, Length, Padding};
 
@@ -15,7 +16,39 @@ use crate::style::{self, measure, size, space};
 
 use super::super::probe::probe;
 use super::touch_area::TouchArea;
-use super::{Control, ControlMessage, Message, PreviewMessage, PreviewPane};
+use super::{Control, ControlMessage, Launch, Message, PreviewMessage, PreviewPane};
+
+/// One line of the device list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Choice {
+    id: String,
+    label: String,
+}
+
+impl Choice {
+    fn of(device: &Device) -> Self {
+        let mut label = device.name.clone();
+        if !device.system.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&device.system);
+        }
+        match device.power {
+            Power::On => {}
+            Power::Starting => label.push_str(" · starting"),
+            Power::Off => label.push_str(" · off"),
+        }
+        Self {
+            id: device.id.clone(),
+            label,
+        }
+    }
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.label)
+    }
+}
 
 /// Under this many points wide, what is beside the picture goes below it.
 const NARROW: f32 = measure::DOCUMENTS * 2.5;
@@ -91,51 +124,73 @@ impl PreviewPane {
             .into()
     }
 
-    /// The devices that run, and a button that looks again.
+    /// iOS or Android, the device to show, and a button that looks again.
     fn head(&self, id: u64) -> Element<'_, Message> {
-        let on = |device: &&Device| device.power == Power::On;
-        let running = self.found.devices.iter().filter(on).map(|device| {
-            button(
-                text(format!("{} · {}", device.name, device.system))
-                    .size(size::LABEL)
-                    .style(style::inherit),
-            )
-            .padding(Padding::from([space::XXS, space::L]))
-            .style(style::toggle(self.watched.as_ref() == Some(&device.id)))
-            .on_press(Message::Preview(
-                id,
-                PreviewMessage::Watch(device.id.clone()),
-            ))
-            .into()
-        });
-        let plain = |words, message: Option<PreviewMessage>| {
-            button(text(words).size(size::LABEL).style(style::inherit))
-                .padding(Padding::from([space::XXS, space::L]))
-                .style(style::quiet)
-                .on_press_maybe(message.map(|message| Message::Preview(id, message)))
-        };
+        let platform = self.shown_platform();
+        let switch =
+            [(Platform::Ios, "iOS"), (Platform::Android, "Android")].map(|(which, word)| {
+                button(text(word).size(size::LABEL).style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::toggle(which == platform))
+                    .on_press(Message::Preview(id, PreviewMessage::Platform(which)))
+                    .into()
+            });
+        let choices: Vec<Choice> = self
+            .found
+            .devices
+            .iter()
+            .filter(|device| device.platform == platform)
+            .map(Choice::of)
+            .collect();
+        let empty = choices.is_empty();
+        let picker = pick_list(
+            choices,
+            self.device().map(Choice::of),
+            move |chosen: Choice| Message::Preview(id, PreviewMessage::Watch(chosen.id)),
+        )
+        .placeholder(match (platform, empty) {
+            (_, false) => "Choose a device",
+            (Platform::Ios, true) => "No simulator",
+            (Platform::Android, true) => "No emulator",
+        })
+        .text_size(size::LABEL)
+        .padding(Padding::from([space::XXS, space::L]))
+        .style(style::picker)
+        .menu_style(style::picker_menu);
         let (look, again) = match self.looking {
             true => ("Looking", None),
-            false => ("Look again", Some(PreviewMessage::Look)),
+            false => (
+                "Look again",
+                Some(Message::Preview(id, PreviewMessage::Look)),
+            ),
         };
-        let mut head = row![container(row(running).spacing(space::XS).wrap()).width(Length::Fill)];
-        let off = |device: &Device| device.power == Power::Off;
-        if self.device().is_some() && self.found.devices.iter().any(off) {
-            let words = if self.more {
-                "Back to the picture"
-            } else {
-                "Start another"
-            };
-            head = head.push(plain(words, Some(PreviewMessage::More)));
-        }
-        head.push(plain(look, again)).into()
+        let look = button(text(look).size(size::LABEL).style(style::inherit))
+            .padding(Padding::from([space::XXS, space::L]))
+            .style(style::quiet)
+            .on_press_maybe(again);
+        row![
+            container(
+                row![row(switch).spacing(space::XXS), picker]
+                    .spacing(space::M)
+                    .align_y(iced::Alignment::Center)
+                    .wrap()
+            )
+            .width(Length::Fill),
+            look
+        ]
+        .align_y(iced::Alignment::Center)
+        .into()
     }
 
     /// The picture, or why there is none.
     fn shown(&self, id: u64) -> Element<'_, Message> {
-        let Some(device) = self.device().filter(|_| !self.more) else {
+        let off = |device: &&Device| device.power == Power::Off;
+        let Some(device) = self.device().filter(|device| !off(device)) else {
             return self.to_start(id);
         };
+        if self.starting.is_some() {
+            return self.to_start(id);
+        }
         // The hub's page is drawn by the system web view over this space.
         if self.hub().is_some() {
             return probe(move |bounds| Message::Preview(id, PreviewMessage::Bounds(bounds)))
@@ -187,13 +242,14 @@ impl PreviewPane {
         .into()
     }
 
-    /// The devices that could be started. Nothing starts without a press.
+    /// The chosen device is off, or there is none. Nothing starts without
+    /// a press.
     fn to_start(&self, id: u64) -> Element<'_, Message> {
         if self.tools.is_none() {
             return quiet("Looking for simulators and emulators").into();
         }
         let mut list = column![].spacing(space::M);
-        if let Some((device, _)) = &self.starting {
+        if let Some(Launch { device, .. }) = &self.starting {
             let first = match device.platform {
                 Platform::Ios => "It takes a minute or so the first time.",
                 Platform::Android => "The emulator opens a window of its own too.",
@@ -203,36 +259,36 @@ impl PreviewPane {
                 .push(quiet(first))
                 .into();
         }
-        list = list.push(
-            text(match (self.found.devices.is_empty(), self.more) {
-                (true, _) => "No simulator or emulator was found",
-                (false, true) => "These are off",
-                (false, false) => "None is running",
-            })
-            .size(size::HEADING)
-            .font(style::ui_strong()),
-        );
+        let heading = |words: String| text(words).size(size::HEADING).font(style::ui_strong());
+        match self.device() {
+            Some(device) => {
+                list = list
+                    .push(heading(format!("{} is off", device.name)))
+                    .push(quiet(match device.system.is_empty() {
+                        true => String::from("Start it here, or choose a running one above."),
+                        false => format!(
+                            "{}. Start it here, or choose a running one above.",
+                            device.system
+                        ),
+                    }))
+                    .push(press(
+                        "Start",
+                        Some(Message::Preview(id, PreviewMessage::Start(device.clone()))),
+                    ));
+            }
+            None => {
+                let (none, hint) = match self.shown_platform() {
+                    Platform::Ios => ("No iOS simulator was found", "Xcode brings iOS simulators."),
+                    Platform::Android => (
+                        "No Android emulator was found",
+                        "Android Studio makes emulators.",
+                    ),
+                };
+                list = list.push(heading(String::from(none))).push(quiet(hint));
+            }
+        }
         for problem in &self.found.problems {
             list = list.push(text(problem).size(size::META).style(style::bad));
-        }
-        if self.found.devices.is_empty() {
-            list = list.push(quiet(
-                "Xcode brings iOS simulators, and Android Studio makes emulators.",
-            ));
-        }
-        let off = |device: &&Device| device.power != Power::On;
-        for device in self.found.devices.iter().filter(off) {
-            let start = (device.power == Power::Off)
-                .then(|| Message::Preview(id, PreviewMessage::Start(device.clone())));
-            list = list.push(
-                row![
-                    press("Start", start),
-                    text(&device.name).size(size::BODY),
-                    quiet(&device.system),
-                ]
-                .spacing(space::L)
-                .align_y(iced::Alignment::Center),
-            );
         }
         scrollable(list.width(Length::Fill))
             .direction(style::scroll_direction())
@@ -400,5 +456,30 @@ impl PreviewPane {
                 .push(quiet(note));
         }
         app.into()
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+
+    #[test]
+    fn each_line_names_the_device_its_system_and_whether_it_runs() {
+        let mut device = Device {
+            platform: Platform::Ios,
+            id: String::from("A"),
+            name: String::from("iPhone 17"),
+            system: String::from("iOS 27.0"),
+            power: Power::On,
+        };
+        assert_eq!(Choice::of(&device).to_string(), "iPhone 17 · iOS 27.0");
+        device.power = Power::Off;
+        assert_eq!(
+            Choice::of(&device).to_string(),
+            "iPhone 17 · iOS 27.0 · off"
+        );
+        device.power = Power::Starting;
+        device.system = String::new();
+        assert_eq!(Choice::of(&device).to_string(), "iPhone 17 · starting");
     }
 }
