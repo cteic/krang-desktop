@@ -166,3 +166,73 @@ pub(super) fn scene(app: &mut App, show: &str) -> Task<Message> {
         _ => opened,
     }
 }
+
+/// Imports the made-up archive into the scene's state folder. The
+/// personal domain folders are in `~/made-up-sources`, which
+/// `scripts/made-up-data.sh` makes in its made-up home, so no picture
+/// reads the real ones.
+fn import_fixture(app: &mut App) -> Option<std::path::PathBuf> {
+    let dir = app.state_dir.clone()?;
+    let home = dirs::home_dir().unwrap_or_default();
+    let tide = home
+        .join("src")
+        .join("tide-times")
+        .to_string_lossy()
+        .into_owned();
+    let rules = crate::shell::import::place::Rules {
+        projects: [(String::from("tide-times"), tide)].into(),
+        aliases: [(String::from("Tide Times"), String::from("tide-times"))].into(),
+        sources: home.join("made-up-sources"),
+        held: Default::default(),
+    };
+    let archive =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat-archive");
+    if let Err(why) = crate::shell::import::run::import(&dir, &archive, &rules) {
+        eprintln!("krang-desktop: the made-up archive was not imported: {why}");
+    }
+    app.recent = history::list(&dir);
+    Some(dir)
+}
+
+/// `search-source`: imported chats found and narrowed to one app.
+/// `imported-chat`: a held imported chat, open. `imported-continue`: the
+/// new chat that carries it on, with its draft. `rail-groups`: the rail
+/// with the imported chats counted. `rail-personal`: a personal folder.
+pub(super) fn imported(app: &mut App, show: &str) -> Task<Message> {
+    let Some(dir) = import_fixture(app) else {
+        return Task::none();
+    };
+    if show == "rail-groups" {
+        return Task::none();
+    }
+    if show == "rail-personal" {
+        let household = dirs::home_dir().unwrap_or_default();
+        let household = household.join("made-up-sources/household");
+        return app.open_project(&household.to_string_lossy());
+    }
+    if show == "search-source" {
+        let opened = app.open_search();
+        let _ = app.search_update(SearchMessage::Typed(String::from("tide app")));
+        let claude = scan::SourceFilter::Imported(crate::shell::import::Source::Claude);
+        let _ = app.search_update(SearchMessage::From(claude));
+        let Some((request, asked)) = app.search.as_ref().and_then(|search| search.pending()) else {
+            return opened;
+        };
+        let found = scan::search(&dir, &request, &|| false, &mut |_| {});
+        let _ = app.search_update(SearchMessage::Found(asked, found));
+        return opened;
+    }
+    let draught = app
+        .recent
+        .iter()
+        .find(|entry| entry.title == "Draught in the back bedroom")
+        .map(|entry| entry.id.clone());
+    let Some(draught) = draught else {
+        return Task::none();
+    };
+    let shown = app.reopen(&draught);
+    match (show, app.pane_holding(&draught)) {
+        ("imported-continue", Some(pane)) => shown.chain(app.continue_imported(pane)),
+        _ => shown,
+    }
+}

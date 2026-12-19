@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::import::Origin;
 use super::layout::{PaneKind, PaneSpec};
 use super::ledger::now_seconds;
 use super::projects::name_of;
@@ -348,12 +349,59 @@ pub fn save(dir: &Path, saved: &Saved) -> std::io::Result<Option<Saved>> {
     }
     let _guard = lock();
     let file = chat_file(dir, &saved.id);
-    let record = record(saved, read(&file).as_ref());
+    let before = read(&file);
+    // An imported chat is read-only. Its pane saves it on close, and the
+    // file stays as the import wrote it.
+    if let Some(before) = before
+        .as_ref()
+        .filter(|before| before.transcript.origin.is_some())
+    {
+        return Ok(Some(before.clone()));
+    }
+    let record = record(saved, before.as_ref());
     std::fs::create_dir_all(chats_dir(dir))?;
     let json = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     write(&file, &json)?;
     refresh(dir);
     Ok(Some(record))
+}
+
+/// What [`put_imported`] did with a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    Added,
+    Updated,
+    /// The file already held the same chat, so it was not written.
+    Same,
+}
+
+/// Keeps an imported chat as it is given, whatever it holds. A file that
+/// already has the same chat is left alone, so a second import changes
+/// nothing on disk.
+pub fn put_imported(dir: &Path, saved: &Saved) -> std::io::Result<Put> {
+    if !valid_id(&saved.id) {
+        return Err(refused(&saved.id));
+    }
+    let _guard = lock();
+    let file = chat_file(dir, &saved.id);
+    let mut record = saved.clone();
+    record.turns = turns(&record.transcript);
+    let put = match read(&file) {
+        Some(before) if before == record => return Ok(Put::Same),
+        Some(_) => Put::Updated,
+        None => Put::Added,
+    };
+    std::fs::create_dir_all(chats_dir(dir))?;
+    let json = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
+    write(&file, &json)?;
+    Ok(put)
+}
+
+/// Brings the list's own file up to date, after an import wrote many
+/// chats without it.
+pub fn reindex(dir: &Path) {
+    let _guard = lock();
+    refresh(dir);
 }
 
 /// A conversation as the list shows it: everything but what was said.
@@ -384,6 +432,16 @@ pub struct Entry {
     pub updated: u64,
     #[serde(default)]
     pub turns: usize,
+    /// Where an imported chat came from. None for a chat had here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+impl Entry {
+    /// The archive marked it as noise, so it is hidden until asked for.
+    pub fn noise(&self) -> bool {
+        self.origin.as_ref().is_some_and(|origin| origin.noise)
+    }
 }
 
 impl Saved {
@@ -402,11 +460,13 @@ impl Saved {
             created: self.created,
             updated: self.updated,
             turns: self.turns,
+            origin: self.transcript.origin.as_deref().cloned(),
         }
     }
 }
 
-const INDEX_VERSION: u32 = 1;
+/// 2 added the origin of imported chats.
+const INDEX_VERSION: u32 = 2;
 
 /// The list's own file, `index.json`: one row per conversation file, so
 /// listing a thousand conversations reads one file and not a thousand.

@@ -69,6 +69,9 @@ pub struct Transcript {
     /// The conversation's name in the chat history, once it is kept there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// The app the chat was imported from. An imported chat is read-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<crate::shell::import::Origin>>,
 }
 
 const STDERR_TAIL_LINES: usize = 8;

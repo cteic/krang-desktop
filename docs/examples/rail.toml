@@ -1,0 +1,26 @@
+# How Home's rail lists your projects. Copy the parts you want into
+# settings.toml in the state folder, and put your own names in.
+#
+# A plain name is a project's folder name: "tide-times" finds
+# ~/src/tide-times, and ~/src/tide-times/main. A name that starts with ~
+# or / is a folder.
+
+[rail]
+# Listed first on the Chat side, under no heading.
+pinned = ["~/plans/spring"]
+
+[[rail.groups]]
+name = "Products"
+projects = ["tide-times", "ledger-app", "demo-api"]
+
+[[rail.groups]]
+name = "Research"
+projects = ["sea-levels"]
+
+# local_only holds every chat in these folders to models that run on this
+# Mac, and lists the group on the Chat side. Add side = "code" to list it
+# with the code instead.
+[[rail.groups]]
+name = "Personal"
+projects = ["~/.krang/sources/household", "~/.krang/sources/wellness", "~/notes/garden"]
+local_only = true

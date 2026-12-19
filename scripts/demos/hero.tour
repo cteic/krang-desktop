@@ -14,6 +14,7 @@ await "This chat:"
 wait 700
 click "Home"
 click "Code"
+click "App"
 click "Reviews"
 cut
 await "Keep rows with a blank date on import"

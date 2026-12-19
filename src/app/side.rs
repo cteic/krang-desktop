@@ -1,6 +1,7 @@
 //! The Chat and Code switch at the top of the rail. It only filters what
 //! the rail lists at Home: nothing is closed or moved, and the tab on show
-//! is always listed. A project is all folder work, so its rail is Code.
+//! is always listed. A project's rail is the side its group is on, and lists
+//! everything in the project.
 
 use std::path::Path;
 
@@ -49,17 +50,19 @@ fn other(side: Side) -> Side {
 }
 
 impl App {
-    /// The side the rail lists: the switch at Home, Code in a project.
+    /// The side the rail lists: the switch at Home, and in a project the
+    /// side that project is listed on.
     pub(super) fn side(&self) -> Side {
         match self.place() {
-            Some(_) => Side::Code,
+            Some(path) => self.listed.side_of(path),
             None => self.prefs.side,
         }
     }
 
-    /// Whether the rail lists something of this side. `None` is both.
+    /// Whether the rail lists something of this side. `None` is both. A
+    /// project's rail leaves nothing out.
     pub(super) fn on_side(&self, side: Option<Side>) -> bool {
-        side.is_none_or(|side| side == self.side())
+        self.place().is_some() || side.is_none_or(|side| side == self.side())
     }
 
     fn chat_has_folder(&self, directory: Option<&str>) -> bool {
@@ -105,13 +108,13 @@ impl App {
         }
     }
 
-    /// Sets the switch and keeps it. Chat from a project goes Home, where
-    /// the chats with no folder are.
+    /// Sets the switch and keeps it. From a project of the other side it
+    /// goes Home, where that side's work is.
     pub(super) fn switch_side(&mut self, side: Side) -> Task<Message> {
         self.choose(move |prefs| prefs.side = side);
-        match (side, self.place()) {
-            (Side::Chat, Some(_)) => self.go_home(),
-            _ => Task::none(),
+        match self.place().is_some() && side != self.side() {
+            true => self.go_home(),
+            false => Task::none(),
         }
     }
 

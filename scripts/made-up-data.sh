@@ -55,6 +55,9 @@ for remote in pete-watters/tide-times acme-labs/ledger-app; do
 done
 
 export HOME="$work/home" KRANG_QUIET=1 KRANG_WINDOW_SIZE=1280x800
+# A personal domain folder for the imported-chat pictures. Never the real
+# ~/.krang/sources.
+mkdir -p "$HOME/made-up-sources/household"
 export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
 export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"
@@ -117,6 +120,46 @@ JSON
 {"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
 JSON
 done
+done
+
+# The projects in Home's rail in their groups, on each side of the switch,
+# and the tab a personal folder opens. The folders and notes are made up.
+mkdir -p "$HOME/made-up-sources/career" "$HOME/made-up-sources/wellness" "$HOME/plans/spring"
+printf '# Boiler\n\nServiced in March. The next one is due in a year.\n' \
+  > "$HOME/made-up-sources/household/boiler.md"
+printf '# Windows\n\nThe back bedroom one lets in a draught.\n' \
+  > "$HOME/made-up-sources/household/windows.md"
+for scene in rail-groups rail-groups-code rail-personal; do
+  case $scene in rail-groups-code) side=code ;; *) side=chat ;; esac
+  for theme in dark light; do
+    state="$work/state-$scene-$theme"
+    mkdir -p "$state"
+    echo "{\"side\":\"$side\"}" > "$state/preferences.json"
+    [ $scene = rail-groups ] &&
+      echo '{"side":"chat","headings":{"archive":true}}' > "$state/preferences.json"
+    cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"Dashboard","named":true,"tree":{"pane":{"type":"dashboard"}}}]}
+JSON
+    cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":$((dashboard_now - 7200))},
+{"path":"$HOME/src/tide-times","favourite":false,"opened":$((dashboard_now - 86400))}]}
+JSON
+    cat > "$state/settings.toml" <<TOML
+[import]
+sources = "~/made-up-sources"
+
+[rail]
+pinned = ["~/plans/spring"]
+
+[[rail.groups]]
+name = "Products"
+projects = ["tide-times", "ledger-app"]
+
+[[rail.groups]]
+name = "Personal"
+projects = ["~/made-up-sources/career", "~/made-up-sources/household", "~/made-up-sources/wellness"]
+TOML
+  done
 done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.

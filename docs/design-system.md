@@ -11,7 +11,7 @@ never a number or a colour. Change the look there, then run
 | --- | --- | --- | --- |
 | Text | Inter 4.1 | Regular 400, Italic 400, Medium 500, SemiBold 600 | SIL Open Font License, Version 1.1 |
 | Data | JetBrains Mono 2.304 | Regular 400, Italic 400, SemiBold 600 | SIL Open Font License, Version 1.1 |
-| Icons | Krang Icons, 37 glyphs cut from Lucide 0.469 | one | ISC |
+| Icons | Krang Icons, 40 glyphs cut from Lucide 0.469 | one | ISC |
 
 The files and the licence texts are in `assets/fonts`. `style::installed`
 loads them into the font database before the first frame. They add 2.4 MB to

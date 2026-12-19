@@ -34,6 +34,11 @@ The filters under the query:
 | Where | This project, or Every project. In a project it starts on This project. |
 | Agent | Any agent, or one agent the history has chats with |
 | Who said it | Anyone, Me, or The agent. The title counts as yours. |
+| Source | Any source, Krang Desktop, or one app the history has imported chats from. Shown once a chat is imported |
+| Show noise | Imported chats the archive marked as noise, such as a test or a greeting. Hidden until this is on |
+
+An imported chat was had in another app, so an Agent filter leaves it out.
+Its row says where it came from: "Imported from Claude, Sep 2026".
 
 ## Opening a result
 

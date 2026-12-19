@@ -64,6 +64,10 @@ pub struct Prefs {
     pub alerts: super::alerts::Choices,
     /// The switch at the top of the rail.
     pub side: Side,
+    /// The rail's headings the person opened or closed, true for open. One
+    /// not named here is as it came.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub headings: BTreeMap<String, bool>,
 }
 
 pub const RAIL: f32 = 248.0;
@@ -84,6 +88,7 @@ impl Default for Prefs {
             billing: BTreeMap::new(),
             alerts: super::alerts::Choices::default(),
             side: Side::default(),
+            headings: BTreeMap::new(),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! The rail down the left of a wide window: what belongs to the place that
-//! is open in the top bar. Home has the always-on tabs and the chats with
-//! no project. A project has its documents, chats, editors and terminals.
+//! is open in the top bar. Home has the app's pages, the projects in their
+//! groups (see `groups.rs`) and the chats with no project. A project has its documents, chats, editors and terminals.
 //! The Chat and Code switch at its top filters Home's list: see `side.rs`.
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text};
@@ -14,7 +14,7 @@ use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::ProjectMessage;
 use super::shortcuts::Action;
-use super::side::{self, Side};
+use super::side::Side;
 use super::{App, Body, Message, NewPane, Pinned, Tab};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +52,7 @@ impl App {
         if let Some(dir) = self.state_dir.as_deref().filter(|_| self.persist) {
             self.prefs = prefs::Prefs::load(dir);
         }
+        self.read_rail();
     }
 
     /// Changes a preference, here and in the file.
@@ -90,7 +91,8 @@ impl App {
     pub(super) fn new_chat(&mut self) -> Task<Message> {
         let agent = harness::preferred(&self.available);
         let mut spec = self.new_tab_spec(NewPane::Chat(agent));
-        if self.side() == Side::Chat
+        if self.place().is_none()
+            && self.side() == Side::Chat
             && let Tree::Pane(pane) = &mut spec.tree
             && let PaneKind::Chat { directory, .. } = &mut pane.kind
         {
@@ -100,7 +102,7 @@ impl App {
     }
 
     /// One row of the rail: an icon, a name and what stands at its end.
-    fn rail_row<'a>(
+    pub(super) fn rail_row<'a>(
         &self,
         icon: Icon,
         name: &'a str,
@@ -194,37 +196,30 @@ impl App {
         .into()
     }
 
-    /// The always-on tabs. The dashboard's row says when a chat has
-    /// something to report: the most urgent state, and how many are in it.
-    fn pinned_rows(&self) -> Element<'_, Message> {
-        let shown = self.pinned_of(self.tab());
-        let listed = Pinned::ALL
-            .into_iter()
-            .filter(|pinned| shown == Some(*pinned) || self.on_side(side::pinned_side(*pinned)));
-        let rows = listed.map(|pinned| {
-            let urgent = self
-                .live
-                .headline()
-                .filter(|_| pinned == Pinned::Dashboard)
-                .and_then(|(state, count)| Some((super::chat::marker(state)?, count)));
-            let end = urgent.map(|(marker, count)| {
-                let count = text(count.to_string())
-                    .size(size::META)
-                    .style(style::inherit);
-                row![style::dot(marker), count]
-                    .spacing(space::S)
-                    .align_y(Alignment::Center)
-                    .into()
-            });
-            self.rail_row(
-                pinned.icon(),
-                pinned.label(),
-                end,
-                shown == Some(pinned),
-                Message::Pinned(pinned),
-            )
+    /// An always-on tab. The dashboard's row says when a chat has something
+    /// to report: the most urgent state, and how many are in it.
+    pub(super) fn pinned_row(&self, pinned: Pinned) -> Element<'_, Message> {
+        let urgent = self
+            .live
+            .headline()
+            .filter(|_| pinned == Pinned::Dashboard)
+            .and_then(|(state, count)| Some((super::chat::marker(state)?, count)));
+        let end = urgent.map(|(marker, count)| {
+            let count = text(count.to_string())
+                .size(size::META)
+                .style(style::inherit);
+            row![style::dot(marker), count]
+                .spacing(space::S)
+                .align_y(Alignment::Center)
+                .into()
         });
-        column(rows).spacing(space::XXS).into()
+        self.rail_row(
+            pinned.icon(),
+            pinned.label(),
+            end,
+            self.pinned_of(self.tab()) == Some(pinned),
+            Message::Pinned(pinned),
+        )
     }
 
     /// Tabs by their place in the window, the shown one with its panes
@@ -259,11 +254,7 @@ impl App {
         let mut list = column![].spacing(space::XXS);
         match place {
             None => {
-                list = list.push(self.pinned_rows());
-                let plugins = self.pinned_of(self.tab()) == Some(Pinned::Plugins);
-                if plugins || self.on_side(side::pinned_side(Pinned::Plugins)) {
-                    list = list.push(self.plugins_row());
-                }
+                list = list.push(self.app_rows()).push(self.group_rows());
             }
             Some(_) => {
                 list = list.push(self.rail_row(
@@ -289,25 +280,7 @@ impl App {
         if !recent.is_empty() {
             list = list.push(self.rail_heading("Earlier"));
         }
-        for entry in recent {
-            // Clipped by the row, not cut by a count of letters, so a
-            // title uses the width the rail has.
-            let line = container(
-                text(shown_title(entry))
-                    .size(size::LABEL)
-                    .style(style::inherit)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(Length::Fill)
-            .clip(true);
-            list = list.push(
-                button(line)
-                    .width(Length::Fill)
-                    .padding(Padding::from([space::S, space::L]))
-                    .style(style::outline_item(false))
-                    .on_press(Message::Reopen(entry.id.clone())),
-            );
-        }
+        list = list.extend(recent.into_iter().map(super::groups::kept_row));
         let new = column![
             self.rail_row(
                 Icon::Add,
@@ -377,7 +350,7 @@ impl App {
 /// What the rail's list of earlier chats calls a chat. A chat held to
 /// models on this Mac is listed without its title, as the sessions list
 /// does: the rail is on screen whatever pane is open.
-fn shown_title(entry: &crate::shell::history::Entry) -> &str {
+pub(super) fn shown_title(entry: &crate::shell::history::Entry) -> &str {
     if entry.local_only {
         super::sessions::HIDDEN_TITLE
     } else {
