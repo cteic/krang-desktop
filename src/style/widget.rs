@@ -1103,6 +1103,7 @@ pub fn dot<'a, Message: 'a>(step: Step) -> Element<'a, Message> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Add,
+    Archive,
     Bell,
     Branch,
     Calendar,
@@ -1122,11 +1123,13 @@ pub enum Icon {
     Hide,
     History,
     Home,
+    Lock,
     Magnify,
     More,
     Open,
     Palette,
     Phone,
+    Pin,
     Refresh,
     Restore,
     Review,
@@ -1145,6 +1148,7 @@ impl Icon {
     const fn glyph(self) -> char {
         match self {
             Icon::Add => '\u{e140}',
+            Icon::Archive => '\u{e045}',
             Icon::Bell => '\u{e05d}',
             Icon::Branch => '\u{e0e5}',
             Icon::Calendar => '\u{e067}',
@@ -1164,11 +1168,13 @@ impl Icon {
             Icon::Hide => '\u{e0bf}',
             Icon::History => '\u{e1f4}',
             Icon::Home => '\u{e0f8}',
+            Icon::Lock => '\u{e10e}',
             Icon::Magnify => '\u{e116}',
             Icon::More => '\u{e0ba}',
             Icon::Open => '\u{e0bd}',
             Icon::Palette => '\u{e1dc}',
             Icon::Phone => '\u{e166}',
+            Icon::Pin => '\u{e258}',
             Icon::Refresh => '\u{e148}',
             Icon::Restore => '\u{e11e}',
             Icon::Review => '\u{e0e8}',

@@ -25,6 +25,8 @@ pub enum SettingsMessage {
     CopyGuide(usize),
     /// Show the state folder, where `settings.toml` is.
     Folder,
+    /// Import past chats from the archive `[import]` names.
+    Import,
 }
 
 /// What the panel says beside the choices themselves.
@@ -34,6 +36,17 @@ pub struct Facts {
     pub look_fixed: bool,
     pub agents: Vec<(&'static str, bool)>,
     pub billing: super::billing::Facts,
+    pub import: ImportFacts,
+    /// What is wrong under `[rail]`, when something is.
+    pub rail: Option<String>,
+}
+
+/// What the panel says about importing past chats.
+#[derive(Debug, Clone, Default)]
+pub struct ImportFacts {
+    /// What the last import did, or why it could not run.
+    pub said: Option<String>,
+    pub busy: bool,
 }
 
 pub const PAINTS: [(Paint, &str); 4] = [
@@ -179,6 +192,25 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
     .padding(Padding::from([space::M, space::L]))
     .style(style::secondary)
     .on_press(Message::Settings(SettingsMessage::Folder));
+    let import_button = button(
+        text("Import past chats")
+            .size(size::BODY)
+            .font(style::ui_medium())
+            .style(style::inherit),
+    )
+    .padding(Padding::from([space::M, space::L]))
+    .style(style::secondary)
+    .on_press_maybe((!facts.import.busy).then_some(Message::Settings(SettingsMessage::Import)));
+    let mut past = vec![
+        text("Copies chats from the archive named under [import] in settings.toml. The archive is only read, and a second import adds nothing.")
+            .size(size::META)
+            .style(style::muted)
+            .into(),
+        container(import_button).into(),
+    ];
+    if let Some(said) = facts.import.said {
+        past.push(text(said).size(size::META).into());
+    }
     let page = column![
         section("Theme", themes.into()),
         section("Light or dark", light),
@@ -213,11 +245,16 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
         section("Let an agent in a terminal call you", guide_rows()),
         section("Agents", agents.collect()),
         section("Billing", super::billing::section(facts.billing)),
-        section(
-            "Plans, calendars, breaks and agent paths",
-            vec![folder.into()],
-        ),
+        section("Past chats", past),
     ]
+    .extend(facts.rail.map(|said| {
+        let said = text(said).size(size::LABEL);
+        section("Projects in the rail", vec![said.into()])
+    }))
+    .push(section(
+        "Plans, calendars, breaks and agent paths",
+        vec![folder.into()],
+    ))
     .spacing(space::HUGE);
     scrollable(page)
         .id(scroll_id())

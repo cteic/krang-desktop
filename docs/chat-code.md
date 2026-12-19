@@ -9,6 +9,7 @@ It only filters the rail. Nothing is closed, moved or deleted.
 | | Chat | Code |
 | --- | --- | --- |
 | Tabs and earlier chats | Chats with no folder: research, planning, personal | Chats in a folder, terminals, files, editors, previews |
+| Projects | Pinned ones, groups held to this Mac, the Archive | Every other group: see [rail-projects.md](rail-projects.md) |
 | Always-on tabs | Dashboard, Usage, Calendar, Worklog | Usage, Reviews, Compare, Plugins |
 | Other rows | New chat, New terminal, Search chats | The same |
 | New chat (Cmd+N) | Starts with no folder, read only | Starts where the focused pane works, read only |
@@ -35,14 +36,17 @@ is Chat. A web pane alone is on both.
 ## What stays in sight
 
 - **A page takes the switch to its side.** Example: on Chat, go to Reviews
-  from the palette. The switch moves to Code, where Reviews is listed. Usage
-  and Graph are on both sides and leave it alone.
+  from the palette. The switch moves to Code, where Reviews is listed. The
+  switch is yours after that: choose Chat while Reviews is on show and it
+  stays on Chat, through a restart too. Usage and Graph are on both sides
+  and leave it alone.
 - **The tab on show is always listed.** Example: on Chat, open a chat that
   works in a folder. Its row stays in the rail until you leave it.
 - **An open tab of the other side stays open.** Switch, and it is listed
   there.
-- **A project is all folder work**, so its rail is Code and lists
-  everything in it. Choosing Chat in a project goes Home.
+- **A project's rail lists everything in it**, and shows the side its group
+  is on. Example: `tide-times` is Code, and a household folder is Chat.
+  Choosing the other side in a project goes Home.
 - **Search chats is not filtered.** Cmd+Y finds a chat from either side.
 
 ## Ways to switch

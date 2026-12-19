@@ -8,7 +8,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::shell::chat_search::Marked;
-use crate::shell::chat_search::scan::{Hit, Speaker};
+use crate::shell::chat_search::scan::{Hit, SourceFilter, Speaker};
 use crate::shell::history;
 use crate::shell::ledger;
 use crate::style::{self, measure, size, space};
@@ -61,7 +61,13 @@ impl App {
             false => entry.title.as_str(),
         };
         let project = entry.project.as_deref().unwrap_or("Home");
-        let about = format!("{project} · {}", entry.agent.label());
+        let about = match &entry.origin {
+            Some(origin) => format!(
+                "{project} · {}",
+                crate::shell::import::imported_from(origin.source, origin.began)
+            ),
+            None => format!("{project} · {}", entry.agent.label()),
+        };
         let head = row![
             container(
                 text(title)
@@ -154,6 +160,34 @@ impl App {
                 label,
                 search.speaker == speaker,
                 SearchMessage::Speaker(speaker),
+            ));
+        }
+        if !search.sources.is_empty() {
+            filters.push(Space::new().width(space::L).into());
+            let mut choices = vec![
+                ("Any source", SourceFilter::Anywhere),
+                ("Krang Desktop", SourceFilter::Here),
+            ];
+            choices.extend(
+                search
+                    .sources
+                    .iter()
+                    .map(|source| (source.label(), SourceFilter::Imported(*source))),
+            );
+            for (label, from) in choices {
+                filters.push(toggle(
+                    label,
+                    search.from == from,
+                    SearchMessage::From(from),
+                ));
+            }
+        }
+        if search.has_noise {
+            filters.push(Space::new().width(space::L).into());
+            filters.push(toggle(
+                "Show noise",
+                search.show_noise,
+                SearchMessage::Noise(!search.show_noise),
             ));
         }
         let held = search.hits().iter().any(Hit::hidden);

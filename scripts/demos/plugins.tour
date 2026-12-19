@@ -3,6 +3,9 @@ cut
 # Plugins is on the Code side of the rail.
 await "Code"
 click "Code"
+# It is under the App heading, which starts closed.
+await "App"
+click "App"
 await "Plugins"
 point @700,560
 wait 500
