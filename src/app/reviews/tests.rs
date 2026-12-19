@@ -446,7 +446,7 @@ fn the_next_review_opens_side_by_side_when_the_last_one_was() {
         .screen
         .as_ref()
         .map(|screen| (screen.serial, screen.split));
-    assert_eq!(next, Some((serial + 1, true)));
+    assert_eq!(next, Some((serial + 1, Some(true))));
 }
 
 /// A note posted on pull request `number`, as PR feedback keeps it.

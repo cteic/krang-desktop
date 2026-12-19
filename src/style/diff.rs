@@ -25,6 +25,8 @@ pub const FILES: f32 = 248.0;
 pub const FILE_ROW: f32 = 42.0;
 /// A pane narrower than this shows the files or the diff, not both.
 pub const NARROW: f32 = 700.0;
+/// The fewest characters a side holds for a diff to open side by side.
+pub const SIDE_COLUMNS: usize = 50;
 /// The box a note is typed in.
 pub const NOTE: f32 = 76.0;
 /// The widest the screens that are read as a page are set.

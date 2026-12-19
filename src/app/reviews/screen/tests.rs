@@ -139,6 +139,32 @@ fn the_place_is_kept_and_a_file_that_changed_says_so() {
 }
 
 #[test]
+fn a_diff_opens_side_by_side_where_there_is_room() {
+    let mut screen = screen(None, &diff());
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1400.0)));
+    assert!(screen.splits(), "a wide pane has room for both");
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1000.0)));
+    assert!(
+        !screen.splits(),
+        "with the files beside it, too few characters fit"
+    );
+    press(&mut screen, Act::Files);
+    assert!(screen.splits(), "with the files hidden, both sides fit");
+    press(&mut screen, Act::Files);
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(500.0)));
+    assert!(!screen.splits(), "a narrow pane opens as one column");
+    // The person's choice then holds at any width.
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1400.0)));
+    press(&mut screen, Act::Split);
+    assert!(!screen.splits());
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(500.0)));
+    press(&mut screen, Act::Split);
+    assert!(screen.splits());
+    let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(1400.0)));
+    assert!(screen.splits());
+}
+
+#[test]
 fn two_versions_show_side_by_side_at_any_width() {
     let mut screen = screen(None, &diff());
     press(&mut screen, Act::File(1));

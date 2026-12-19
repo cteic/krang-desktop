@@ -345,7 +345,7 @@ impl Screen {
                 }
             }
             Act::Split => {
-                self.split = !self.split;
+                self.split = Some(!self.splits());
                 self.again(id)
             }
             Act::Files => {

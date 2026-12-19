@@ -2447,3 +2447,26 @@ was pressed. Nothing on screen said so. Pete opened it and asked where the
 graph was. The pane now opens on a map of every node in view, with the list
 one press away. The 50 node limit stays: past it the pane lists the nodes and
 asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.
+
+## 2026-12-19: diffs side by side where there is room, and Reviews takes the switch to Code
+
+Pete prefers a diff side by side when there is space. Pete also saw Reviews
+listed under Chat in a picture, and asked why.
+
+**What.** A diff opens side by side where each side fits 50 characters, and
+as one column where it does not. Going to a page of one side moves the Chat
+and Code switch to that side, and so does opening the window on one.
+
+- **The first rule was wrong.** It split any pane 700 or wider. The
+  pictures showed prose wrapping mid-word at 1280, so the rule counts
+  characters now.
+- **A choice still holds.** After `d`, the diff stays as chosen at any
+  width, and the next review opens the same way.
+- **Reviews was always a Code page.** The switch stayed on Chat when the
+  page was opened from there, so the rail listed it under Chat.
+
+`docs/reviewing.md` and `docs/chat-code.md` have the rules. Evidence: a test
+of the widths, the changed test of the switch, and 50 redrawn pictures of
+the Code pages, which differ only in the rail.
+
+**Not checked.** No test opens a saved window on Reviews. The pictures do.
