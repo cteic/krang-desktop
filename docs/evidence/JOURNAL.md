@@ -2597,3 +2597,27 @@ Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327. Pete imported
   that asks `kd` is still never given them.
 
 Pictures: `rail-personal-settings` and `settings-privacy` are new.
+
+## 2026-12-19, night: an agent that can edit is kept out of the private folders
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-340.
+
+**What.** A hosted agent in edit mode cannot read the chat archive, the
+app's kept chats or a folder held to this Mac. An agent on this Mac can.
+
+- **One wall for most agents.** A rule for each agent's file tool would miss
+  its shell, and some agents have no such rule. macOS refuses the paths to
+  the whole process instead.
+- **Codex needed another way.** Its shell has a macOS sandbox, and one
+  cannot start inside another. It gets its own profile with the same paths.
+- **Moving a folder would be a way round.** So the rule refuses moving a
+  private folder, or one that holds it, as well as reading it.
+- **It costs something.** `ps` and a second sandbox do not start behind it.
+
+Evidence: a test that tries links, moves and hard links on macOS itself, a
+stand-in agent that works behind the wall, a window test on the made-up
+archive, and one real turn each on Claude Code, Codex and Antigravity.
+
+`docs/read-guard.md` has the rules and what they cannot cover.
+
+**Not checked.** Gemini CLI and OpenCode. A real project that needs `ps`.

@@ -63,7 +63,7 @@ impl App {
             registry::discover(&roots)
         };
         let mut listed = Rail::read(&text, &self.projects, look);
-        if listed.refused.is_some() {
+        if listed.refused.is_some() || listed.import_unread {
             listed.keep_holds(&self.listed);
         }
         self.listed = listed;

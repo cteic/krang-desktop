@@ -8,6 +8,7 @@ use iced_test::simulator;
 use super::groups::GroupMessage;
 use super::side::Side;
 use super::*;
+use crate::chat::Agent;
 use crate::chat::harness::runs_on_this_machine;
 use crate::shell::prefs::Prefs;
 
@@ -333,4 +334,64 @@ fn one_press_shows_the_titles_of_held_chats_and_it_is_kept() {
     assert!(Prefs::load(&folder.state()).show_held);
     let _ = app.open_search();
     assert!(app.search.as_ref().unwrap().reveal_held);
+}
+
+/// The wall a new chat in `folder` would start behind, as the window sends.
+fn wall_of(
+    app: &App,
+    agent: Agent,
+    mode: crate::chat::Mode,
+    folder: &str,
+) -> Result<Option<crate::chat::wall::Wall>, String> {
+    let mut chat = ChatPane::new(
+        agent,
+        Some(folder.to_string()),
+        mode,
+        false,
+        Default::default(),
+    );
+    chat.private = app.listed.private(app.state_dir.as_deref());
+    let endpoints = crate::chat::harness::Endpoints::default();
+    chat.wall(None, Some(Path::new(folder)), &endpoints)
+}
+
+#[test]
+fn an_agent_that_can_edit_is_kept_out_unless_it_runs_on_this_mac() {
+    use crate::chat::Mode;
+    let folder = Folder::new("wall");
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat-archive");
+    let rail = format!(
+        "[[rail.groups]]\nname = \"Quiet\"\nprojects = [{:?}]\nlocal_only = true\n",
+        folder.path("plan-spring"),
+    );
+    let text = format!("archive = {archive:?}\n{rail}");
+    folder.settings(&text);
+    let (mut app, _runtime) = folder.boot();
+    let code = folder.path("src/tide-times");
+    let private = [
+        archive.clone(),
+        folder.0.join("plan-spring"),
+        folder.0.join("sources/household"),
+        folder.state().join("chats"),
+        folder.state().join("workspace.json"),
+    ];
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let wall = wall_of(&app, agent, Mode::Edit, &code).unwrap().unwrap();
+        for path in &private {
+            assert!(wall.covers(path), "{agent:?} {}", path.display());
+        }
+        assert!(!wall.covers(Path::new(&code)));
+        // Nor can it be started in one.
+        let held = folder.path("sources/household");
+        let told = wall_of(&app, agent, Mode::Edit, &held).unwrap_err();
+        assert!(told.contains("Nothing was sent"), "{told}");
+    }
+    // A model on this Mac reads the held folder its chat works in.
+    let held = folder.path("sources/household");
+    assert_eq!(wall_of(&app, Agent::Local, Mode::Edit, &held), Ok(None));
+    // A slip in the file does not take the archive's wall down.
+    folder.settings(&format!("archve = \"x\"\n{rail}"));
+    app.read_rail();
+    let wall = wall_of(&app, Agent::Claude, Mode::Edit, &code);
+    assert!(wall.unwrap().unwrap().covers(&archive));
 }
