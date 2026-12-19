@@ -2310,6 +2310,68 @@ the folder rule. Pictures: `rail-chat` and `rail-code`, dark and light.
 **Not checked.** The hero and plugins demo tours were changed to press
 Code first, and were not recorded again.
 
+## 2026-12-17, late morning: a design note for projects in the rail and imported chats
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327, claimed
+from Krang Work. The issue asks for a design note and rail pictures before
+any import work, so this entry has no code.
+
+**What.** `2026-12-17-rail-design/README.md` proposes the rail, the import,
+the Source filter, Continue in a new chat and the privacy rules, with a
+test for each acceptance criterion. Four pictures show Home and a project,
+dark and light.
+
+- **The pictures are drawings, not the app.** `mock.html` uses the app's
+  colour tokens and fonts and is drawn by headless Chrome. Drawing the real
+  rail first would have meant building it before the owner chose between
+  the layouts.
+- **One choice goes back over 16 December.** That day replaced a sidebar of
+  every project with a tab per project. The note keeps that, and puts the
+  grouped list on Home's rail only.
+- **No real data was read.** The note says what is unverified because the
+  real archive was not opened, such as what `folder` holds for Claude rows.
+
+**Waiting on.** Five decisions in the note's last table.
+
+## 2026-12-17, afternoon: past chats imported, searched and carried on
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327. Pete
+agreed the five design decisions in one word. A handoff from the build
+session then said the rail groups wait for its Chat / Code switch, so this
+entry covers everything but the rail.
+
+**What.** Settings has **Import past chats**. It reads the archive that
+`[import]` in `settings.toml` names and copies each chat into the history,
+read-only, marked with its source. Search chats has a Source filter and
+Show noise. An imported chat has no message box: **Continue in a new chat**
+opens a chat beside it with a draft built from the text. `docs/imported-chats.md`
+has the rules.
+
+- **One rule changed while building.** The design put "folder names a
+  project" before "client goes to Archive". A client chat whose folder
+  named a cteic repo would then have landed in that project. Client now
+  comes first, and a test holds it.
+- **The archive is only read, and a test proves it.** The test copies the
+  made-up archive, makes every file and folder read-only, imports twice,
+  and compares every byte. The second import writes nothing to the history
+  either.
+- **A held imported chat carries on held.** A window test continues one and
+  checks that every agent the new chat offers runs on this Mac.
+- **Clippy caught a size problem.** The origin made every chat pane's spec
+  larger, so it is boxed.
+
+**Measured.** `cargo test --locked`: 1,074 library tests pass, 13 ignored.
+`cargo clippy --all-targets --locked -- -D warnings`: clean.
+
+**Not checked.**
+
+- A real archive. Nothing here read it, so its date format, its `folder`
+  values and its import time are unverified.
+- Whether the draft shows in the message box of the live app. In the
+  self-drawn picture the box grows to fit the draft but no text is drawn.
+  The hand-off picture of 15 December shows the same, so it is not new.
+- The rail: groups, Archive row and counts wait for the switch.
+
 ## 2026-12-17, afternoon: commit, push and open a pull request from a branch
 
 Pete asked for the steps between a finished branch and its pull request.
@@ -2448,6 +2510,37 @@ graph was. The pane now opens on a map of every node in view, with the list
 one press away. The 50 node limit stays: past it the pane lists the nodes and
 asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.
 
+## 2026-12-19: the projects in Home's rail, under their groups
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327, the last
+part of it. The Chat and Code switch had merged, so the groups went on top.
+
+**What.** Home's rail lists projects under headings from `[rail]` in
+`settings.toml`. The switch picks which groups show. The app's own pages
+moved under one closed **App** heading. The Archive opens to its newest
+chats. A personal folder opens on a chat, its notes and the calendar.
+
+- **The hold is on the folder, not the list.** The same file that draws a
+  lock decides which agents a chat offers. It is checked when a chat is made
+  and again after every message, so a chat moved into a held project's tab,
+  or open when the file changed, is held too.
+- **The file can add to the hold and not take away.** The five personal
+  domain folders are held in code.
+- **No test looks at the real folders.** The default sources path is a
+  made-up one in a test build, so not even their existence is read.
+- **A name that matches nothing is said.** Settings lists it.
+
+Three glyphs (a lock, a pin, an archive box) were added to the icon font
+from the same Lucide version. The other 37 are unchanged, outline by
+outline.
+
+Evidence: 6 tests of the rules in `src/shell/rail.rs` and 6 window tests in
+`src/app/groups_tests.rs`. Pictures: `rail-groups`, `rail-groups-code` and
+`rail-personal`, dark and light.
+
+**Not checked.** The owner's own `settings.toml` and real folders. The hero
+and plugins tours now press App first, and were not recorded again.
+
 ## 2026-12-19: diffs side by side where there is room, and Reviews takes the switch to Code
 
 Pete prefers a diff side by side when there is space. Pete also saw Reviews
@@ -2470,6 +2563,19 @@ of the widths, the changed test of the switch, and 50 redrawn pictures of
 the Code pages, which differ only in the rail.
 
 **Not checked.** No test opens a saved window on Reviews. The pictures do.
+
+## 2026-12-19, evening: a window keeps the side it was left on
+
+The entry above says that opening the window on a page moves the switch to
+that page's side. That rule is taken out again.
+
+**Why.** Choosing Code while the dashboard is on show is how the Code
+projects are browsed beside it. The rule put the switch back on Chat at the
+next start. The picture `rail-groups-code` showed it: it came out as Chat.
+Going to a page still moves the switch. A start does not.
+
+Evidence: `rail-groups-code` matches again, and the made-up Reviews scenes
+keep Code in their preferences, as a person who went to Reviews would have.
 
 ## 2026-12-19: chart maths in its own crate, and a 7-day mean on the usage pane
 

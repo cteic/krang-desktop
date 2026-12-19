@@ -17,6 +17,11 @@ mod editor;
 mod feed;
 mod files;
 mod graph;
+mod groups;
+#[cfg(test)]
+mod groups_tests;
+#[cfg(test)]
+mod imported_tests;
 #[cfg(test)]
 mod keeping_tests;
 mod palette;
@@ -78,7 +83,7 @@ use crate::shell::layout::{
 use crate::shell::prefs::{Look, Prefs};
 use crate::shell::projects::{self as registry, Projects};
 use crate::shell::saver::Saver;
-use crate::shell::{history, ledger, notify, paths, store, tabs, worktree};
+use crate::shell::{history, import, ledger, notify, paths, store, tabs, worktree};
 use crate::style::{self, Icon, Mode, measure, size, space};
 use crate::term::events::{self, TermEvent};
 use crate::term::palette::Scheme;
@@ -196,8 +201,11 @@ pub enum Message {
     Project(ProjectMessage),
     /// The rail's edge.
     Rail(rail::RailMessage),
+    Group(groups::GroupMessage),
     Bar(topbar::BarMessage),
     Settings(settings::SettingsMessage),
+    /// An import of past chats ended: what it did, or why it did not.
+    Imported(Result<String, String>),
     Billing(billing::BillingMessage),
     /// Show the documents of the tab's project.
     Documents,
@@ -310,6 +318,11 @@ pub struct App {
     /// A line that says what a command just did, and which one it is.
     notice: Option<(u64, String)>,
     notices: u64,
+    /// What the last import of past chats did, and whether one is going.
+    import_said: Option<String>,
+    /// The projects Home's rail lists, and the folders held to this Mac.
+    listed: crate::shell::rail::Rail,
+    importing: bool,
     /// The work timer, and the break it may be on.
     breaks: breaks::Breaks,
 }
@@ -531,6 +544,9 @@ impl App {
             tab_hover: None,
             // It stays until something else is said.
             notice: (!aside.is_empty()).then_some((0, aside)),
+            import_said: None,
+            listed: Default::default(),
+            importing: false,
             notices: 0,
         };
 
@@ -543,6 +559,12 @@ impl App {
             tasks.push(iced::system::theme().map(Message::SystemTheme));
         }
         tasks.push(app.read_glance());
+        app.read_rail();
+        if app.listed.refused.is_some()
+            && let Some(said) = app.listed.said()
+        {
+            tasks.push(app.say(said));
+        }
         let mut specs: Vec<TabSpec> = Vec::new();
         let mut active = 0;
         for path in &options.layouts {
@@ -571,10 +593,7 @@ impl App {
             tasks.push(task);
         }
         app.active = active.min(app.tabs.len() - 1);
-        // A window that opens on a page of one side opens on that side.
-        if let Some(pinned) = app.pinned_of(app.tab()) {
-            app.follow_side(pinned);
-        }
+        app.hold_chats();
         tasks.push(app.show_tab());
         if let Some((_, count)) = app.state_dir.as_deref().and_then(store::rescued) {
             tasks.push(app.say(format!(
@@ -772,6 +791,11 @@ impl App {
                 // A chat that began on a sensitive issue stays on this Mac.
                 if held {
                     chat.keep_local();
+                }
+                // Nor does one in a folder the rail holds.
+                let folder = chat.directory.as_deref();
+                if folder.is_some_and(|folder| self.listed.holds_really(folder)) {
+                    chat.stay_local();
                 }
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
                 // The folder for chats with no project is never a checkout,
@@ -1175,7 +1199,69 @@ impl App {
                 .map(|agent| (agent.label(), self.available.contains(agent)))
                 .collect(),
             billing: self.billing.facts(&self.prefs),
+            rail: self.listed.said(),
+            import: settings::ImportFacts {
+                said: self.import_said.clone(),
+                busy: self.importing,
+            },
         }
+    }
+
+    /// Imports the archive `[import]` names, on a thread of its own. The
+    /// archive is only read.
+    fn import_past_chats(&mut self) -> Task<Message> {
+        if self.importing {
+            return Task::none();
+        }
+        let Some(dir) = self.state_dir.clone() else {
+            return Task::none();
+        };
+        let text = std::fs::read_to_string(dir.join(crate::chat::harness::SETTINGS_FILE))
+            .unwrap_or_default();
+        let settings = match import::settings::configured(&text) {
+            Ok(settings) => settings,
+            Err(refused) => {
+                self.import_said = Some(format!(
+                    "[import] in settings.toml was not used: {refused}."
+                ));
+                return Task::none();
+            }
+        };
+        let Some(archive) = settings.archive.clone() else {
+            self.import_said = Some(String::from(
+                "No archive is named. Add archive under [import] in settings.toml.",
+            ));
+            return Task::none();
+        };
+        let listed = std::env::var(registry::ENV_ROOTS).ok();
+        let roots = registry::roots(listed.as_deref(), dirs::home_dir().as_deref());
+        let known = self
+            .projects
+            .list
+            .iter()
+            .map(|project| project.path.clone());
+        let rules = import::place::Rules {
+            projects: known
+                .chain(registry::discover(&roots))
+                .map(|path| (registry::name_of(&path), path))
+                .rev()
+                .collect(),
+            aliases: settings.folders,
+            sources: settings.sources,
+            held: self.listed.held_names.iter().cloned().collect(),
+        };
+        self.importing = true;
+        self.import_said = Some(String::from("Importing past chats…"));
+        Task::perform(
+            async move {
+                let run = move || import::run::import(&dir, &archive, &rules);
+                tokio::task::spawn_blocking(run)
+                    .await
+                    .unwrap_or_else(|error| Err(format!("The import stopped: {error}")))
+                    .map(|report| report.summary())
+            },
+            Message::Imported,
+        )
     }
 
     fn settings(&mut self, message: settings::SettingsMessage) -> Task<Message> {
@@ -1224,6 +1310,7 @@ impl App {
                     return iced::clipboard::write(String::from(*line));
                 }
             }
+            Set::Import => return self.import_past_chats(),
             Set::Folder => {
                 if let Some(dir) = &self.state_dir {
                     reveal(&dir.join(crate::chat::harness::SETTINGS_FILE));
@@ -2155,8 +2242,8 @@ impl App {
         iced::widget::operation::focus(PROJECT_INPUT)
     }
 
-    /// Goes to a project: its tab when it has one, or else a new tab with
-    /// a chat in the project's folder. Nothing that is open is closed.
+    /// Goes to a project: its tab when it has one, or else a new tab in
+    /// the project's folder. Nothing that is open is closed.
     fn open_project(&mut self, path: &str) -> Task<Message> {
         let Some(path) = projects::resolve(path) else {
             return self.say(format!("{path} is not a folder"));
@@ -2172,23 +2259,11 @@ impl App {
             self.save();
             return self.show_tab();
         }
-        let chat = PaneKind::Chat {
-            agent: crate::chat::harness::preferred(&self.available),
-            directory: Some(path.clone()),
-            mode: crate::chat::Mode::ReadOnly,
-            trusted: false,
-            transcript: Default::default(),
-            model: None,
-            local_only: Some(false),
-            draft: String::new(),
-        };
+        let tree = self.project_tree(&path);
         let (tab, task) = self.build_tab(TabSpec {
             title: registry::name_of(&path),
             named: false,
-            tree: Tree::Pane(PaneSpec {
-                title: None,
-                kind: chat,
-            }),
+            tree,
             focus: Some(0),
             maximized: false,
             project: Some(path),
@@ -3003,6 +3078,7 @@ impl App {
             return Task::none();
         }
         let task = self.handle(message);
+        self.hold_chats();
         self.sync_web();
         self.mark_seen();
         self.mark_permits();
@@ -3398,8 +3474,18 @@ impl App {
             }
             Message::Project(message) => return self.project(message),
             Message::Rail(message) => return self.rail_update(message),
+            Message::Group(message) => return self.group_update(message),
             Message::Bar(message) => return self.bar_update(message),
             Message::Settings(message) => return self.settings(message),
+            Message::Imported(said) => {
+                self.importing = false;
+                self.import_said = Some(match said {
+                    Ok(said) | Err(said) => said,
+                });
+                if let Some(dir) = &self.state_dir {
+                    self.recent = history::list(dir);
+                }
+            }
             Message::Billing(message) => return self.billing_update(message),
             Message::Documents => return self.open_documents(false),
             Message::Frame(at) => {
@@ -3529,6 +3615,86 @@ impl App {
         Task::batch([task, told])
     }
 
+    /// Starts a new chat beside an imported one, with a short summary of
+    /// it in the message box. Nothing is sent until the person sends it.
+    /// A chat held to this Mac carries on held, on an agent that runs here.
+    fn continue_imported(&mut self, id: u64) -> Task<Message> {
+        let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get(&id)
+        else {
+            return Task::none();
+        };
+        let Some(origin) = chat.transcript.origin.as_deref().cloned() else {
+            return Task::none();
+        };
+        let local_only = chat.local_only;
+        let kept = chat
+            .transcript
+            .chat
+            .clone()
+            .zip(self.state_dir.clone())
+            .and_then(|(chat, dir)| history::load(&dir, &chat));
+        let Some(kept) = kept else {
+            return self.say(String::from("That chat is no longer in the history"));
+        };
+        let draft = import::carry::summary(
+            &kept.title,
+            &kept.id,
+            &origin,
+            kept.created,
+            kept.updated,
+            &chat.transcript,
+        );
+        // The folder only when it is there: a personal domain's folder may
+        // not exist yet, and the chat then gets a folder of its own.
+        let directory = kept
+            .directory
+            .clone()
+            .filter(|folder| std::path::Path::new(folder).is_dir())
+            .or_else(|| self.chat_folder(None));
+        let here = crate::chat::harness::runs_on_this_machine;
+        let agent = match local_only {
+            true => self
+                .available
+                .iter()
+                .copied()
+                .find(|agent| agent.has_tools() && here(*agent))
+                .unwrap_or(crate::chat::Agent::Local),
+            false => crate::chat::harness::preferred(&self.available),
+        };
+        let opened = self.next_id;
+        let spec = PaneSpec {
+            title: None,
+            kind: PaneKind::Chat {
+                agent,
+                directory,
+                mode: crate::chat::Mode::ReadOnly,
+                trusted: false,
+                transcript: Default::default(),
+                model: None,
+                local_only: Some(local_only),
+                draft: draft.clone(),
+            },
+        };
+        let task = self.split_beside(id, spec, false, true);
+        if let Some(Pane {
+            body: Body::Chat(chat),
+            ..
+        }) = self.panes.get_mut(&opened)
+        {
+            if local_only {
+                chat.stay_local();
+            }
+            chat.draft = iced::widget::text_editor::Content::with_text(&draft);
+        }
+        let told = self.say(String::from(
+            "A new chat starts from a short summary of this one. Read it, then send.",
+        ));
+        Task::batch([task, told])
+    }
+
     fn chat(&mut self, id: u64, message: ChatMessage) -> Task<Message> {
         if let ChatMessage::OwnCopy(message) = message {
             return self.chat_copy(id, message);
@@ -3548,6 +3714,7 @@ impl App {
             // Handled above.
             ChatMessage::OwnCopy(_) => {}
             ChatMessage::HandOff(to) => return self.hand_off(id, to),
+            ChatMessage::Continue => return self.continue_imported(id),
             ChatMessage::Pick(to) if !chat.can_switch_agent() => {
                 chat.pick(to);
                 return self.hand_off(id, to);
@@ -3628,6 +3795,9 @@ impl App {
                 }
             }
             ChatMessage::ModelsFound(found) => chat.models_found(found),
+            ChatMessage::Link(url) if url.starts_with(import::carry::LINK_SCHEME) => {
+                return self.reopen(&url[import::carry::LINK_SCHEME.len()..]);
+            }
             ChatMessage::Link(url) => match file_link(&url) {
                 Some(found) => return self.open_found(id, &found),
                 None => return self.open_address(id, &url),

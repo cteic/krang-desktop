@@ -460,3 +460,96 @@ fn the_word_index_is_put_right_and_matches_the_chats_permissions() {
     assert_eq!(ids(&ask(&folder.0, "tides")), ["c-blog"]);
     assert_eq!(ids(&ask(&folder.0, "cafe")), Vec::<&str>::new());
 }
+
+/// The made-up archive imported beside one chat had in this app.
+fn imported(dir: &Path) {
+    let rules = crate::shell::import::place::Rules {
+        projects: [(
+            String::from("tide-times"),
+            String::from("/made-up/src/tide-times"),
+        )]
+        .into(),
+        sources: PathBuf::from("/made-up/sources"),
+        ..Default::default()
+    };
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat-archive");
+    crate::shell::import::run::import(dir, &archive, &rules).unwrap();
+    keep(
+        dir,
+        &chat(
+            "here",
+            50,
+            &[("the harbour list again", "Read from the file.")],
+        ),
+    );
+}
+
+#[test]
+fn imported_chats_are_found_and_filtered_by_source() {
+    use super::scan::SourceFilter;
+    use crate::shell::import::Source;
+    let folder = Folder::new("source");
+    imported(&folder.0);
+    let titles = |from| {
+        let found = find(
+            &folder.0,
+            Request {
+                from,
+                ..request("harbour list")
+            },
+        );
+        let mut titles: Vec<String> = found
+            .hits
+            .iter()
+            .map(|hit| hit.entry.title.clone())
+            .collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(
+        titles(SourceFilter::Anywhere),
+        ["Add the harbour list", "the harbour list again"]
+    );
+    assert_eq!(titles(SourceFilter::Here), ["the harbour list again"]);
+    assert_eq!(
+        titles(SourceFilter::Imported(Source::ClaudeCode)),
+        ["Add the harbour list"]
+    );
+    assert!(titles(SourceFilter::Imported(Source::Codex)).is_empty());
+    // An imported chat was had in another app, so an agent filter of this
+    // one leaves it out.
+    let claude = find(
+        &folder.0,
+        Request {
+            agent: Some(Agent::Claude),
+            ..request("harbour list")
+        },
+    );
+    assert_eq!(ids(&claude), ["here"]);
+}
+
+#[test]
+fn noise_is_found_only_when_asked_for() {
+    let folder = Folder::new("noise");
+    imported(&folder.0);
+    assert!(ask(&folder.0, "help").hits.is_empty());
+    let shown = find(
+        &folder.0,
+        Request {
+            show_noise: true,
+            ..request("help")
+        },
+    );
+    assert_eq!(shown.hits.len(), 1);
+    assert!(shown.hits[0].entry.noise());
+}
+
+#[test]
+fn a_held_imported_chat_is_found_without_its_text() {
+    let folder = Folder::new("held-import");
+    imported(&folder.0);
+    let found = ask(&folder.0, "draught bedroom");
+    assert_eq!(found.hits.len(), 1);
+    assert!(found.hits[0].hidden());
+    assert!(found.hits[0].entry.local_only);
+}

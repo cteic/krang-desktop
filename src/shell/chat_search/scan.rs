@@ -15,6 +15,7 @@ use serde::Deserialize;
 use super::{Folded, Marked, Query, snippet, word_start};
 use crate::chat::Agent;
 use crate::shell::history::{self, Entry};
+use crate::shell::import::Source;
 
 /// Whose messages count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -25,6 +26,27 @@ pub enum Speaker {
     Me,
     /// What the agent replied.
     Agent,
+}
+
+/// Which app a chat was had in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceFilter {
+    #[default]
+    Anywhere,
+    /// Had in this app, not imported.
+    Here,
+    Imported(Source),
+}
+
+impl SourceFilter {
+    pub fn fits(self, entry: &Entry) -> bool {
+        let source = entry.origin.as_ref().map(|origin| origin.source);
+        match self {
+            SourceFilter::Anywhere => true,
+            SourceFilter::Here => source.is_none(),
+            SourceFilter::Imported(wanted) => source == Some(wanted),
+        }
+    }
 }
 
 /// What a search looks for, and where.
@@ -38,6 +60,10 @@ pub struct Request {
     /// Give the text of chats held to models on this Mac. Off, such a
     /// chat is found but neither its title nor its text is given.
     pub reveal_held: bool,
+    /// The app the chat was had in.
+    pub from: SourceFilter,
+    /// Find imported chats the archive marked as noise.
+    pub show_noise: bool,
 }
 
 /// One conversation that has every word of the query.
@@ -212,7 +238,15 @@ pub fn search(
     let entries: Vec<Entry> = entries
         .into_iter()
         .filter(|entry| request.project.is_none() || entry.project == request.project)
-        .filter(|entry| request.agent.is_none_or(|agent| entry.agent == agent))
+        // An imported chat was had in another app, so no agent of this one
+        // said it.
+        .filter(|entry| {
+            request
+                .agent
+                .is_none_or(|agent| entry.origin.is_none() && entry.agent == agent)
+        })
+        .filter(|entry| request.from.fits(entry))
+        .filter(|entry| request.show_noise || !entry.noise())
         .collect();
     // The index leaves out the chats that lack a word, unread.
     let may = super::index::may_hold(dir, &request.query);
