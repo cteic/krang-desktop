@@ -8,7 +8,7 @@
 use cteic_charts::bar_line::{
     BarLineBar, BarLineGeometry, BarLineOptions, Margin, bar_line_geometry,
 };
-use cteic_charts::daily::{DailyCount, trailing_mean};
+use cteic_charts::daily::{DailyCount, DailyMean, trailing_mean};
 use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::widget::text;
 use iced::{Color, Event, Point, Rectangle, Renderer, Size, Theme, alignment, border, mouse};
@@ -19,7 +19,7 @@ use crate::style::tokens::{mix, tokens};
 use crate::style::{self, size};
 
 use super::chart::{day_label, said};
-use super::thousands;
+use super::{count, thousands};
 
 /// How many days the mean covers.
 pub const MEAN_DAYS: usize = 7;
@@ -55,26 +55,42 @@ fn counts(days: &[Day]) -> Vec<DailyCount> {
 }
 
 /// For each day, the mean tokens a day over it and the six days before it.
-/// The first six have fewer days behind them and are means over those.
-pub fn means(days: &[Day]) -> Vec<f64> {
-    let means = trailing_mean(&counts(days), MEAN_DAYS);
-    means.iter().map(|entry| entry.mean).collect()
+/// `since` is the day of the first turn ever counted. A day before it has
+/// no mean, and the first six from it are means over the days since.
+pub fn means(days: &[Day], since: Option<i64>) -> Vec<Option<DailyMean>> {
+    let began = |day: &Day| since.is_none_or(|since| day.day >= since);
+    let before = days.iter().position(began).unwrap_or(days.len());
+    let means = trailing_mean(&counts(&days[before..]), MEAN_DAYS);
+    let none = std::iter::repeat_n(None, before);
+    none.chain(means.into_iter().map(Some)).collect()
+}
+
+/// A mean in words: "1,900", or "1,900 over 3 days" for a short window.
+pub fn mean_words(mean: &DailyMean) -> String {
+    let tokens = thousands(mean.mean.round() as u64);
+    if mean.is_partial {
+        let days = count(mean.observed_days as u64, "day");
+        format!("{tokens} over {days}")
+    } else {
+        tokens
+    }
 }
 
 /// Where everything goes in a drawing `width` wide: the last `drawn` days
 /// as bars, with the earlier days only feeding the mean.
-fn geometry(days: &[Day], drawn: usize, width: f32) -> Option<BarLineGeometry> {
+fn geometry(days: &[Day], since: Option<i64>, drawn: usize, width: f32) -> Option<BarLineGeometry> {
     let data = counts(days);
     let first = data.get(data.len().checked_sub(drawn)?)?;
     let mut options = BarLineOptions::new(&data, f64::from(width), f64::from(HEIGHT));
     options.from = Some(first.day);
+    options.mean_from = since.map(cteic_charts::Day::from_number);
     options.window_days = MEAN_DAYS;
     options.margin = MARGIN;
     bar_line_geometry(&options).ok().flatten()
 }
 
 /// A value on the axis in a few characters: 1500 is "1.5k", 2,000,000 "2M".
-fn short(value: f64) -> String {
+pub(super) fn short(value: f64) -> String {
     let (scaled, unit) = match value {
         v if v >= 1e9 => (v / 1e9, "B"),
         v if v >= 1e6 => (v / 1e6, "M"),
@@ -125,11 +141,24 @@ fn bar_at(geometry: &BarLineGeometry, at: Point) -> Option<usize> {
     geometry.bars.iter().position(inside)
 }
 
+/// The mean of the day under the pointer, as the end of a sentence.
+fn readout_mean(mean: &DailyMean) -> String {
+    let tokens = thousands(mean.mean.round() as u64);
+    if mean.is_partial {
+        let days = count(mean.observed_days as u64, "day");
+        format!("Mean over {days} {tokens} a day")
+    } else {
+        format!("{MEAN_DAYS}-day mean {tokens} a day")
+    }
+}
+
 /// The daily chart. `days` is every day counted, oldest first. The last
 /// `drawn` of them get a column, and the last `chosen` are marked as the
 /// window the rest of the pane sums over.
 pub struct Plot<'a> {
     pub days: &'a [Day],
+    /// The day of the first turn ever counted.
+    pub since: Option<i64>,
     pub drawn: usize,
     pub chosen: usize,
 }
@@ -255,10 +284,9 @@ impl Paint<'_> {
     /// The day under the pointer in words, and a dot on its mean.
     fn readout(&mut self, day: &Day, bar: &BarLineBar) {
         let tokens = tokens(self.theme);
-        let Some(mean) = bar.mean else {
-            return;
-        };
-        let Some(top) = self.geometry.y_ticks.last() else {
+        let at = Point::new(MARGIN.left as f32, MARGIN.top as f32 / 2.0 - 2.0);
+        let (Some(mean), Some(top)) = (bar.mean, self.geometry.y_ticks.last()) else {
+            self.words(format!("{}.", said(day)), at, text::Alignment::Left);
             return;
         };
         let centre = bar.slot_x + bar.slot_width / 2.0;
@@ -269,9 +297,7 @@ impl Paint<'_> {
         let ring: Color = tokens.paper;
         self.frame
             .stroke(&dot, Stroke::default().with_color(ring).with_width(1.5));
-        let mean = thousands(mean.mean.round() as u64);
-        let words = format!("{}. {MEAN_DAYS}-day mean {mean} a day.", said(day));
-        let at = Point::new(MARGIN.left as f32, MARGIN.top as f32 / 2.0 - 2.0);
+        let words = format!("{}. {}.", said(day), readout_mean(&mean));
         self.words(words, at, text::Alignment::Left);
     }
 }
@@ -290,7 +316,7 @@ impl<Message> canvas::Program<Message> for Plot<'_> {
         if !matches!(event, Event::Mouse(_)) {
             return None;
         }
-        let geometry = geometry(self.days, self.drawn, bounds.width)?;
+        let geometry = geometry(self.days, self.since, self.drawn, bounds.width)?;
         let now = cursor
             .position_in(bounds)
             .and_then(|at| bar_at(&geometry, at));
@@ -310,7 +336,7 @@ impl<Message> canvas::Program<Message> for Plot<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let frame = Frame::new(renderer, bounds.size());
-        let Some(geometry) = geometry(self.days, self.drawn, bounds.width) else {
+        let Some(geometry) = geometry(self.days, self.since, self.drawn, bounds.width) else {
             return vec![frame.into_geometry()];
         };
         let shown = &self.days[self.days.len().saturating_sub(geometry.bars.len())..];
@@ -367,7 +393,7 @@ mod tests {
     #[test]
     fn the_last_thirty_days_get_a_column_and_a_full_mean_from_the_first() {
         let days = month(1000);
-        let geometry = geometry(&days, 30, 900.0).expect("days to draw");
+        let geometry = geometry(&days, None, 30, 900.0).expect("days to draw");
         assert_eq!(geometry.bars.len(), 30);
         assert_eq!(geometry.bars[0].bucket.start.number(), FIRST + 6);
         // Six earlier days are behind the first column, so no part of the
@@ -385,20 +411,55 @@ mod tests {
     fn the_mean_beside_the_chart_is_the_mean_on_the_line() {
         let mut days = month(700);
         days[35].tokens = [7000, 0, 0, 0, 0, 0, 0, 0];
-        let read = means(&days);
+        let read = means(&days, None);
         assert_eq!(read.len(), 36);
-        assert_eq!(read[0], 1050.0);
+        assert_eq!(read[0].map(|mean| mean.mean), Some(1050.0));
         // Six days of 1,050 and one of 7,000.
-        assert_eq!(read[35], 1900.0);
-        let geometry = geometry(&days, 30, 900.0).expect("days to draw");
-        let drawn = geometry.bars[29].mean.expect("a mean");
-        assert_eq!(drawn.mean, read[35]);
+        assert_eq!(read[35].map(|mean| mean.mean), Some(1900.0));
+        let geometry = geometry(&days, None, 30, 900.0).expect("days to draw");
+        assert_eq!(geometry.bars[29].mean, read[35]);
+    }
+
+    #[test]
+    fn a_young_ledger_has_no_mean_before_it_and_a_dashed_start() {
+        // The first turn ever was on the tenth day drawn.
+        let mut days = month(1000);
+        for day in &mut days[..16] {
+            day.turns = 0;
+            day.tokens = [0; Agent::ALL.len()];
+        }
+        let since = Some(FIRST + 16);
+        let read = means(&days, since);
+        assert!(read[..16].iter().all(Option::is_none));
+        let first = read[16].expect("a mean");
+        // Not thinned by the empty days before the ledger began.
+        assert_eq!((first.mean, first.observed_days), (1500.0, 1));
+        assert_eq!(mean_words(&first), "1,500 over 1 day");
+        assert_eq!(readout_mean(&first), "Mean over 1 day 1,500 a day");
+        let full = read[22].expect("a mean");
+        assert!(!full.is_partial);
+        assert_eq!(mean_words(&full), "1,500");
+        assert_eq!(readout_mean(&full), "7-day mean 1,500 a day");
+
+        let geometry = geometry(&days, since, 30, 900.0).expect("days to draw");
+        let drawn: Vec<Option<DailyMean>> = geometry.bars.iter().map(|bar| bar.mean).collect();
+        assert_eq!(drawn, read[6..]);
+        // Dashed over the ledger's first six days, solid from the seventh.
+        assert_eq!(geometry.partial_line.len(), 7);
+        assert_eq!(geometry.line.len(), 14);
+        let tenth = &geometry.bars[10];
+        let centre = tenth.slot_x + tenth.slot_width / 2.0;
+        assert!((geometry.partial_line[0].x - centre).abs() < 0.02);
+
+        // Without the day it began, the empty days thin the first means.
+        let thinned = means(&days, None);
+        assert!(thinned[16].expect("a mean").mean < 1500.0);
     }
 
     #[test]
     fn a_column_is_cut_into_its_agents_from_the_baseline_up() {
         let days = month(1000);
-        let geometry = geometry(&days, 30, 900.0).expect("days to draw");
+        let geometry = geometry(&days, None, 30, 900.0).expect("days to draw");
         let bar = &geometry.bars[0];
         let cut = parts(&days[6], bar);
         assert_eq!(cut.len(), 2);
@@ -414,7 +475,7 @@ mod tests {
         // One token among millions still leaves a mark.
         let mut days = month(4_000_000);
         days[6].tokens = [1, 0, 0, 0, 0, 0, 0, 0];
-        let geometry = super::geometry(&days, 30, 900.0).expect("days to draw");
+        let geometry = super::geometry(&days, None, 30, 900.0).expect("days to draw");
         let small = parts(&days[6], &geometry.bars[0]);
         assert_eq!(small[0].height, LEAST);
     }
@@ -422,7 +483,7 @@ mod tests {
     #[test]
     fn the_pointer_finds_the_column_it_is_over() {
         let days = month(1000);
-        let geometry = geometry(&days, 30, 900.0).expect("days to draw");
+        let geometry = geometry(&days, None, 30, 900.0).expect("days to draw");
         let third = &geometry.bars[2];
         let inside = Point::new((third.slot_x + third.slot_width / 2.0) as f32, 5.0);
         assert_eq!(bar_at(&geometry, inside), Some(2));
@@ -432,8 +493,8 @@ mod tests {
 
     #[test]
     fn nothing_is_drawn_with_fewer_days_than_asked_for() {
-        assert!(geometry(&month(10)[..5], 30, 900.0).is_none());
-        assert!(geometry(&[], 30, 900.0).is_none());
+        assert!(geometry(&month(10)[..5], None, 30, 900.0).is_none());
+        assert!(geometry(&[], None, 30, 900.0).is_none());
     }
 
     #[test]

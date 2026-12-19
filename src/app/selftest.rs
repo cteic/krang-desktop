@@ -787,29 +787,32 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         }
         // Presses "Refresh allowance" in the first usage pane.
         // `usage-daily` scrolls the pane down to its daily chart,
-        // `usage-plans` to its subscriptions, `usage-share` to its
-        // breakdowns and `usage-end` to its end.
-        Ok(show @ ("allowance" | "usage-daily" | "usage-plans" | "usage-share" | "usage-end")) => {
-            match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
-                Some(id) if show == "allowance" => {
-                    let refresh = super::usage::UsageMessage::RefreshAllowance;
-                    Task::done(Message::Usage(id, refresh))
-                }
-                Some(id) => iced::widget::operation::scroll_to(
-                    super::usage::UsagePane::scroll_id(id),
-                    iced::widget::scrollable::AbsoluteOffset {
-                        x: None,
-                        y: Some(match show {
-                            "usage-end" => 1e6,
-                            "usage-share" => 1750.0,
-                            "usage-daily" => 580.0,
-                            _ => 900.0,
-                        }),
-                    },
-                ),
-                None => Task::none(),
+        // `usage-plans` to its subscriptions, `usage-flow` to its flow
+        // diagram, `usage-share` to its breakdowns and `usage-end` to its
+        // end.
+        Ok(
+            show @ ("allowance" | "usage-daily" | "usage-plans" | "usage-flow" | "usage-share"
+            | "usage-end"),
+        ) => match find_pane(app, |pane| matches!(pane.body, Body::Usage(_))) {
+            Some(id) if show == "allowance" => {
+                let refresh = super::usage::UsageMessage::RefreshAllowance;
+                Task::done(Message::Usage(id, refresh))
             }
-        }
+            Some(id) => iced::widget::operation::scroll_to(
+                super::usage::UsagePane::scroll_id(id),
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(match show {
+                        "usage-end" => 1e6,
+                        "usage-share" => 2190.0,
+                        "usage-flow" => 1720.0,
+                        "usage-daily" => 580.0,
+                        _ => 900.0,
+                    }),
+                },
+            ),
+            None => Task::none(),
+        },
         Ok(show @ ("work" | "work-start")) => {
             let found = app.panes.iter().find_map(|(id, pane)| match &pane.body {
                 Body::Work(work) => Some((*id, work.first_ready().cloned())),

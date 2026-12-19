@@ -16,6 +16,7 @@
 //! | [`bar_line`] | Bars with a trailing mean line, on one axis from zero |
 //! | [`sankey`] | Flows between columns of nodes, as rectangles and ribbons |
 //! | [`sankey_marks`] | What a node or ribbon stands for, its route, and labels |
+//! | [`sankey_hit`] | Which node or ribbon a point is on, for a drawing with no elements |
 //! | [`path`] | The steps of a path, and the same path as SVG text |
 //! | [`words`] | Numbers and days as text, to show beside a chart |
 
@@ -25,6 +26,7 @@ pub mod day;
 mod number;
 pub mod path;
 pub mod sankey;
+pub mod sankey_hit;
 pub mod sankey_marks;
 pub mod scale;
 pub mod words;

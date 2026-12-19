@@ -233,6 +233,7 @@ fn bar_and_line_geometry_matches() {
             data: &data,
             from: optional_day(&case["from"], "from"),
             to: optional_day(&case["to"], "to"),
+            mean_from: None,
             bucket: bucket_size(&case["bucket"]),
             window_days: whole(&case["windowDays"], "windowDays"),
             target: case["target"]["value"].as_f64(),

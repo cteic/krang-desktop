@@ -18,6 +18,7 @@ repository. Both give the same geometry for the same input.
 | `bar_line` | Bars and a mean line on one axis from zero | The usage pane's daily chart |
 | `sankey` | Flows between columns, as rectangles and ribbons | Income, through accounts, to spending |
 | `sankey_marks` | A mark's route, its count as a sentence, label places | "Gas to Heat: 20 of 45 (44.4%)" |
+| `sankey_hit` | The node or ribbon at a point | What the pointer is on, in a canvas |
 | `path` | Path steps, and the same path as SVG text | `M20,8L192,71Z` |
 | `words` | Counts and days as text | `format_count(3910.75)` is "3,910.75" |
 
@@ -38,6 +39,27 @@ copied or read aloud. `src/app/usage/plot.rs` is the worked example, and
 window behind them. Draw it dashed. Pass six earlier days in `data` and set
 `from`, and the 7-day mean is full from the first bar.
 
+Set `mean_from` to the day the counting began when the chart starts before
+it. Days before it then have no mean, and empty days before it do not thin
+the first means. Example: a ledger three days old has a mean over 1, 2 and
+3 days, drawn dashed, and no line before its first day.
+
+## Draw a flow diagram
+
+1. Give each node an id, a label and a column, and each link two ids and a
+   value, in a `SankeyInput`.
+2. Call `layout_sankey` with the canvas size. Leave a right margin for the
+   last column's labels.
+3. Fill each link's `path`, then each node's rectangle, then the labels
+   from `layout_sankey_labels`.
+4. On a pointer move, `sankey_mark_at` gives the mark under it.
+   `trace_sankey_path` gives every route through it, to draw stronger.
+   `read_sankey_mark` gives its sentence.
+5. Put every link in a table beside the canvas.
+
+`src/app/usage/ribbons.rs` is the worked example. `src/app/usage/flow.rs`
+adds the data up and writes the table.
+
 ## Where Rust and TypeScript differ
 
 | Matter | TypeScript | Rust |
@@ -47,6 +69,8 @@ window behind them. Draw it dashed. Pass six earlier days in `data` and set
 | A path | SVG text | Steps, with `to_svg` for the same text |
 | A long Sankey label | Cut between whole graphemes | Cut between characters. An emoji made of several can split |
 | Bar and line margins | Fixed | `margin` in the options, with the same default |
+| Where the mean starts | The first day of the data or of the chart | The same, or `mean_from` when set |
+| The mark at a point | The browser finds it | `sankey_mark_at` |
 
 ## Check the two agree
 

@@ -93,26 +93,29 @@ fn stroke<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// A mean as a whole number of tokens.
-fn mean_words(mean: f64) -> String {
-    thousands(mean.round() as u64)
-}
-
 /// Tokens per day for the last 30 days, stacked by agent, with the mean of
 /// each day and the six before it as a line. A legend and the numbers of
 /// the chosen window are under it.
 ///
 /// `counted` is every day counted, oldest first: the days drawn, and before
-/// them the `plot::LEAD_DAYS` that only go into the mean.
-pub fn daily<'a>(id: u64, counted: &'a [Day], span: Span, shown: bool) -> Element<'a, Message> {
+/// them the `plot::LEAD_DAYS` that only go into the mean. `since` is the day
+/// of the first turn ever counted, where the mean starts.
+pub fn daily<'a>(
+    id: u64,
+    counted: &'a [Day],
+    since: Option<i64>,
+    span: Span,
+    shown: bool,
+) -> Element<'a, Message> {
     let lead = counted.len().saturating_sub(Span::Month.days() as usize);
     let days = &counted[lead..];
-    let means = plot::means(counted);
+    let means = plot::means(counted, since);
     let means = &means[lead..];
     let today = days.last().map_or(0, |day| day.day);
     let chosen = |day: &Day| today - day.day < span.days();
     let plot = canvas(Plot {
         days: counted,
+        since,
         drawn: days.len(),
         chosen: days.iter().filter(|day| chosen(day)).count(),
     });
@@ -137,11 +140,21 @@ pub fn daily<'a>(id: u64, counted: &'a [Day], span: Span, shown: bool) -> Elemen
     let tallest = days.iter().max_by_key(|day| day.total());
     let tallest = tallest.map(said).unwrap_or_default();
     let window = span.label();
-    let latest = means.last().copied().map(mean_words).unwrap_or_default();
-    let note = format!(
-        "Tallest day, {tallest}. The {line_name} is {latest} tokens a day today. \
-         The strip under the columns marks {window}."
-    );
+    let latest = match means.last().copied().flatten() {
+        Some(mean) if mean.is_partial => format!(
+            "The mean over the {} counted so far is {} tokens a day, \
+             and the line is dashed until there are {MEAN_DAYS}.",
+            count(mean.observed_days as u64, "day"),
+            thousands(mean.mean.round() as u64)
+        ),
+        Some(mean) => format!(
+            "The {line_name} is {} tokens a day today.",
+            plot::mean_words(&mean)
+        ),
+        None => String::new(),
+    };
+    let note =
+        format!("Tallest day, {tallest}. {latest} The strip under the columns marks {window}.");
 
     let words = if shown {
         "Hide the daily numbers"
@@ -182,7 +195,8 @@ pub fn daily<'a>(id: u64, counted: &'a [Day], span: Span, shown: bool) -> Elemen
                     .map(|slot| number(thousands(day.tokens[*slot]))),
             );
             values.push(number(thousands(day.total())));
-            values.push(number(mean_words(*mean)));
+            let mean = mean.as_ref().map(plot::mean_words);
+            values.push(number(mean.unwrap_or_else(|| String::from("–"))));
             table = table.push(line(values));
         }
         body = body.push(table);
@@ -190,7 +204,7 @@ pub fn daily<'a>(id: u64, counted: &'a [Day], span: Span, shown: bool) -> Elemen
     body.into()
 }
 
-fn line<'a>(values: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn line<'a>(values: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let mut line = row![].spacing(space::L);
     for value in values {
         line = line.push(container(value).width(Length::FillPortion(1)));
@@ -220,7 +234,7 @@ mod tests {
     #[test]
     fn the_daily_chart_says_its_mean_in_words_and_in_the_table() {
         let days = counted();
-        let mut ui = simulator(daily(7, &days, Span::Week, true));
+        let mut ui = simulator(daily(7, &days, None, Span::Week, true));
         // Six days of 1,050 and one of 7,000 are 1,900 a day.
         let note = "Tallest day, 15 Dec: 7,000 tokens in 2 turns. \
                     The 7-day mean is 1,900 tokens a day today. \
@@ -238,9 +252,34 @@ mod tests {
             [Message::Usage(7, UsageMessage::DailyNumbers(false))]
         ));
 
-        let mut hidden = simulator(daily(7, &days, Span::Week, false));
+        let mut hidden = simulator(daily(7, &days, None, Span::Week, false));
         assert!(hidden.find(note).is_ok());
         assert!(hidden.find("1,900").is_err(), "the table is shown");
+    }
+
+    #[test]
+    fn a_ledger_three_days_old_says_its_mean_is_over_three_days() {
+        let mut days = counted();
+        for day in &mut days[..33] {
+            day.turns = 0;
+            day.tokens = [0; Agent::ALL.len()];
+        }
+        let ui_days = days.clone();
+        let mut ui = simulator(daily(7, &ui_days, Some(20_767 + 33), Span::Week, true));
+        // 1,050, 1,050 and 7,000 are 3,033 a day.
+        let note = "Tallest day, 15 Dec: 7,000 tokens in 2 turns. \
+                    The mean over the 3 days counted so far is 3,033 tokens a day, \
+                    and the line is dashed until there are 7. \
+                    The strip under the columns marks 7 days.";
+        assert!(ui.find(note).is_ok(), "the note is not shown");
+        for words in [
+            "1,050 over 1 day",
+            "1,050 over 2 days",
+            "3,033 over 3 days",
+            "–",
+        ] {
+            assert!(ui.find(words).is_ok(), "{words} is not in the table");
+        }
     }
 
     #[test]

@@ -42,6 +42,10 @@ pub struct BarLineOptions<'a> {
     pub from: Option<Day>,
     /// Last day drawn. `None` is the latest day in the data.
     pub to: Option<Day>,
+    /// The day the counting began. Days before it have no mean, and the mean
+    /// of the first days from it covers only the days since. `None` means
+    /// the earlier of the first day in the data and the first day drawn.
+    pub mean_from: Option<Day>,
     pub bucket: BucketSize,
     /// How many days the mean covers.
     pub window_days: usize,
@@ -59,6 +63,7 @@ impl<'a> BarLineOptions<'a> {
             data,
             from: None,
             to: None,
+            mean_from: None,
             bucket: BucketSize::Day,
             window_days: 7,
             target: None,
@@ -197,7 +202,8 @@ fn pick_date_ticks(days: &[DailyCount], x: &LinearScale, width: f64) -> Vec<BarL
 
 /// The trailing mean for each day drawn. Counts dated before the first day
 /// drawn go into the mean, so a chart that starts part-way through its data
-/// has a full window from its first day.
+/// has a full window from its first day. With `mean_from`, days before it
+/// are left out and have no mean.
 fn means_for(
     days: &[DailyCount],
     options: &BarLineOptions<'_>,
@@ -207,8 +213,13 @@ fn means_for(
     };
     let all = fill_daily_counts(options.data, DateRange::default())?;
     let earliest = all.first().map_or(first.day, |entry| entry.day);
+    let start = earliest.min(first.day);
+    let start = options.mean_from.map_or(start, |began| began.max(start));
+    if start > last.day {
+        return Ok(Vec::new());
+    }
     let range = DateRange {
-        from: Some(earliest.min(first.day)),
+        from: Some(start),
         to: Some(last.day),
     };
     let history = fill_daily_counts(options.data, range)?;
@@ -422,6 +433,41 @@ mod tests {
         assert!(geometry.partial_line.is_empty());
         let mean = geometry.bars[0].mean.expect("a mean");
         assert_eq!((mean.mean, mean.is_partial), (7.0, false));
+    }
+
+    #[test]
+    fn a_mean_starts_on_the_day_the_counting_began() {
+        // Three empty days, then counting begins: 6, 6, 9, 3.
+        let data = series("2025-03-04", &[6.0, 6.0, 9.0, 3.0]);
+        let mut options = BarLineOptions::new(&data, 480.0, 200.0);
+        options.from = Day::parse("2025-03-01");
+        options.window_days = 3;
+        let diluted = drawn(&options);
+        let mean = diluted.bars[3].mean.expect("a mean");
+        assert_eq!((mean.mean, mean.is_partial), (2.0, false));
+
+        options.mean_from = Day::parse("2025-03-04");
+        let geometry = drawn(&options);
+        assert_eq!(geometry.bars.len(), 7);
+        assert!(geometry.bars[..3].iter().all(|bar| bar.mean.is_none()));
+        let first = geometry.bars[3].mean.expect("a mean");
+        assert_eq!((first.mean, first.observed_days), (6.0, 1));
+        assert!(first.is_partial);
+        let full = geometry.bars[5].mean.expect("a mean");
+        assert_eq!((full.mean, full.is_partial), (7.0, false));
+        // Dashed over the first two days, solid from the third.
+        assert_eq!(geometry.partial_line.len(), 3);
+        assert_eq!(geometry.line.len(), 2);
+        assert_eq!(geometry.partial_line.last(), geometry.line.first());
+
+        // A start before the data changes nothing, and one after the last
+        // day drawn leaves no line.
+        options.mean_from = Day::parse("2025-02-01");
+        assert_eq!(drawn(&options), diluted);
+        options.mean_from = Day::parse("2025-04-01");
+        let none = drawn(&options);
+        assert!(none.line.is_empty() && none.partial_line.is_empty());
+        assert!(none.bars.iter().all(|bar| bar.mean.is_none()));
     }
 
     #[test]

@@ -2509,3 +2509,28 @@ keeps it whole.
 November, so the line starts low: six days of nothing are in its first mean.
 That is the mean per calendar day, as designed, and it is not flagged as
 partial.
+
+### Later the same day: a dashed start and a flow diagram
+
+Pete answered both open questions with yes.
+
+- **The line is dashed where the ledger is young.** The mean now starts on
+  the day of the first turn ever counted. The first six days are means over
+  the days since, drawn dashed, and days before the ledger have no line.
+  With a ledger three days old, the note reads "The mean over the 3 days
+  counted so far is 3,033 tokens a day", and the table reads "3,033 over 3
+  days". This is `mean_from` in the crate. The TypeScript has no such
+  option, and with it unset the two still agree on every fixture.
+- **The usage pane has a flow diagram.** "Where the tokens went" draws the
+  chosen window as agents, then models, then projects. A model takes its
+  agent's colour. Past eight models or projects, the smallest are added up
+  as "Other". Pointing at a mark lights every route through it and writes
+  its sentence, such as "Codex to gpt: 300 of 300 (100.0%)". A click keeps
+  it lit. Every band is a row in a table behind "Show the flows".
+- **A canvas has no elements, so the crate finds the mark.**
+  `sankey_mark_at` takes a point and returns the node or ribbon there. A
+  ribbon thinner than 4 pixels is treated as 4 pixels thick. Where two
+  ribbons cross, the one drawn last wins.
+
+**Not checked.** No test moves a pointer over either canvas. The tests
+cover which mark a point is on, what is lit and what is said.
