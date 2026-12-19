@@ -241,7 +241,7 @@ pub struct Screen {
     pub paints: HashMap<String, Arc<Vec<Paint>>>,
     pub wholes: HashMap<String, Vec<String>>,
     /// Two versions side by side, when there is room.
-    pub split: bool,
+    pub split: Option<bool>,
     /// Only what is new since each file was viewed.
     pub since: bool,
     /// The list of files shows, or hides to leave the diff more room.

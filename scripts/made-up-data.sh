@@ -173,6 +173,8 @@ for scene in reviews reviews-pull reviews-branch reviews-review \
     cat > "$state/workspace.json" <<JSON
 {"version":1,"active":0,"tabs":[{"title":"Reviews","named":true,"tree":{"pane":{"type":"reviews"}}}]}
 JSON
+    # Reviews is a Code page, and going to it leaves the switch on Code.
+    echo '{"side":"code"}' > "$state/preferences.json"
     cat > "$state/projects.json" <<JSON
 {"list":[{"path":"$HOME/src/demo-api","favourite":true,"opened":3},
 {"path":"$HOME/src/tide-times","favourite":false,"opened":2},

@@ -2380,6 +2380,7 @@ impl App {
 
     /// Goes to an always-on tab, opening it when it is not open.
     fn show_pinned(&mut self, pinned: Pinned) -> Task<Message> {
+        self.follow_side(pinned);
         let open =
             (0..self.tabs.len()).find(|index| self.pinned_of(&self.tabs[*index]) == Some(pinned));
         if let Some(index) = open {

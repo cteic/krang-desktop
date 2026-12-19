@@ -2541,6 +2541,42 @@ Evidence: 6 tests of the rules in `src/shell/rail.rs` and 6 window tests in
 **Not checked.** The owner's own `settings.toml` and real folders. The hero
 and plugins tours now press App first, and were not recorded again.
 
+## 2026-12-19: diffs side by side where there is room, and Reviews takes the switch to Code
+
+Pete prefers a diff side by side when there is space. Pete also saw Reviews
+listed under Chat in a picture, and asked why.
+
+**What.** A diff opens side by side where each side fits 50 characters, and
+as one column where it does not. Going to a page of one side moves the Chat
+and Code switch to that side, and so does opening the window on one.
+
+- **The first rule was wrong.** It split any pane 700 or wider. The
+  pictures showed prose wrapping mid-word at 1280, so the rule counts
+  characters now.
+- **A choice still holds.** After `d`, the diff stays as chosen at any
+  width, and the next review opens the same way.
+- **Reviews was always a Code page.** The switch stayed on Chat when the
+  page was opened from there, so the rail listed it under Chat.
+
+`docs/reviewing.md` and `docs/chat-code.md` have the rules. Evidence: a test
+of the widths, the changed test of the switch, and 50 redrawn pictures of
+the Code pages, which differ only in the rail.
+
+**Not checked.** No test opens a saved window on Reviews. The pictures do.
+
+## 2026-12-19, evening: a window keeps the side it was left on
+
+The entry above says that opening the window on a page moves the switch to
+that page's side. That rule is taken out again.
+
+**Why.** Choosing Code while the dashboard is on show is how the Code
+projects are browsed beside it. The rule put the switch back on Chat at the
+next start. The picture `rail-groups-code` showed it: it came out as Chat.
+Going to a page still moves the switch. A start does not.
+
+Evidence: `rail-groups-code` matches again, and the made-up Reviews scenes
+keep Code in their preferences, as a person who went to Reviews would have.
+
 ## 2026-12-19, evening: the first use on real projects
 
 Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327. Pete imported

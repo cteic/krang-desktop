@@ -173,7 +173,7 @@ impl App {
 
     /// A project takes the switch to its side, so Home from there is that
     /// side's Home.
-    pub(super) fn follow_side(&mut self) {
+    pub(super) fn follow_project(&mut self) {
         let side = self.side();
         if self.prefs.side != side {
             self.choose(move |prefs| prefs.side = side);
@@ -193,6 +193,13 @@ impl App {
                 .flat_map(|tab| tab.grid.iter())
                 .filter_map(|(_, id)| self.pane_state(*id)),
         )
+    }
+
+    /// A page of one side takes the switch with it.
+    pub(super) fn follow_side(&mut self, pinned: Pinned) {
+        if let Some(side) = pinned_side(pinned).filter(|side| *side != self.prefs.side) {
+            self.choose(move |prefs| prefs.side = side);
+        }
     }
 
     /// The key and the palette: to the side not shown.

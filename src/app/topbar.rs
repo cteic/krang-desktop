@@ -222,7 +222,7 @@ impl App {
             self.side_homes.insert(self.prefs.side, pane);
         }
         self.last_shown.insert(place, pane);
-        self.follow_side();
+        self.follow_project();
         let place = self.place().map(String::from);
         self.side_places.insert(self.side(), place);
     }

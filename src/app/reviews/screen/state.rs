@@ -72,7 +72,7 @@ impl Screen {
             page: Page::default(),
             paints: HashMap::new(),
             wholes: HashMap::new(),
-            split: false,
+            split: None,
             since: false,
             files: true,
             bounds: Rectangle::default(),
@@ -103,17 +103,23 @@ impl Screen {
         self.bounds.width - if files { look::FILES } else { 0.0 }
     }
 
-    /// Two versions side by side, at any width. In a narrow pane each
-    /// side wraps its lines sooner.
+    /// Two versions side by side: where each side has room, until the
+    /// person chooses. Their choice then holds at any width, and in a
+    /// narrow pane each side wraps its lines sooner.
     pub fn splits(&self) -> bool {
         self.split
+            .unwrap_or_else(|| self.fits(true) >= look::SIDE_COLUMNS)
     }
 
     /// How many characters of the data face fit in one line of one side.
     pub fn columns(&self) -> usize {
-        let sides = if self.splits() { 2.0 } else { 1.0 };
-        let room = self.width() / sides - gutter(self.splits()) - crate::style::space::XL;
-        ((room / (size::MONO * look::ADVANCE)) as usize).max(20)
+        self.fits(self.splits()).max(20)
+    }
+
+    fn fits(&self, split: bool) -> usize {
+        let sides = if split { 2.0 } else { 1.0 };
+        let room = self.width() / sides - gutter(split) - crate::style::space::XL;
+        (room / (size::MONO * look::ADVANCE)).max(0.0) as usize
     }
 
     /// How much of it is read. Folded files are not counted.

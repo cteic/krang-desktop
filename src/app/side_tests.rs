@@ -151,13 +151,19 @@ fn the_tab_on_show_is_listed_whatever_the_switch_says() {
     let folder = Folder::new("shown");
     let mut app = folder.boot();
     app.persist = false;
-    // Reviews is on the Code side, and stays listed while it is on show.
+    // Reviews is on the Code side, and going to it takes the switch there.
     let _ = app.update(Message::Pinned(Pinned::Reviews));
-    assert_eq!(app.side(), Side::Chat);
+    assert_eq!(app.side(), Side::Code);
     assert!(rail_shows(&app, "Reviews"));
-    assert!(!rail_shows(&app, "Compare"));
+    assert!(rail_shows(&app, "Compare"));
+    // The dashboard is on Chat, and takes it back.
     let _ = app.update(Message::Pinned(Pinned::Dashboard));
+    assert_eq!(app.side(), Side::Chat);
     assert!(!rail_shows(&app, "Reviews"));
+    // Usage is on both, and leaves the switch alone.
+    let _ = app.update(Message::Pinned(Pinned::Usage));
+    assert_eq!(app.side(), Side::Chat);
+    let _ = app.update(Message::Pinned(Pinned::Dashboard));
 
     // A chat in a folder, opened on Chat, is listed while it is shown.
     let _ = app.update(Message::Reopen(String::from("c-code")));
