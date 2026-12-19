@@ -2576,3 +2576,52 @@ Going to a page still moves the switch. A start does not.
 
 Evidence: `rail-groups-code` matches again, and the made-up Reviews scenes
 keep Code in their preferences, as a person who went to Reviews would have.
+
+## 2026-12-19, night: a usage bar, a strip of icons, and tabs that belong to the open place
+
+Pete looked at a mock of the whole window and said to build it. Three
+changes, one commit each.
+
+**What.**
+
+- **A bar along the bottom.** Each agent whose CLI printed a share has its
+  mark, a meter, the share used and the time left. The right end counts the
+  chats in each state and how long agents ran today.
+- **A strip of icons at the far left.** One icon for each of the app's
+  pages, on both sides of the Chat and Code switch, with Settings at the
+  foot. The Dashboard row and the App heading left the rail.
+- **The top bar has the open place's tabs.** Its left names the place. The
+  rail lists the projects in a project as it does at Home, and is where
+  another one is chosen.
+
+**Why each choice.**
+
+- **No figure is made up.** An agent with no share printed has no mark in
+  the bar. With no share from any agent the bar says "no allowance read
+  yet" beside the tokens of today. Reviews has no count until a Reviews
+  page has read the pull requests.
+- **The usage figure left the top bar.** It showed the same share, or the
+  same tokens of today, and opened the same panel.
+- **The mock had no Chat and Code switch. The app keeps it.** Going to a
+  page from the strip still moves the switch to that page's side.
+- **Nothing saved changed, and no key changed.** A tab still belongs to a
+  project in `workspace.json`. Cmd+1 is still Home and Cmd+2 to Cmd+9 the
+  projects, though a wide window no longer shows that order.
+- **A narrow window is as it was** above the bar: it has no rail, so its top
+  bar keeps a tab for each project.
+- **The panes of a tab are still listed**, under "This tab" in the rail.
+
+Evidence: 6 window tests in `src/app/usage_bar_tests.rs`, 5 in
+`src/app/strip_tests.rs`, 5 new ones in `src/app/places_tests.rs` and 1 of
+the rule in `src/shell/spend/standing.rs`. 194 of the 196 pictures in
+`tests/visual` were redrawn from one full run: every scene has the bar or
+the rail. The two of the break cover did not change. `project`,
+`rail-groups-code`, `reviews` and `glance` show the result best.
+
+**Not checked.** The demo tours were edited to press the new places
+(`hero`, `plugins`, `usage`, `alerts`, `projects`) and were not recorded
+again, so the gallery and the pictures in `docs/images` show the old
+window. No picture shows an agent with two limits or one that is used up:
+the tests do. The bar reads the real clock in most scenes, so it says "No
+agent time today" beside a made-up worklog that has some. Cmd+1 to Cmd+9
+in a wide window is a call for Pete: places as now, or the tabs in the bar.
