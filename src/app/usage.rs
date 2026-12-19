@@ -7,6 +7,7 @@
 mod allowance;
 mod chart;
 mod outside;
+mod plot;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -208,7 +209,11 @@ impl UsagePane {
             projects: spend::by_project(&chosen, &self.projects),
             share: spend::local_share(&chosen),
             hours: spend::busiest_hours(&chosen, self.clock),
-            days: spend::by_day(&self.entries, self.clock, Span::Month.days()),
+            days: spend::by_day(
+                &self.entries,
+                self.clock,
+                Span::Month.days() + plot::LEAD_DAYS,
+            ),
         };
     }
 

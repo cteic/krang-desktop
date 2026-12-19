@@ -56,7 +56,6 @@ pub const BAR: f32 = 12.0;
 pub const THIN: f32 = 8.0;
 /// The widest a day's column is drawn.
 pub const COLUMN: f32 = 24.0;
-pub const PLOT: f32 = 132.0;
 pub const SWATCH: f32 = 10.0;
 /// The gap, in the paper's colour, between marks that touch.
 pub const GAP: f32 = 2.0;

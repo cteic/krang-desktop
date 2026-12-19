@@ -2470,3 +2470,42 @@ of the widths, the changed test of the switch, and 50 redrawn pictures of
 the Code pages, which differ only in the rail.
 
 **Not checked.** No test opens a saved window on Reviews. The pictures do.
+
+## 2026-12-19: chart maths in its own crate, and a 7-day mean on the usage pane
+
+Pete wants the charts Foundry has on the web in the Rust apps too: usage
+first, then finances, fitness and crypto.
+
+**What.** `crates/charts` holds the maths behind two Foundry charts, ported
+from TypeScript: a linear scale, round ticks, daily counts, bars with a mean
+line, and Sankey layout with its marks. It draws nothing and depends on
+nothing. The usage pane's daily chart is now painted on a canvas from that
+geometry, with a line for the mean of each day and the six before it.
+
+- **The two agree.** A script in Foundry writes what the TypeScript returns
+  for fixed inputs: 10 daily series, 10 bar and line charts, 6 Sankey
+  diagrams. Rust gets the same inputs. Coordinates match within 0.01. Path
+  text and sentences match to the character, on the first run.
+- **The test can fail.** With the bar gap changed from 0.15 to 0.2, the bar
+  test failed: `a quarter by day: Rust 45.48, TypeScript 45.11`.
+- **Two roundings needed care.** JavaScript rounds a half up, and Rust away
+  from zero. JavaScript writes 0.25 to one place as "0.3", and Rust as
+  "0.2". Both have their own function and a test.
+- **The repo is a Cargo workspace now.** `default-members` names both
+  crates, so the three check commands cover the new one unchanged.
+- **Numbers stay as text.** The mean is in the note over the chart and in a
+  new column of the table. Pointing at a column writes its day over the plot.
+
+Evidence: 64 unit tests and 4 parity tests in the crate, 7 new tests in the
+app, and pictures `usage-daily`, dark and light. The four other usage
+pictures were redrawn, because the chart's height changed.
+
+**Not checked.** The pointer readout has no test of its drawing, only of
+which column the pointer is over. No Sankey is drawn yet. A grapheme of
+several characters can be cut by a Sankey label, where the TypeScript
+keeps it whole.
+
+**One thing a reader may misread.** The made-up ledger starts on 16
+November, so the line starts low: six days of nothing are in its first mean.
+That is the mean per calendar day, as designed, and it is not flagged as
+partial.
