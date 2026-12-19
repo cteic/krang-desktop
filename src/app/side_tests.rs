@@ -87,6 +87,11 @@ fn rail_shows(app: &App, words: &str) -> bool {
     simulator(app.rail()).find(words).is_ok()
 }
 
+/// Whether the top bar of a wide window shows these words.
+fn bar_shows(app: &App, words: &str) -> bool {
+    simulator(app.top_bar()).find(words).is_ok()
+}
+
 /// The page whose icon the strip marks as on show.
 fn page_shown(app: &App) -> Option<Pinned> {
     let pages = app.strip_pages();
@@ -161,13 +166,14 @@ fn the_tab_on_show_is_listed_whatever_the_switch_says() {
     let _ = app.update(Message::Reopen(String::from("c-code")));
     let shown = app.active;
     assert_eq!(app.tab_side(&app.tabs[shown]), Some(Side::Code));
-    assert!(rail_shows(&app, "Draw the tide curve"));
+    app.width = 1280.0;
+    assert!(bar_shows(&app, "Draw the tide curve"));
     let _ = app.update(Message::Pinned(Pinned::Dashboard));
-    assert!(!rail_shows(&app, "Draw the tide curve"));
+    assert!(!bar_shows(&app, "Draw the tide curve"));
     // It is still open, and the other side lists it.
     assert!(app.pane_holding("c-code").is_some());
     let _ = app.update(Message::Side(Side::Code));
-    assert!(rail_shows(&app, "Draw the tide curve"));
+    assert!(bar_shows(&app, "Draw the tide curve"));
 }
 
 #[test]

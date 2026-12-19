@@ -13,7 +13,7 @@ use crate::shell::import::ARCHIVE;
 use crate::shell::layout::{Axis, EditorMode, PaneKind, PaneSpec, Tree};
 use crate::shell::projects as registry;
 use crate::shell::rail::Rail;
-use crate::style::{self, Icon, size, space};
+use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::{ProjectMessage, RECENT};
 use super::side::Side;
@@ -232,7 +232,8 @@ impl App {
             .font(style::ui_medium())
             .style(style::inherit)
             .wrapping(text::Wrapping::None);
-        button(
+        let here = self.place() == Some(path);
+        let project = button(
             row![
                 style::icon(icon),
                 container(name).width(Length::Fill).clip(true)
@@ -248,9 +249,31 @@ impl App {
         )
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::L]))
-        .style(style::outline_item(false))
-        .on_press(Message::Project(ProjectMessage::Open(path.to_string())))
+        .style(style::outline_item(here))
+        .on_press(Message::Project(ProjectMessage::Open(path.to_string())));
+        if !here {
+            return project.into();
+        }
+        // The project that is open has its documents under its name.
+        let documents = self.rail_row(Icon::Document, "Documents", None, false, Message::Documents);
+        column![
+            project,
+            container(documents).padding(Padding::default().left(measure::INDENT)),
+        ]
+        .spacing(space::XXS)
         .into()
+    }
+
+    /// Whether a list of this side has a row for the project that is open.
+    fn lists_place(&self, side: Side) -> bool {
+        let Some(place) = self.place() else {
+            return true;
+        };
+        let pinned = side == Side::Chat && self.listed.pinned.iter().any(|path| path == place);
+        let mut groups = self.listed.groups.iter();
+        pinned
+            || groups.any(|group| group.side == side && group.projects.iter().any(|p| p == place))
+            || self.ungrouped(side).contains(&place)
     }
 
     fn group<'a>(
@@ -272,7 +295,9 @@ impl App {
             };
             self.fold_end(says, state::most_urgent(states))
         });
-        let rows = projects.iter().filter(|_| open);
+        // The project that is open is listed under a closed heading too.
+        let place = self.place();
+        let rows = projects.iter().filter(|path| open || place == Some(**path));
         let rows = rows.map(|path| self.project_row(Icon::Folder, path, counts));
         Some(
             column![self.fold(key, name, end)]
@@ -292,6 +317,10 @@ impl App {
             }
         }
         let mut list = column![].spacing(space::S);
+        // A project open from the list of projects may be in no list here.
+        if let Some(place) = self.place().filter(|_| !self.lists_place(side)) {
+            list = list.push(self.project_row(Icon::Folder, place, &counts));
+        }
         if side == Side::Chat && !self.listed.pinned.is_empty() {
             let rows = self.listed.pinned.iter();
             let rows = rows.map(|path| self.project_row(Icon::Pin, path, &counts));

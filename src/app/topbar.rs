@@ -1,7 +1,9 @@
-//! The bar across the top: Home, a tab for each project, and at the right
-//! end search, with the settings in a narrow window. The window's own buttons sit at its start,
-//! so it is also what the window is moved by. The allowance in use is in
-//! the bar along the bottom: see `usage_bar.rs`.
+//! The bar across the top. In a wide window it has the name of the place
+//! that is open, that place's own tabs, and at the right end the list of
+//! projects and search. In a narrow window, which has no rail, it has Home,
+//! a tab for each project, search and the settings. The window's own
+//! buttons sit at its start, so it is also what the window is moved by.
+//! The allowance in use is in the bar along the bottom: see `usage_bar.rs`.
 
 use std::path::PathBuf;
 
@@ -392,9 +394,142 @@ impl App {
             .into()
     }
 
+    /// The tabs of the place that is open, by their place in the window.
+    /// At Home the switch filters them, and the tab on show is always
+    /// listed. The app's own pages are in the strip and are left out.
+    pub(super) fn place_tabs(&self) -> Vec<usize> {
+        let place = self.place();
+        (0..self.tabs.len())
+            .filter(|index| {
+                let tab = &self.tabs[*index];
+                tab.project.as_deref() == place
+                    && self.pinned_of(tab).is_none()
+                    && (*index == self.active || self.on_side(self.tab_side(tab)))
+            })
+            .collect()
+    }
+
+    /// The name of the place that is open. A project has the star that
+    /// keeps it listed, and the mark that closes it with all its tabs.
+    fn place_head(&self) -> Element<'_, Message> {
+        let name = |name: String| {
+            text(name)
+                .size(size::BODY)
+                .font(style::ui_strong())
+                .wrapping(text::Wrapping::None)
+        };
+        let Some(path) = self.place() else {
+            return container(name(String::from("Home"))).clip(true).into();
+        };
+        let small = |content: iced::widget::Text<'static>| {
+            button(
+                container(content)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(measure::CONTROL)
+            .height(measure::CONTROL)
+            .padding(space::NONE)
+        };
+        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
+        let star = small(style::icon(Icon::Star))
+            .style(style::star(favourite))
+            .on_press(Message::Project(ProjectMessage::Favourite(
+                path.to_string(),
+            )));
+        let says = match favourite {
+            true => "Stop keeping this project listed",
+            false => "Keep this project listed",
+        };
+        let close = small(style::close_mark())
+            .style(style::quiet)
+            .on_press(Message::Bar(BarMessage::Close(path.to_string())));
+        row![
+            container(name(registry::name_of(path)))
+                .width(Length::Fill)
+                .clip(true),
+            style::hint(star, says, None),
+            style::hint(close, "Close this project and its tabs", None),
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The bar of a wide window: the place's name over the rail, then the
+    /// place's own tabs. The rail is where another place is chosen.
+    fn place_bar(&self) -> Element<'_, Message> {
+        let control = |icon: Icon, message: Message| {
+            button(
+                container(style::icon(icon))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(measure::BAR_CONTROL)
+            .height(measure::BAR_CONTROL)
+            .padding(space::NONE)
+            .style(style::project_tab(false))
+            .on_press(message)
+        };
+        let lights = match cfg!(target_os = "macos") {
+            true => measure::TRAFFIC_LIGHTS,
+            false => space::L,
+        };
+        // The tabs start where the panes do.
+        let over_rail = measure::STRIP + self.prefs.rail + measure::RAIL_GRIP - lights - space::L;
+        let mut tabs = row![].spacing(space::XS).align_y(Alignment::Center);
+        for index in self.place_tabs() {
+            let tab = container(self.tab_button(index, &self.tabs[index]))
+                .padding(Padding::default().right(space::XS))
+                .style(style::place_tab(index == self.active));
+            tabs = tabs.push(tab);
+        }
+        let tabs = iced::widget::scrollable(tabs)
+            .direction(style::scroll_direction_across())
+            .style(style::scrollbar);
+        let end = row![
+            style::hint(
+                control(Icon::Folder, Message::Shortcut(Action::Projects)),
+                "Open a project",
+                Some("Cmd+Shift+O"),
+            ),
+            style::hint(
+                control(Icon::Search, Message::Shortcut(Action::Palette)),
+                "Search and commands",
+                Some("Cmd+K"),
+            ),
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center);
+        let bar = row![
+            container(self.place_head())
+                .width(over_rail.max(measure::BAR_CONTROL * 3.0))
+                .padding(Padding::default().right(space::M)),
+            tabs,
+            style::hint(
+                control(Icon::Add, Message::Shortcut(Action::NewChat)),
+                "New chat",
+                Some("Cmd+N"),
+            ),
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(Message::Bar(BarMessage::Move))
+                .on_double_click(Message::Bar(BarMessage::Zoom)),
+            end,
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center);
+        container(bar)
+            .height(measure::BAR)
+            .padding(Padding::from([space::NONE, space::L]).left(lights))
+            .into()
+    }
+
     /// The bar. Its empty part moves the window, and a double click on it
     /// zooms the window, as on any Mac title bar.
     pub(super) fn top_bar(&self) -> Element<'_, Message> {
+        if self.width >= measure::NARROW {
+            return self.place_bar();
+        }
         let shown = self.projects_shown();
         let width = tab_width(self.width, shown.len() + 1);
         let home = bar_button(
@@ -438,8 +573,12 @@ impl App {
                     .on_double_click(Message::Bar(BarMessage::Zoom)),
             );
         let open = |drawer| Message::Bar(BarMessage::Toggle(drawer));
-        // A wide window has the settings at the foot of the strip.
-        let settings = (self.width < measure::NARROW).then(|| {
+        let end = row![
+            style::hint(
+                control(Icon::Search, false, Message::Shortcut(Action::Palette)),
+                "Search and commands",
+                Some("Cmd+K"),
+            ),
             style::hint(
                 control(
                     Icon::Settings,
@@ -448,14 +587,8 @@ impl App {
                 ),
                 "Themes and settings",
                 Some("Cmd+,"),
-            )
-        });
-        let end = row![style::hint(
-            control(Icon::Search, false, Message::Shortcut(Action::Palette)),
-            "Search and commands",
-            Some("Cmd+K"),
-        )]
-        .extend(settings)
+            ),
+        ]
         .spacing(space::XS)
         .align_y(Alignment::Center);
         let lights = match cfg!(target_os = "macos") {

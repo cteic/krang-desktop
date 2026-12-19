@@ -1,7 +1,7 @@
 //! The Chat and Code switch at the top of the rail. It only filters what
-//! the rail lists at Home: nothing is closed or moved, and the tab on show
-//! is always listed. A project's rail is the side its group is on, and lists
-//! everything in the project.
+//! the rail and the top bar list at Home: nothing is closed or moved, and
+//! the tab on show is always listed. A project's rail is the side its group
+//! is on, and its top bar lists every tab in the project.
 
 use std::path::Path;
 

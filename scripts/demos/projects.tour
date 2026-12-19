@@ -11,7 +11,7 @@ click "tide-times"
 wait 1100
 click "demo-api"
 wait 500
-point @251,430
+point @291,430
 drag 90,0
 wait 500
 drag -110,0

@@ -336,6 +336,19 @@ pub fn tab_surface(selected: bool, held: Held) -> impl Fn(&Theme) -> container::
     }
 }
 
+/// What holds one of a place's tabs in the top bar. The tab on show is
+/// filled, as the open project's tab is in a narrow window.
+pub fn place_tab(shown: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        container::Style {
+            background: shown.then_some(Background::Color(tokens.line)),
+            border: border::rounded(radius::M),
+            ..container::Style::default()
+        }
+    }
+}
+
 /// A pane listed under its tab. The current one sits on paper.
 pub fn outline_item(current: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {

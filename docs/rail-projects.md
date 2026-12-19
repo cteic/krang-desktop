@@ -1,7 +1,12 @@
 # Projects in the rail
 
-At Home, the rail lists your projects under headings you name. A press on a
-project goes to its tab, or opens one.
+The rail lists your projects under headings you name, at Home and in a
+project. A press on a project goes to it: its tabs fill the top bar. A
+project with nothing open gets a new tab.
+
+The project that is open is marked, and has **Documents** under its name.
+It is listed even when its heading is closed. In a project the list is the
+side that project is on.
 
 | Part | Side of the switch | What it shows |
 | --- | --- | --- |
@@ -10,7 +15,9 @@ project goes to its tab, or opens one.
 | **Projects**, or **Other** | where each project belongs | Projects in no group: open ones, favourites and the 5 opened last |
 | **Archive** | Chat | Imported chats that belong to no project. It starts closed, lists the newest 20, and searches the rest |
 
-Open chats, files and earlier chats come under these.
+The panes of the tab on show come under these when it has several, as
+**This tab**. Then come the earlier chats of the place that is open. Open
+chats, files and terminals are tabs in the top bar.
 
 The app's own pages are not in this list. They are icons in the strip at
 the far left: see [guide.md](guide.md).
@@ -82,7 +89,7 @@ held before keep their own mark.
 | On Chat, a folder with no repository | A chat, with the folder's notes and the calendar beside it |
 
 Change the panes as you like. Each project keeps its own while its tab is
-open, and after a restart. Closing the tab from the top bar drops them.
+open, and after a restart. Closing the project from the top bar drops them.
 
 The rules are in `src/shell/rail.rs`, and the drawing in
 `src/app/groups.rs`. Pictures: `rail-groups`, `rail-groups-code` and

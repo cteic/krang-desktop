@@ -326,7 +326,7 @@ pub struct App {
     notices: u64,
     /// What the last import of past chats did, and whether one is going.
     import_said: Option<String>,
-    /// The projects Home's rail lists, and the folders held to this Mac.
+    /// The projects the rail lists, and the folders held to this Mac.
     listed: crate::shell::rail::Rail,
     importing: bool,
     /// The work timer, and the break it may be on.
@@ -2918,7 +2918,7 @@ impl App {
             Action::NextPane => return self.cycle_pane(1),
             Action::PreviousPane => return self.cycle_pane(-1),
             Action::NextTab | Action::PreviousTab => {
-                // Within the place that is open: the tabs the rail lists.
+                // Within the place that is open.
                 let here: Vec<usize> = (0..self.tabs.len())
                     .filter(|index| self.tabs[*index].project == self.tab().project)
                     .collect();
@@ -4170,7 +4170,7 @@ impl App {
         style::clip_end(&self.tab_name(tab), measure::TAB_TITLE_CHARS)
     }
 
-    /// The panes of the shown tab, listed under it in the rail.
+    /// The panes of the shown tab, listed in the rail.
     fn outline(&self) -> Element<'_, Message> {
         let tab = self.tab();
         let mut items = column![].spacing(space::XXS);
@@ -4240,14 +4240,9 @@ impl App {
             .into()
     }
 
-    fn tab_button(&self, index: usize, tab: &Tab, fill: bool) -> Element<'_, Message> {
+    fn tab_button(&self, index: usize, tab: &Tab) -> Element<'_, Message> {
         let selected = index == self.active;
-        // In the rail the row's width cuts a long name, not a count of letters.
-        let name = match fill {
-            true => self.tab_name(tab),
-            false => self.tab_label(tab),
-        };
-        let label = text(name)
+        let label = text(self.tab_label(tab))
             .size(size::BODY)
             .font(style::ui_medium())
             .style(style::inherit)
@@ -4265,11 +4260,7 @@ impl App {
                 .style(style::input)
                 .on_input(Message::RenameDraft)
                 .on_submit(Message::RenameDone)
-                .width(if fill {
-                    Length::Fill
-                } else {
-                    Length::Fixed(measure::TAB_NAME)
-                })
+                .width(measure::TAB_NAME)
                 .into(),
             None => {
                 let state = if self.tab_drag == Some(index) {
@@ -4282,8 +4273,6 @@ impl App {
                 mouse_area(
                     container(label)
                         .padding(Padding::from([space::S, space::L]))
-                        .width(if fill { Length::Fill } else { Length::Shrink })
-                        .clip(fill)
                         .style(style::tab_surface(selected, state)),
                 )
                 .on_press(Message::TabPressed(index))
@@ -4307,12 +4296,6 @@ impl App {
                 .padding(Padding::from([space::NONE, space::S]))
                 .into()
         });
-        // The close mark shows on the row the pointer is on and the one that
-        // is open. Its place is kept, so nothing moves under the pointer.
-        let close: Element<'_, Message> = match !fill || selected || self.tab_hover == Some(index) {
-            true => close.into(),
-            false => Space::new().width(measure::CONTROL).into(),
-        };
         mouse_area(
             row![select]
                 .extend(busy)
@@ -4405,7 +4388,7 @@ impl App {
             if tab.project != self.tab().project {
                 continue;
             }
-            tabs = tabs.push(self.tab_button(index, tab, false));
+            tabs = tabs.push(self.tab_button(index, tab));
         }
         row![
             scrollable(tabs)

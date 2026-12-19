@@ -238,3 +238,136 @@ fn preview_on_both_opens_one_pane_for_each_platform_or_says_which_is_missing() {
     let (_, said) = bench.app.notice.clone().unwrap();
     assert!(said.starts_with("Android is left out"), "{said}");
 }
+
+/// Whether the top bar, or the rail, shows these words.
+fn bar_shows(app: &App, words: &str) -> bool {
+    iced_test::simulator(app.top_bar()).find(words).is_ok()
+}
+
+fn rail_shows(app: &App, words: &str) -> bool {
+    iced_test::simulator(app.rail()).find(words).is_ok()
+}
+
+impl Bench {
+    /// Names the tab on show, so a test can look for it.
+    fn name_tab(&mut self, name: &str) {
+        let tab = self.app.tab_mut();
+        (tab.title, tab.named) = (name.to_string(), true);
+    }
+
+    /// Presses these words in the whole window.
+    fn press(&mut self, words: &str) {
+        let mut ui = iced_test::simulator(self.app.view());
+        assert!(
+            ui.click(words).is_ok(),
+            "the window does not show {words:?}"
+        );
+        for message in ui.into_messages().collect::<Vec<Message>>() {
+            self.send(message);
+        }
+    }
+
+    /// Two named tabs in demo-api, one in tide-times and one at Home, in a
+    /// wide window.
+    fn with_tabs(name: &str) -> Self {
+        let mut bench = Self::new(name);
+        bench.app.width = 1280.0;
+        bench.open("demo-api");
+        bench.name_tab("Blank dates");
+        bench.send(Message::Shortcut(Action::NewChat));
+        bench.name_tab("Export pages");
+        bench.open("tide-times");
+        bench.name_tab("Tide curve");
+        bench.send(Message::Bar(BarMessage::Home));
+        bench.send(Message::Shortcut(Action::NewChat));
+        bench.name_tab("Weekend plan");
+        bench
+    }
+}
+
+#[test]
+fn the_top_bar_names_the_place_and_lists_only_its_tabs() {
+    let mut bench = Bench::with_tabs("bar");
+    assert!(bar_shows(&bench.app, "Home") && bar_shows(&bench.app, "Weekend plan"));
+    for words in ["Blank dates", "Export pages", "Tide curve"] {
+        assert!(!bar_shows(&bench.app, words), "Home's bar lists {words:?}");
+    }
+    // A page is in the strip, not among the tabs.
+    bench.send(Message::Pinned(Pinned::Dashboard));
+    assert!(bar_shows(&bench.app, "Weekend plan"));
+    assert!(!bar_shows(&bench.app, "Dashboard"));
+
+    bench.open("demo-api");
+    for words in ["demo-api", "Blank dates", "Export pages"] {
+        assert!(bar_shows(&bench.app, words), "the bar has no {words:?}");
+    }
+    for words in ["Home", "tide-times", "Tide curve", "Weekend plan"] {
+        assert!(!bar_shows(&bench.app, words), "the bar lists {words:?}");
+    }
+    // The tabs are no longer rows of the rail.
+    assert!(!rail_shows(&bench.app, "Blank dates"));
+}
+
+#[test]
+fn a_press_on_a_tab_in_the_bar_shows_it() {
+    let mut bench = Bench::with_tabs("tab-press");
+    bench.open("demo-api");
+    let second = bench.app.active;
+    bench.press("Blank dates");
+    assert_ne!(bench.app.active, second);
+    assert_eq!(bench.app.tab().title, "Blank dates");
+    assert_eq!(bench.place().as_deref(), Some("demo-api"));
+}
+
+#[test]
+fn the_rail_is_where_another_place_is_chosen() {
+    let mut bench = Bench::with_tabs("rail-places");
+    bench.open("demo-api");
+    // Both projects are rows of the rail, in a project as at Home.
+    assert!(rail_shows(&bench.app, "demo-api") && rail_shows(&bench.app, "tide-times"));
+    // The open one has its documents under it.
+    assert!(rail_shows(&bench.app, "Documents"));
+    bench.press("tide-times");
+    assert_eq!(bench.place().as_deref(), Some("tide-times"));
+    assert!(bar_shows(&bench.app, "Tide curve") && !bar_shows(&bench.app, "Blank dates"));
+    // Home has no project open, so no documents row. Its Code side lists
+    // the same projects.
+    bench.send(Message::Bar(BarMessage::Home));
+    bench.send(Message::Side(super::side::Side::Code));
+    assert!(rail_shows(&bench.app, "demo-api") && !rail_shows(&bench.app, "Documents"));
+}
+
+#[test]
+fn the_rail_lists_the_panes_of_a_tab_that_has_several() {
+    let mut bench = Bench::with_tabs("panes");
+    bench.open("demo-api");
+    assert!(!rail_shows(&bench.app, "This tab"));
+    bench.send(Message::Shortcut(Action::SplitRight));
+    assert!(rail_shows(&bench.app, "This tab"));
+    assert!(rail_shows(&bench.app, "Terminal"));
+}
+
+#[test]
+fn the_keys_and_a_narrow_window_are_as_they_were() {
+    let mut bench = Bench::with_tabs("keys");
+    // Cmd+1 is Home and Cmd+2 the first project, as before.
+    bench.send(Message::Shortcut(Action::GoToTab(1)));
+    let first = bench.app.projects_shown()[0].clone();
+    assert_eq!(bench.app.place(), Some(first.as_str()));
+    bench.send(Message::Shortcut(Action::GoToTab(0)));
+    assert_eq!(bench.place(), None);
+    // Cmd+Shift+] steps through the tabs of the place.
+    bench.open("demo-api");
+    let from = bench.app.active;
+    bench.send(Message::Shortcut(Action::NextTab));
+    assert_ne!(bench.app.active, from);
+    assert_eq!(bench.place().as_deref(), Some("demo-api"));
+    // A narrow window has no rail, so its top bar still lists the places.
+    bench.app.width = 820.0;
+    for words in ["Home", "demo-api", "tide-times"] {
+        assert!(
+            bar_shows(&bench.app, words),
+            "a narrow bar has no {words:?}"
+        );
+    }
+}

@@ -16,7 +16,8 @@ type git status
 wait 300
 key enter
 wait 4200
-click "Home"
+# Home, by its key: a wide window has no Home tab.
+key cmd+1
 wait 2200
 key cmd+j
 wait 1800

@@ -13,8 +13,9 @@ in `ie.cteic.krang-desktop`. Every command here runs from the repo root.
 
 ## How it looks
 
-The bar across the top has **Home** and a tab for each open project. The rail
-on the left lists what belongs to the one you are in. Each pane
+The bar across the top names the place you are in, Home or a project, and
+has that place's own tabs. The rail on the left lists your projects, and is
+where you go to another one. Each pane
 is a rounded surface. The focused pane is brighter. Beside other panes its
 status line is also filled with the accent colour. A pane that is alone has a
 plain line.
@@ -33,13 +34,26 @@ while running. Dark is used when the system does not say.
 
 | Part | What it does |
 | ---- | ------------ |
-| **Home** | Your dashboard, usage, worklog and reviews, and the chats that belong to no project |
-| A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
-| **+** | Opens a project |
+| The name at the left | The place that is open: **Home**, or a project's name |
+| The star beside a project's name | Keeps the project in the rail's list, and in the order of the Cmd+number keys |
+| The × beside a project's name | Closes the project and all its tabs |
+| The tabs | The chats, files and terminals open in this place. The one on show is filled. A dot says a chat in another tab has something to report |
+| **+** after the tabs | A new chat here, as Cmd+N |
+| The folder | Opens a project, as Cmd+Shift+O |
 | The magnifier | Commands and panes, as Cmd+K |
 | The cog, in a narrow window | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma. A wide window has it at the foot of the strip |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
+
+- Press a tab to show it. Double-click its name to rename it. Drag it along
+  the bar to reorder it. Its × closes it.
+- At Home the tabs are the chats and terminals that belong to no project,
+  filtered by the Chat and Code switch. The app's own pages are not tabs:
+  they are in the strip of icons.
+- To go to another place, press a project in the rail. To go Home, press
+  the dashboard's icon in the strip, or Cmd+1.
+- A window under 900 points wide has no rail. Its top bar keeps **Home**
+  and a tab for each open project, with the place's tabs on a row below.
 
 ### The bar along the bottom
 
@@ -73,8 +87,10 @@ The **Chat** and **Code** switch at the top of the rail shows one half of
 Home: chats with no folder, or chats and terminals in a folder. It only
 filters the rail. See [chat-code.md](chat-code.md).
 
-Home's rail lists your projects under headings you name in `settings.toml`.
-See [rail-projects.md](rail-projects.md).
+The rail lists your projects under headings you name in `settings.toml`,
+at Home and in a project alike. The project that is open is marked, with
+**Documents** under its name. A tab with several panes has them listed
+under **This tab**. See [rail-projects.md](rail-projects.md).
 
 ### The strip of icons
 
@@ -470,22 +486,23 @@ app was started in.
 
 ## Projects
 
-A project is a folder you work in. Each open project has a tab in the top
-bar.
+A project is a folder you work in. The rail lists your projects, and the
+top bar has the tabs of the one that is open.
 
 | To | Do this |
 | -- | ------- |
-| Open a project | Press Cmd+Shift+O, or **+** in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
-| Go to a project | Click its tab, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
-| Keep a project's tab | Click the star beside its name in the rail. Favourites come first, by name. |
-| Close a project | Click the × on its tab. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
+| Open a project | Press Cmd+Shift+O, or the folder in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click it in the rail, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
+| Keep a project listed | Click the star beside its name in the top bar. Favourites come first, by name. |
+| Close a project | Click the × beside its name in the top bar. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
 
 - The list offers the projects you have opened, then every git repository
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- The top bar shows every project with something open in it, and every
-  favourite.
+- Cmd+2 to Cmd+9 count the projects with something open in them and the
+  favourites, favourites first. A narrow window shows them in that order
+  in its top bar. A wide window does not show the order.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.
@@ -607,7 +624,7 @@ Cmd is the Super key on Linux.
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
 | Cmd+] and Cmd+[          | Next and previous pane                         |
-| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the project        |
+| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the place, as the top bar lists them |
 | Cmd+1, Cmd+2 to Cmd+9    | Go to Home, go to a project                    |
 | Cmd+,                    | Themes and settings                            |
 | Cmd+W, Cmd+Shift+W       | Close the pane, close the tab                  |
