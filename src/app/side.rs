@@ -118,6 +118,13 @@ impl App {
         }
     }
 
+    /// A page of one side takes the switch with it.
+    pub(super) fn follow_side(&mut self, pinned: Pinned) {
+        if let Some(side) = pinned_side(pinned).filter(|side| *side != self.prefs.side) {
+            self.choose(move |prefs| prefs.side = side);
+        }
+    }
+
     /// The key and the palette: to the side not shown.
     pub(super) fn toggle_side(&mut self) -> Task<Message> {
         self.switch_side(other(self.side()))

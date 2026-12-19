@@ -35,8 +35,13 @@ is Chat. A web pane alone is on both.
 
 ## What stays in sight
 
-- **The tab on show is always listed.** Example: on Chat, go to Reviews from
-  the palette. Its row stays in the rail until you leave it.
+- **A page takes the switch to its side.** Example: on Chat, go to Reviews
+  from the palette. The switch moves to Code, where Reviews is listed. The
+  switch is yours after that: choose Chat while Reviews is on show and it
+  stays on Chat, through a restart too. Usage and Graph are on both sides
+  and leave it alone.
+- **The tab on show is always listed.** Example: on Chat, open a chat that
+  works in a folder. Its row stays in the rail until you leave it.
 - **An open tab of the other side stays open.** Switch, and it is listed
   there.
 - **A project's rail lists everything in it**, and shows the side its group

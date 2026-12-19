@@ -164,7 +164,7 @@ pub struct ReviewsPane {
     screens: u64,
     /// Whether the last review was read side by side. The next one opens
     /// the same way.
-    pub(super) split: bool,
+    pub(super) split: Option<bool>,
     /// How far each review that was begun is read.
     marks: std::collections::HashMap<Subject, Progress>,
     /// Where reviews are kept between runs. None keeps nothing.

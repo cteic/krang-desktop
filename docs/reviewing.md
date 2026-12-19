@@ -33,7 +33,7 @@ The last line of the screen shows them.
 | `N` `P` | Next and previous review that is not read |
 | `o` or Enter | Open the fold you are on, or a folded file |
 | `s` | Only what is new since you viewed each file |
-| `d` | Side by side at any width. In a narrow pane each side wraps sooner. The next review opens the same way |
+| `d` | Side by side, or one column. A diff opens side by side where each side fits 50 characters, and as one column where it does not. Hiding the files with `f` makes room. Once you press `d`, your choice holds at any width, and the next review opens the same way. In a narrow pane each side wraps sooner |
 | `f` | Show or hide the files. In a narrow pane it is the list or the diff |
 | `i` | What the change is about, and what is known before a merge |
 | `c` | A note on this line, or edit the note you are on |

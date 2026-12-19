@@ -118,7 +118,7 @@ read="KRANG_SELFTEST_SHOW=read-41"
 scene review-about - 4 KRANG_SELFTEST_PROMPTS=' ' $read $reviews
 scene review-about-branch - 4 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=read-branch $reviews
 scene review-diff - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]n" $reviews
-scene review-split - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]dn" KRANG_WINDOW_SIZE=1680x900 $reviews
+scene review-split - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]n" KRANG_WINDOW_SIZE=1680x900 $reviews
 scene review-narrow - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]f" KRANG_WINDOW_SIZE=820x700 $reviews
 scene review-since - 4 KRANG_SELFTEST_PROMPTS=' ' "${read}S]s" $reviews
 scene review-note - 4 KRANG_SELFTEST_PROMPTS=' ' "$read]]]nncTnc" $reviews
