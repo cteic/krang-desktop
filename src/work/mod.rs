@@ -1,8 +1,9 @@
 //! Krang Work, the issue tracker, as this app reads it. The app asks the
 //! `krang` command for the issues as JSON and never opens the store's
 //! files. Approving an issue and accepting its result stay with the owner,
-//! in `krang issue approve` and `krang issue review`. The one thing the app
-//! writes is the status of an issue the owner ticks off, see [`write`].
+//! in `krang issue approve` and `krang issue review`. The app writes two
+//! things: the status of an issue the owner ticks off, see [`write`], and
+//! a new issue for a review note posted as a follow-up, see [`add`].
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,10 +12,13 @@ use serde::Deserialize;
 
 use crate::chat::Agent;
 
+pub mod add;
+pub mod around;
 pub mod briefing;
 pub mod checkin;
 pub mod estimate;
 pub mod fit;
+pub mod nodes;
 pub mod plan;
 pub mod queue;
 pub mod triage;

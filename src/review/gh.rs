@@ -32,7 +32,7 @@ pub const QUERY: &str = "query($owner: String!, $name: String!, $after: String) 
         number title body url isDraft baseRefName headRefName additions deletions
         author { login } headRefOid baseRefOid changedFiles
         mergeable mergeStateStatus reviewDecision updatedAt
-        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { nodes {
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { totalCount nodes {
           __typename
           ... on CheckRun { name status conclusion }
           ... on StatusContext { context state }

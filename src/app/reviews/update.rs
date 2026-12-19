@@ -57,9 +57,14 @@ impl ReviewsPane {
         match message {
             ReviewsMessage::Refresh => {
                 self.loading = true;
-                return read_local(id, folders);
+                let outcomes = match self.board.shown {
+                    true => self.feedback(id, super::feedback::FeedbackMessage::Refresh),
+                    false => Task::none(),
+                };
+                return Task::batch([read_local(id, folders), outcomes]);
             }
             ReviewsMessage::Local(read) => {
+                let open = self.branch().map(|(_, branch)| branch.clone());
                 let before = std::mem::take(&mut self.projects);
                 let pulls_of = |folder: &str| {
                     before
@@ -81,7 +86,8 @@ impl ReviewsPane {
                     .projects
                     .iter()
                     .filter_map(|project| Some((project.folder.clone(), project.repo()?.clone())));
-                return read_github(id, repos.collect());
+                let pulls = read_github(id, repos.collect());
+                return Task::batch([pulls, self.reread(id, open)]);
             }
             ReviewsMessage::Github(read) => {
                 self.loading = false;
@@ -96,7 +102,11 @@ impl ReviewsPane {
                     }
                 }
             }
-            ReviewsMessage::Filter(filter) => self.filter = filter,
+            ReviewsMessage::Filter(filter) => {
+                self.filter = filter;
+                self.board.shown = false;
+            }
+            ReviewsMessage::Feedback(message) => return self.feedback(id, message),
             ReviewsMessage::Select(selected) => {
                 let open = self.selected.as_ref() == Some(&selected);
                 self.selected = (!open).then_some(selected);
@@ -198,6 +208,10 @@ impl ReviewsPane {
                 self.marks.extend(begun);
             }
             ReviewsMessage::Screen(serial, message) => return self.pass_on(id, serial, message),
+            ReviewsMessage::Begin(step) => return self.begin(id, step),
+            ReviewsMessage::Ship(serial, message) => {
+                return self.ship(id, serial, message, folders);
+            }
             // The window does these, see `App::reviews`.
             ReviewsMessage::Open(_)
             | ReviewsMessage::Copy(_)
@@ -209,7 +223,7 @@ impl ReviewsPane {
 
     /// Opens a row's diff over the queue. The row is the open one when the
     /// person comes back.
-    fn read_row(&mut self, id: u64, row: Selected) -> Task<Message> {
+    pub(super) fn read_row(&mut self, id: u64, row: Selected) -> Task<Message> {
         let Some(target) = self.target(&row) else {
             return Task::none();
         };

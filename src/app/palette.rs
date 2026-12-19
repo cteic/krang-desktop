@@ -46,15 +46,21 @@ pub enum Command {
     PreviewBoth,
     /// Set the rail's switch.
     Side(super::side::Side),
+    /// The worktrees of the project on show.
+    Worktrees,
 }
 
-pub const COMMANDS: [(Command, &str); 57] = [
+pub const COMMANDS: [(Command, &str); 59] = [
     (Command::NewChat, "New chat"),
     (Command::SearchChats, "Search chats"),
     (Command::OpenProject, "Open a project"),
     (Command::OpenDocument, "Open a document of the project"),
     (Command::Show(Pinned::Dashboard), "Go to the dashboard"),
     (Command::Show(Pinned::Usage), "Go to usage"),
+    (
+        Command::Show(Pinned::Graph),
+        "Go to the graph: questions, claims and evidence",
+    ),
     (Command::Show(Pinned::Calendar), "Go to the calendar"),
     (Command::Show(Pinned::Worklog), "Go to the worklog"),
     (Command::Show(Pinned::Reviews), "Go to reviews"),
@@ -73,6 +79,10 @@ pub const COMMANDS: [(Command, &str); 57] = [
     (
         Command::Side(super::side::Side::Code),
         "Switch to Code: chats and terminals in a folder",
+    ),
+    (
+        Command::Worktrees,
+        "Show the project's worktrees: size, unsaved work, remove",
     ),
     (Command::Settings, "Open the settings"),
     (

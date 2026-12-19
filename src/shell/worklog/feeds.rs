@@ -20,6 +20,7 @@ use std::process::{Command, Stdio};
 
 use super::ics::{self, Feed};
 use super::links;
+use super::looks::{self, Hue, Look};
 use super::zone::Zone;
 use crate::shell::store;
 
@@ -82,6 +83,10 @@ pub struct Calendar {
     pub name: String,
     /// Added in the app, where it can be removed again.
     pub added: bool,
+    /// The colour and whether it is shown, as `settings.toml` gives them.
+    /// What is chosen in the app wins: see [`looks`].
+    pub colour: Option<Hue>,
+    pub shown: Option<bool>,
     link: Secret,
 }
 
@@ -99,6 +104,8 @@ impl Calendar {
         Ok(Self {
             name: name.to_string(),
             added: true,
+            colour: None,
+            shown: None,
             link,
         })
     }
@@ -149,9 +156,24 @@ pub fn configured(text: &str) -> Result<Vec<Calendar>, String> {
         {
             return Err(format!("{place} uses the name {name} a second time"));
         }
+        let colour = match entry.get("colour") {
+            None => None,
+            Some(colour) => Some(colour.as_str().and_then(Hue::named).ok_or(format!(
+                "{place} ({name}) has a colour that is not one of {}",
+                Hue::every_name()
+            ))?),
+        };
+        let shown = match entry.get("shown") {
+            None => None,
+            Some(shown) => Some(shown.as_bool().ok_or(format!(
+                "{place} ({name}) has a shown that is not true or false"
+            ))?),
+        };
         calendars.push(Calendar {
             name: name.to_string(),
             added: false,
+            colour,
+            shown,
             link,
         });
     }
@@ -249,6 +271,8 @@ pub struct Gaps {
 #[derive(Debug, Clone, Default)]
 pub struct Loaded {
     pub calendars: Vec<Calendar>,
+    /// How each calendar is drawn, in the same order.
+    pub looks: Vec<Look>,
     /// Why a file that names calendars was not used, when it was not.
     pub refused: Option<String>,
     /// The last good copy of each calendar.
@@ -260,6 +284,7 @@ pub struct Loaded {
 /// takes a while, so call it off the window's thread.
 pub fn open(dir: &Path, zone: &Zone) -> Loaded {
     let (calendars, refused) = load(dir);
+    let looks = looks::resolve(dir, &calendars);
     let feeds: Vec<Cached> = calendars
         .iter()
         .map(|calendar| cached(dir, calendar))
@@ -272,6 +297,7 @@ pub fn open(dir: &Path, zone: &Zone) -> Loaded {
     };
     Loaded {
         calendars,
+        looks,
         refused,
         feeds,
         gaps,
@@ -409,6 +435,31 @@ mod tests {
             configured("[agents]\nclaude = \"claude\"\n"),
             Ok(Vec::new())
         );
+    }
+
+    #[test]
+    fn a_calendar_in_the_settings_may_give_its_colour_and_whether_it_is_shown() {
+        let text = format!(
+            "[[calendars]]\nname = \"Work\"\nurl = \"{LINK}\"\ncolour = \"Teal\"\nshown = false\n\
+[[calendars]]\nname = \"Home\"\nurl = \"{LINK}\"\n"
+        );
+        let calendars = configured(&text).unwrap();
+        assert_eq!(
+            (calendars[0].colour, calendars[0].shown),
+            (Some(Hue::Teal), Some(false))
+        );
+        assert_eq!((calendars[1].colour, calendars[1].shown), (None, None));
+        for (wrong, why) in [
+            (
+                "colour = \"green\"",
+                "has a colour that is not one of blue, orange, violet, yellow, teal, pink, brown, grey",
+            ),
+            ("shown = \"no\"", "has a shown that is not true or false"),
+        ] {
+            let text = format!("[[calendars]]\nname = \"Work\"\nurl = \"{LINK}\"\n{wrong}\n");
+            let refused = configured(&text).unwrap_err();
+            assert_eq!(refused, format!("[[calendars]] entry 1 (Work) {why}"));
+        }
     }
 
     #[test]

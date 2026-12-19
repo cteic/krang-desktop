@@ -1,10 +1,9 @@
-//! What a change is about: what its author wrote, what GitHub says about
-//! it, the lines worth a second look, and the next step.
+//! What a change is about: the next step, what is known before a merge,
+//! the lines worth a second look, and what its author wrote.
 
 use iced::widget::{Column, button, column, container, markdown, row, scrollable, text};
 use iced::{Element, Length, Padding};
 
-use crate::review::rules::{self, Ci};
 use crate::style::diff::PAGE;
 use crate::style::{self, Mode, size, space};
 
@@ -44,37 +43,6 @@ impl Screen {
             .align_y(iced::Center)
             .into(),
         }
-    }
-
-    fn github<'a>(&'a self, mut body: Column<'a, Message>) -> Column<'a, Message> {
-        let Work::Pull(pull) = &self.target.change else {
-            return body;
-        };
-        body = body.push(title("On GitHub"));
-        body = body.push(match rules::ci(pull) {
-            Ci::None => label("No check has reported."),
-            Ci::Passed => label("Every check passed."),
-            Ci::Pending => label("Checks are running.").style(style::wait),
-            Ci::Failed(names) => {
-                label(format!("Failed checks: {}", names.join(", "))).style(style::bad)
-            }
-        });
-        if pull.conflicting {
-            body = body.push(label("It conflicts with its base.").style(style::bad));
-        }
-        let open = rules::open_threads(pull);
-        if open.is_empty() {
-            body = body.push(label("No open thread."));
-        }
-        for thread in open {
-            let line = thread
-                .line
-                .map_or_else(String::new, |line| format!(":{line}"));
-            let who = rules::author(thread);
-            let words = thread.excerpt.join(" / ");
-            body = body.push(label(format!("{who} on {}{line}: {words}", thread.path)));
-        }
-        body
     }
 
     fn checks<'a>(&'a self, id: u64, mut body: Column<'a, Message>) -> Column<'a, Message> {
@@ -126,6 +94,17 @@ impl Screen {
         ]
         .spacing(space::M)
         .max_width(PAGE);
+        let from = match (&self.target.change, &self.target.read) {
+            (Work::Pull(_), Some(at)) => format!("What GitHub says was read at {at}. "),
+            _ => String::new(),
+        };
+        body = body
+            .push(title("What is known before a merge"))
+            .push(quiet(format!(
+                "{from}Press a line to open where it came from.",
+            )));
+        body = self.known(id, body);
+        body = self.checks(id, body);
         if let Work::Pull(pull) = &self.target.change {
             body = body.push(title("What its author wrote"));
             body = match self.words.is_empty() {
@@ -146,8 +125,6 @@ impl Screen {
             let write = self.press(id, "Write a review", Act::Review);
             body = body.push(row![write, open].spacing(space::M));
         }
-        body = self.checks(id, body);
-        body = self.github(body);
         scrollable(container(body).padding(space::XL))
             .direction(style::scroll_direction())
             .style(style::scrollbar)

@@ -13,14 +13,14 @@ use crate::review::diff::{parse, tests::TWO_HUNKS};
 use crate::review::tests::pulls;
 use crate::style::{self, Mode};
 
-const PANE: u64 = 9;
+pub const PANE: u64 = 9;
 
-fn bounds(width: f32) -> Rectangle {
+pub fn bounds(width: f32) -> Rectangle {
     Rectangle::new(iced::Point::ORIGIN, iced::Size::new(width, 600.0))
 }
 
 /// A second file and a lock file after the first.
-fn diff() -> String {
+pub fn diff() -> String {
     let second = "diff --git a/tests/rows.rs b/tests/rows.rs\n--- a/tests/rows.rs\n+++ \
                   b/tests/rows.rs\n@@ -1 +1,2 @@\n #[test]\n+#[ignore]\n";
     let lock = "diff --git a/Cargo.lock b/Cargo.lock\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-a\n+b\n";
@@ -35,7 +35,7 @@ pub fn reading(printed: &str, head: &str) -> ScreenMessage {
     })))
 }
 
-fn target() -> Target {
+pub fn target() -> Target {
     let pull = pulls().remove(0);
     Target {
         subject: Subject::Pull("cteic/demo-api".into(), pull.number),
@@ -47,11 +47,12 @@ fn target() -> Target {
         change: Work::Pull(Box::new(pull)),
         viewer: "demo-owner".into(),
         place: Some((1, 2)),
+        read: Some("09:00".into()),
         worktree: None,
     }
 }
 
-fn screen(state: Option<PathBuf>, printed: &str) -> Screen {
+pub fn screen(state: Option<PathBuf>, printed: &str) -> Screen {
     let mut screen = Screen::new(1, target(), state);
     let _ = screen.update(PANE, ScreenMessage::Bounds(bounds(900.0)));
     let _ = screen.update(PANE, reading(printed, "aaaa"));
@@ -62,7 +63,7 @@ fn press(screen: &mut Screen, act: Act) -> Then {
     screen.update(PANE, ScreenMessage::Act(act)).1
 }
 
-fn shows(screen: &Screen, words: &str) -> bool {
+pub fn shows(screen: &Screen, words: &str) -> bool {
     let view = screen.view(PANE, &[Agent::Claude], Mode::Dark);
     simulator(view).find(words).is_ok()
 }
@@ -222,6 +223,7 @@ fn notes_are_kept_until_they_are_posted_for_certain() {
         line,
         on: on.into(),
         text: "Why?".into(),
+        label: Default::default(),
     };
     let notes = vec![note(11, "let b = 2;"), note(90, "a line that is gone")];
     screen.record.notes = notes;
@@ -292,4 +294,124 @@ fn scrolling_a_long_diff_draws_only_what_is_in_view() {
     }
     let shown = sheet::window(&screen.page.rows, 130.0, 30.0).len();
     assert!(shown < 60, "{shown} rows are built");
+}
+
+#[test]
+fn a_note_takes_a_kind_and_a_label_in_two_presses_or_none() {
+    let mut screen = screen(None, &diff());
+    press(&mut screen, Act::File(1));
+    press(&mut screen, Act::Change(1));
+    press(&mut screen, Act::Note);
+    assert!(shows(&screen, "Fix now") && shows(&screen, "Test gap"));
+    assert!(shows(&screen, "Posted as a comment."));
+    let talk = |screen: &mut Screen, message| {
+        let _ = screen.update(PANE, ScreenMessage::Talk(message));
+    };
+    use crate::review::feedback::{Category, Kind, Label, Severity};
+    talk(&mut screen, TalkMessage::Kind(Kind::FollowUp));
+    assert!(shows(
+        &screen,
+        "Posted as a comment. Once it is posted, an issue is made in Krang Work."
+    ));
+    talk(&mut screen, TalkMessage::Category(Category::Style));
+    // A press on the one that is set takes it off, and another replaces it.
+    talk(&mut screen, TalkMessage::Category(Category::Style));
+    talk(&mut screen, TalkMessage::Category(Category::Bug));
+    talk(&mut screen, TalkMessage::Severity(Severity::High));
+    if let Dock::Note(_, content, _) = &mut screen.dock {
+        *content = iced::widget::text_editor::Content::with_text("Why?");
+    }
+    talk(&mut screen, TalkMessage::Keep);
+    let kept = screen.record.notes.first().map(|note| note.label);
+    let wanted = Label {
+        kind: Kind::FollowUp,
+        category: Some(Category::Bug),
+        severity: Some(Severity::High),
+    };
+    assert_eq!(kept, Some(wanted));
+    assert!(shows(&screen, "Your note · Follow-up · Bug, high"));
+}
+
+#[test]
+fn only_a_posted_note_is_kept_as_feedback_and_a_failed_issue_keeps_the_post() {
+    use crate::review::feedback::{self, Category, Kind, Label};
+    let dir = std::env::temp_dir().join(format!("krang-screen-feedback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut screen = screen(Some(dir.clone()), &diff());
+    let note = |line, on: &str, kind| crate::review::marks::Note {
+        path: "src/rows.rs".into(),
+        old: false,
+        line,
+        on: on.into(),
+        text: format!("Note on {line}"),
+        label: Label {
+            kind,
+            category: Some(Category::Bug),
+            severity: None,
+        },
+    };
+    screen.record.notes = vec![
+        note(11, "let b = 2;", Kind::FollowUp),
+        note(12, "let c = 3;", Kind::FixNow),
+        note(90, "a line that is gone", Kind::FollowUp),
+    ];
+    // A note that is only kept here is a draft.
+    screen.save();
+    assert_eq!(feedback::load(&dir), []);
+    let sent = |screen: &mut Screen, sent| {
+        screen.posting = Some(Posting {
+            stage: posting::Stage::Posting,
+            ..Posting::default()
+        });
+        let sent = PostMessage::Sent(Arc::new(sent));
+        let _ = screen.update(PANE, ScreenMessage::Post(sent));
+    };
+    let refused = crate::review::post::Failed::Not("Unprocessable Entity".into());
+    sent(&mut screen, Err(refused));
+    assert_eq!(feedback::load(&dir), []);
+    sent(
+        &mut screen,
+        Ok("https://github.com/cteic/demo-api/pull/41#pullrequestreview-1".into()),
+    );
+    let kept = feedback::load(&dir);
+    let lines: Vec<(u32, Kind)> = kept.iter().map(|it| (it.start, it.label.kind)).collect();
+    assert_eq!(lines, [(11, Kind::FollowUp), (12, Kind::FixNow)]);
+    assert_eq!(kept[0].repo, "cteic/demo-api");
+    assert_eq!(kept[0].head, "aaaa");
+    assert_eq!(
+        kept[0].review_url,
+        "https://github.com/cteic/demo-api/pull/41#pullrequestreview-1"
+    );
+    assert!(shows(&screen, "The 2 notes were added to PR feedback."));
+    // Only the follow-up asks for an issue.
+    let filings = screen.posting.as_ref().map_or(0, |it| it.filings.len());
+    assert_eq!(filings, 1);
+    assert!(shows(
+        &screen,
+        "Making an issue in Krang Work for src/rows.rs, line 11..."
+    ));
+    let busy = Err(String::from("conflict: the work store is busy"));
+    let filed = PostMessage::Filed(kept[0].id.clone(), Arc::new(busy));
+    let _ = screen.update(PANE, ScreenMessage::Post(filed));
+    assert!(shows(
+        &screen,
+        "No issue was made for src/rows.rs, line 11: conflict: the work store is busy. The note is posted all the same."
+    ));
+    let after = feedback::load(&dir);
+    assert_eq!(after.len(), 2, "the post stands");
+    assert_eq!(after[0].issue, None);
+    assert_eq!(
+        after[0].issue_error.as_deref(),
+        Some("conflict: the work store is busy")
+    );
+    // An issue made after the page closed is kept with its note.
+    let _ = screen.update(PANE, ScreenMessage::Post(PostMessage::Close));
+    let made = PostMessage::Filed(kept[0].id.clone(), Arc::new(Ok("DEMO-20".into())));
+    let _ = screen.update(PANE, ScreenMessage::Post(made));
+    let after = feedback::load(&dir);
+    assert_eq!(
+        (after[0].issue.as_deref(), after[0].issue_error.as_deref()),
+        (Some("DEMO-20"), None)
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -6,9 +6,23 @@ pull request yet, then each project's open pull requests. It is the
 command palette.
 
 **Read** on a row opens its diff on a screen of its own: see
-[reviewing.md](reviewing.md). That screen can post one review, after a
-page that shows exactly what it says. Nothing else here writes to GitHub:
-no push, no new pull request, no reply, no resolved thread, no merge.
+[reviewing.md](reviewing.md).
+
+Four things here can write. Each takes two presses: the first shows
+exactly what would happen, and only that page has the button that does it.
+
+| What | Where it writes | From |
+| --- | --- | --- |
+| A commit | this Mac | an open local branch |
+| A push of one branch | `origin` on GitHub | an open local branch |
+| A new pull request | GitHub | an open local branch |
+| One review | GitHub | the review screen |
+
+There is no merge, no reply and no resolved thread. No key, `kd` command,
+agent or timer presses one of these buttons.
+
+**PR feedback** in the head lists every note you posted and what became of
+it, read from GitHub: see [pr-feedback.md](pr-feedback.md).
 
 ## Which projects
 
@@ -35,6 +49,12 @@ its worktree has unsaved work. The base is the branch's upstream when it
 has one. Otherwise it is the default branch that `origin/HEAD` names. A
 branch with neither is not listed.
 
+A branch whose upstream is its own copy, such as `fix/x` with `origin/fix/x`,
+is compared with the default branch instead. Otherwise it would leave the
+list once pushed, before its pull request is open. It is left out when
+everything is pushed and no worktree has it checked out, or when its copy
+on `origin` was deleted.
+
 Once GitHub has answered, a branch that an open pull request comes from is
 left out of this section and counted in one line: it is that pull
 request's row below. The match is by branch name.
@@ -58,6 +78,54 @@ Open a row to see its commits, its changed files and four checks:
 Each failed check names the commit that failed it. **Open diff** shows
 `git diff base...branch -- file` in the pane as plain monospace text, up
 to 400 lines. **Read** shows the whole change with colours.
+
+### Commit, push and open a pull request
+
+An open row has three buttons, one for each step. Each opens a page of its
+own. No step starts the next one. A step that is not offered says why.
+
+**Choose files to commit** lists every unsaved path with a tick.
+
+- A changed file starts ticked. A new file that nobody staged starts
+  unticked, and so does a file that was staged and then changed again.
+- It runs `git commit --only` with the ticked files. A file that was staged
+  before and is not ticked stays staged, and both pages say so.
+- A ticked file goes in whole, as it is on disk. Parts of a file cannot be
+  chosen here.
+- The message goes in to the letter. A subject or an attribution line that
+  the checks below would fail is a warning on the next page.
+- The repository's hooks run. When one fails, the page shows what it
+  printed, your message stays, and a new file is untracked again.
+- It is refused in the middle of a merge, a cherry-pick or a revert.
+
+**Show what a push would send** asks `origin` with `git ls-remote`, then
+shows the address, the branch and the commits that go.
+
+- It pushes the commit that was shown, by name, to the branch of the same
+  name: `git push origin <commit>:refs/heads/<branch>`. No tag goes with it.
+- It is refused when `origin` has a commit on that branch that yours does
+  not. Nothing is overwritten.
+- It is refused for `main`, `master` and the branch that `origin` calls its
+  default. When `origin` names no default, it is refused too.
+- The address checked is the one git pushes to, after `pushurl` and
+  `pushInsteadOf`. It must be the listed repository.
+- It sets no upstream. It is refused when a chat that is kept to local
+  models works in the folder.
+
+**Write a pull request** takes a title, a base, a text and whether it is a
+draft, which it is unless you take the tick off. The title and the text
+start from the commits. The branch must be pushed, at the same commit.
+
+- The page that shows it runs the four checks again, against the base you
+  named. A failed check warns and stops nothing. When this Mac does not have
+  the base, the page says the checks did not run.
+- It is sent with `gh api`, with the words on standard input.
+
+Each button looks again before it acts. When the branch, a ticked file,
+`origin` or GitHub is not as it was shown, nothing is done and the page
+says what moved. These limits hold in the code, and there is no setting to
+lift them: no forced push, no `--no-verify`, no shell, and no stash, reset
+or checkout.
 
 ### Review locally
 
@@ -123,6 +191,12 @@ read only, with the checks and threads typed in. You send it.
 
 ## Limits
 
+- The files are read once more just before a commit. A file that changes in
+  the moment between that and git's own read goes in as git finds it.
+- A commit and a push have no time limit, because a hook may take minutes.
+  There is no button to stop one.
+- A project outside the two namespaces has no rows here, so its branches
+  are not offered a commit either.
 - 400 pull requests per repository are read, oldest first. 150 rows per
   repository are listed. The pane says when either stops short.
 - 50 threads, 50 checks and 20 reviews are read per pull request.

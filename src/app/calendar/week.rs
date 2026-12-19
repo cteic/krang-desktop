@@ -50,8 +50,8 @@ fn head<'a>(
         all @ 0..=MOST_WHOLE_DAYS => all,
         _ => MOST_WHOLE_DAYS - 1,
     };
-    for title in &titles[..named] {
-        head = head.push(timeline::whole_day(title));
+    for (title, hue) in &titles[..named] {
+        head = head.push(timeline::whole_day(title, *hue));
     }
     if titles.len() > named {
         let rest = text(format!("{} more", titles.len() - named)).size(size::META);

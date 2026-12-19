@@ -82,6 +82,26 @@ Tokens are in `tokens.rs`, one set for dark and one for light. Tests there
 hold every text colour to 4.5:1 (WCAG 2 level AA) on each background it is
 drawn on. Add a pair to the test when a style draws a new pair.
 
+The Krang paint takes its colours from
+[`@cteic/tokens`](https://www.npmjs.com/package/@cteic/tokens), so it names
+the same roles as the design file. `design/themes.json` sets each role, and
+`src/style/foundry_tokens.rs` is generated from it. To change a Krang colour,
+edit the JSON, then run `scripts/tokens.sh` and commit both files. Never edit
+the generated file by hand.
+
+| Token | Foundry role |
+| --- | --- |
+| `bg`, `paper` | `bg`, `surface` |
+| `ink`, `muted`, `line` | `text`, `textMuted`, `border` |
+| `accent`, `accent_ink`, `accent_soft` | `primary`, `onPrimary`, `secondary` |
+| `ok`, `ok_soft` | `successText`, `successBg` |
+| `bad`, `bad_soft` | `dangerText` (and `errorText`), `dangerBg` |
+| `wait` | `warningText` |
+
+These stay in `tokens.rs`, with no Foundry role: `recess`, `scrim`,
+`shadow`, the terminal selection and ANSI colours, the code block colours,
+and the Midnight, Graphite and Clay paints.
+
 | Role | Token | Rule |
 | --- | --- | --- |
 | Surfaces | `bg`, `recess`, `paper` | the window, an unfocused pane, the focused pane |
@@ -96,6 +116,11 @@ beside the current pane in the rail. It never fills a wide surface. The
 focused pane's status line, when other panes are beside it, is `accent_soft` with `ink` text (12.3:1 dark,
 14.2:1 light). A selected row is `line` with `ink` text (10.3:1 dark,
 11.7:1 light), in lists and in overlay panels alike.
+
+**Calendar colours** are eight fixed hues in `src/style/calendar.rs`, a
+darker shade for light themes and a lighter one for dark. An event is a
+wash of its hue over `paper` with `ink` text and a solid edge of the hue.
+[calendar.md](calendar.md) lists them.
 
 Outlines of secondary buttons and overlay panels use a step between `line`
 and `muted`, never `ink`. The one filled button on a surface is its main

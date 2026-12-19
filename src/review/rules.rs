@@ -10,7 +10,7 @@ pub const LARGE: u32 = 400;
 /// The checks of a pull request's newest commit, as one answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ci {
-    /// No check has reported.
+    /// No check has reported a verdict.
     None,
     Passed,
     Pending,
@@ -28,7 +28,8 @@ pub fn ci(pull: &Pull) -> Ci {
         Ci::Failed(failed)
     } else if !named(CheckState::Pending).is_empty() {
         Ci::Pending
-    } else if pull.checks.is_empty() {
+    } else if named(CheckState::Passed).is_empty() {
+        // None reported, or each was skipped.
         Ci::None
     } else {
         Ci::Passed

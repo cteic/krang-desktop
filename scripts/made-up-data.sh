@@ -38,6 +38,16 @@ as_demo "$blank" add . && as_demo "$blank" commit -q -m "fix(import): check the 
 printf '# Import format\n\nA blank date is kept.\n' > "$blank/import-format.md"
 as_demo "$blank" add . && as_demo "$blank" commit -q -m "Added notes." -m "Co-Authored-By: Other Tool <tool@example.org>"
 echo "unsaved" > "$blank/scratch.txt"
+# What `origin` has, for the page that shows a push: `trunk` and no more.
+# Git connects with a stand-in, so the address on GitHub is never reached.
+# What GitHub has, for the page that shows a pull request, is the same with
+# the branch pushed.
+git init -q --bare -b trunk "$work/origin.git"
+git -C "$demo" push -q "$work/origin.git" trunk
+cp -R "$work/origin.git" "$work/github.git"
+git -C "$demo" push -q "$work/github.git" fix/date-range
+git -C "$demo" config core.sshCommand "'$PWD/scripts/fake-ssh' '$work/origin.git'"
+git -C "$demo" config ssh.variant simple
 for remote in pete-watters/tide-times acme-labs/ledger-app; do
   rm -rf "$work/home/src/${remote#*/}/.git"
   git -C "$work/home/src/${remote#*/}" init -q -b main
@@ -52,6 +62,7 @@ export KRANG_PROJECT_ROOTS="$work/home/src" KRANG_FAKE_SESSION=fake-1
 export KRANG_WORK_BIN="$PWD/scripts/fake-krang"
 export KRANG_XCRUN_BIN="$PWD/scripts/fake-xcrun" KRANG_ADB_BIN="$PWD/scripts/fake-adb"
 export KRANG_EMULATOR_BIN="$PWD/scripts/fake-emulator"
+export KRANG_FAKE_GH_THERE="$work/github.git"
 export KRANG_GH_BIN="$PWD/scripts/fake-gh" KRANG_CODERABBIT_BIN="$PWD/scripts/fake-coderabbit"
 for agent in CLAUDE CODEX GEMINI ANTIGRAVITY QWEN OPENCODE DEEPSEEK LOCAL; do
   export "KRANG_${agent}_BIN=$PWD/scripts/fake-agent"
@@ -64,6 +75,20 @@ id = "chat"
 type = "chat"
 agent = "claude"
 directory = "$HOME/src/demo-api"
+TOML
+cat > "$work/graph.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "code"
+TOML
+cat > "$work/graph-both.toml" <<TOML
+title = "graph"
+[[panes]]
+id = "graph"
+type = "graph"
+view = "both"
 TOML
 cat > "$work/work.toml" <<TOML
 title = "demo-api"
@@ -99,7 +124,9 @@ done
 
 # The reviews pane reads the saved projects too, at the dashboard's time.
 for scene in reviews reviews-pull reviews-branch reviews-review \
-  review-about review-diff review-split review-narrow review-since review-note review-post; do
+  ship-commit ship-commit-shown ship-push ship-open ship-open-shown \
+  review-about review-about-branch review-diff review-split review-narrow review-since review-note \
+  review-note-kind review-post reviews-feedback; do
   for theme in dark light; do
     state="$work/state-$scene-$theme"
     mkdir -p "$state"
@@ -285,8 +312,9 @@ done
 done
 
 # The calendar at the worklog's time, with its entries and its plan. One
-# calendar is named in the settings and one was added in the app. The setup
-# scene has neither.
+# calendar is named in the settings and two were added in the app. Each
+# gets its own colour, and Availability is hidden, so its blocks are not
+# drawn. The setup scene has none.
 cat > "$work/made-up-home.ics" <<ICS
 BEGIN:VCALENDAR
 VERSION:2.0
@@ -321,6 +349,18 @@ DTSTART;VALUE=DATE:20260305
 END:VEVENT
 END:VCALENDAR
 ICS
+cat > "$work/made-up-availability.ics" <<ICS
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:focus@example.com
+SUMMARY:Focus block
+DTSTART:20260302T140000Z
+DTEND:20260302T160000Z
+RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR
+END:VEVENT
+END:VCALENDAR
+ICS
 for scene in calendar calendar-narrow calendar-list calendar-setup; do
 for theme in dark light; do
   state="$work/state-$scene-$theme"
@@ -332,7 +372,11 @@ JSON
     rm "$state/settings.toml"
   else
     cat > "$state/calendar-links.json" <<JSON
-{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"}]}
+{"calendars":[{"name":"Home","url":"file://$work/made-up-home.ics"},
+{"name":"Availability","url":"file://$work/made-up-availability.ics"}]}
+JSON
+    cat > "$state/calendar-looks.json" <<JSON
+{"calendars":[{"name":"Availability","shown":false}]}
 JSON
   fi
 done
@@ -436,4 +480,53 @@ for scene in preview-ios preview-android preview-none preview-ask \
 "b":{"pane":{"type":"preview","directory":"$swim"}}}}}]}
 JSON
   done
+done
+
+# A project with three worktrees for the worktree scenes, and one where a
+# chat gets its own. Each picture has its own copy, because one of them
+# removes a worktree. `old-export` is merged and may go, `blank-dates` has an
+# unsaved file, and `gauge-alarm` has a commit found nowhere else and build
+# output. Every file's date is fixed, so "changed 3 h ago" never moves.
+for scene in worktrees worktrees-refused worktrees-remove worktrees-clear worktrees-removed \
+  own-copy own-copy-narrow own-copy-sent; do
+for theme in dark light; do
+  state="$work/state-$scene-$theme"
+  gauge="$work/home/work/$scene-$theme/tide-gauge"
+  trees="$gauge/worktrees"
+  mkdir -p "$state" "$gauge/main" "$trees"
+  git -C "$gauge/main" init -q -b trunk
+  printf 'target/\nnode_modules/\n.env*\n' > "$gauge/main/.gitignore"
+  as_demo "$gauge/main" add . && as_demo "$gauge/main" commit -q -m "chore: start"
+  kind='{"type":"chat","agent":"claude","directory":"'$gauge/main'"}'
+  case $scene in worktrees*)
+    kind='{"type":"worktrees","directory":"'$gauge/main'"}'
+    git -C "$gauge/main" remote add origin git@github.com:cteic/tide-gauge.git
+    for name in old-export blank-dates gauge-alarm; do
+      git -C "$gauge/main" worktree add -q -b "feat/$name" "$trees/$name"
+      printf 'fn main() {}\n' > "$trees/$name/$name.rs"
+      as_demo "$trees/$name" add . && as_demo "$trees/$name" commit -q -m "feat: $name"
+    done
+    as_demo "$gauge/main" merge -q --ff-only feat/old-export
+    git -C "$gauge/main" update-ref refs/remotes/origin/trunk trunk
+    git -C "$gauge/main" update-ref refs/remotes/origin/feat/blank-dates feat/blank-dates
+    git -C "$gauge/main" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    echo "unsaved" > "$trees/blank-dates/notes.txt"
+    echo "made up" > "$trees/old-export/.env.local"
+    mkdir -p "$trees/old-export/node_modules/lamp" "$trees/gauge-alarm/target/debug"
+    dd if=/dev/zero of="$trees/old-export/node_modules/lamp/lamp.js" bs=1000 count=800 2>/dev/null
+    dd if=/dev/zero of="$trees/gauge-alarm/target/debug/gauge" bs=1000 count=4200 2>/dev/null
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' \
+      > "$trees/gauge-alarm/target/CACHEDIR.TAG"
+    logs="$gauge/main/.git/worktrees"
+    TZ=UTC touch -t 202603020600 "$trees/blank-dates/notes.txt" "$logs/blank-dates/logs/HEAD"
+    TZ=UTC touch -t 202602160900 "$logs/old-export/logs/HEAD" "$gauge/main/.git/logs/HEAD"
+    TZ=UTC touch -t 202603020815 "$logs/gauge-alarm/logs/HEAD" ;;
+  esac
+  cat > "$state/workspace.json" <<JSON
+{"version":1,"active":0,"tabs":[{"title":"tide-gauge","named":false,"project":"$gauge/main","tree":{"pane":$kind}}]}
+JSON
+  cat > "$state/projects.json" <<JSON
+{"list":[{"path":"$gauge/main","favourite":true,"opened":1}]}
+JSON
+done
 done

@@ -8,8 +8,21 @@ use iced::{Color, Theme};
 
 use crate::shell::prefs::Paint;
 
+use super::foundry_tokens::{Rgb, theme_krang_dark as fd, theme_krang_light as fl};
+
 const fn hex(value: u32) -> Color {
     Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
+}
+
+/// A Foundry colour role as an Iced colour, usable in a `const`.
+const fn rgb(color: Rgb) -> Color {
+    Color::from_rgb8(color.0, color.1, color.2)
+}
+
+impl From<Rgb> for Color {
+    fn from(color: Rgb) -> Self {
+        rgb(color)
+    }
 }
 
 /// What a terminal draws with. The 16 colours are the ANSI set in order:
@@ -70,28 +83,28 @@ pub const CODE_INK: Color = hex(0xc0c5ce);
 pub const CODE_MUTED: Color = hex(0xa7adba);
 
 const DARK_RECESS: Color = hex(0x17151b);
-const DARK_PAPER: Color = hex(0x201d26);
-const DARK_INK: Color = hex(0xece8f1);
-const DARK_MUTED: Color = hex(0xa39cae);
-const DARK_ACCENT: Color = hex(0xf09bd0);
-const DARK_OK: Color = hex(0x7fd6a0);
-const DARK_BAD: Color = hex(0xff9a8d);
-const DARK_WAIT: Color = hex(0xe6bf6a);
+const DARK_PAPER: Color = rgb(fd::SURFACE);
+const DARK_INK: Color = rgb(fd::TEXT);
+const DARK_MUTED: Color = rgb(fd::TEXT_MUTED);
+const DARK_ACCENT: Color = rgb(fd::PRIMARY);
+const DARK_OK: Color = rgb(fd::SUCCESS_TEXT);
+const DARK_BAD: Color = rgb(fd::DANGER_TEXT);
+const DARK_WAIT: Color = rgb(fd::WARNING_TEXT);
 
 pub const DARK: Tokens = Tokens {
-    bg: hex(0x0f0e12),
+    bg: rgb(fd::BG),
     recess: DARK_RECESS,
     paper: DARK_PAPER,
-    line: hex(0x37323f),
+    line: rgb(fd::BORDER),
     ink: DARK_INK,
     muted: DARK_MUTED,
     accent: DARK_ACCENT,
-    accent_ink: hex(0x2a0a1d),
-    accent_soft: hex(0x3a1f30),
+    accent_ink: rgb(fd::ON_PRIMARY),
+    accent_soft: rgb(fd::SECONDARY),
     ok: DARK_OK,
-    ok_soft: hex(0x173022),
+    ok_soft: rgb(fd::SUCCESS_BG),
     bad: DARK_BAD,
-    bad_soft: hex(0x3a1b18),
+    bad_soft: rgb(fd::DANGER_BG),
     wait: DARK_WAIT,
     scrim: Color::from_rgba8(15, 14, 18, 0.45),
     shadow: Color::from_rgba8(0, 0, 0, 0.45),
@@ -124,28 +137,28 @@ pub const DARK: Tokens = Tokens {
 };
 
 const LIGHT_RECESS: Color = hex(0xeff0f2);
-const LIGHT_PAPER: Color = hex(0xfcfcfb);
-const LIGHT_INK: Color = hex(0x1c1a20);
-const LIGHT_MUTED: Color = hex(0x625e6a);
-const LIGHT_ACCENT: Color = hex(0x86205f);
-const LIGHT_OK: Color = hex(0x24703f);
-const LIGHT_BAD: Color = hex(0xad2318);
-const LIGHT_WAIT: Color = hex(0x7a5600);
+const LIGHT_PAPER: Color = rgb(fl::SURFACE);
+const LIGHT_INK: Color = rgb(fl::TEXT);
+const LIGHT_MUTED: Color = rgb(fl::TEXT_MUTED);
+const LIGHT_ACCENT: Color = rgb(fl::PRIMARY);
+const LIGHT_OK: Color = rgb(fl::SUCCESS_TEXT);
+const LIGHT_BAD: Color = rgb(fl::DANGER_TEXT);
+const LIGHT_WAIT: Color = rgb(fl::WARNING_TEXT);
 
 pub const LIGHT: Tokens = Tokens {
-    bg: hex(0xe6e7ea),
+    bg: rgb(fl::BG),
     recess: LIGHT_RECESS,
     paper: LIGHT_PAPER,
-    line: hex(0xd3d4d9),
+    line: rgb(fl::BORDER),
     ink: LIGHT_INK,
     muted: LIGHT_MUTED,
     accent: LIGHT_ACCENT,
-    accent_ink: hex(0xffffff),
-    accent_soft: hex(0xf6e4ef),
+    accent_ink: rgb(fl::ON_PRIMARY),
+    accent_soft: rgb(fl::SECONDARY),
     ok: LIGHT_OK,
-    ok_soft: hex(0xe3f3e8),
+    ok_soft: rgb(fl::SUCCESS_BG),
     bad: LIGHT_BAD,
-    bad_soft: hex(0xfbe9e6),
+    bad_soft: rgb(fl::DANGER_BG),
     wait: LIGHT_WAIT,
     scrim: Color::from_rgba8(15, 14, 18, 0.14),
     shadow: Color::from_rgba8(28, 26, 32, 0.14),
@@ -621,6 +634,70 @@ pub(crate) mod tests {
                     assert!(contrast(*color, background) >= TEXT, "ansi {index}");
                 }
             }
+        }
+    }
+
+    /// The Krang paint before its colours came from Foundry. Moving them
+    /// must not change one: (name, now, before).
+    #[test]
+    fn the_krang_paint_keeps_its_colours() {
+        let pins = |t: &Tokens| {
+            [
+                ("bg", t.bg),
+                ("recess", t.recess),
+                ("paper", t.paper),
+                ("line", t.line),
+                ("ink", t.ink),
+                ("muted", t.muted),
+                ("accent", t.accent),
+                ("accent_ink", t.accent_ink),
+                ("accent_soft", t.accent_soft),
+                ("ok", t.ok),
+                ("ok_soft", t.ok_soft),
+                ("bad", t.bad),
+                ("bad_soft", t.bad_soft),
+                ("wait", t.wait),
+            ]
+        };
+        let dark = [
+            0x0f0e12, 0x17151b, 0x201d26, 0x37323f, 0xece8f1, 0xa39cae, 0xf09bd0, 0x2a0a1d,
+            0x3a1f30, 0x7fd6a0, 0x173022, 0xff9a8d, 0x3a1b18, 0xe6bf6a,
+        ];
+        let light = [
+            0xe6e7ea, 0xeff0f2, 0xfcfcfb, 0xd3d4d9, 0x1c1a20, 0x625e6a, 0x86205f, 0xffffff,
+            0xf6e4ef, 0x24703f, 0xe3f3e8, 0xad2318, 0xfbe9e6, 0x7a5600,
+        ];
+        for (tokens, before) in [(&DARK, dark), (&LIGHT, light)] {
+            for ((name, now), old) in pins(tokens).into_iter().zip(before) {
+                assert_eq!(now, hex(old), "{name}");
+            }
+            let terminal = &tokens.terminal;
+            assert_eq!(terminal.foreground, tokens.ink);
+            assert_eq!(terminal.background, tokens.paper);
+            assert_eq!(terminal.background_idle, tokens.recess);
+            assert_eq!(terminal.cursor, tokens.ink);
+        }
+        assert_eq!(DARK.terminal.ansi[1], hex(0xff9a8d));
+        assert_eq!(DARK.terminal.ansi[2], hex(0x7fd6a0));
+        assert_eq!(DARK.terminal.ansi[3], hex(0xe6bf6a));
+        assert_eq!(DARK.terminal.ansi[5], hex(0xf09bd0));
+        assert_eq!(LIGHT.terminal.ansi[0], hex(0x1c1a20));
+        assert_eq!(LIGHT.terminal.ansi[5], hex(0x86205f));
+        assert_eq!(LIGHT.terminal.ansi[7], hex(0x625e6a));
+    }
+
+    /// A control boundary needs 3:1 against the page in WCAG 2.
+    #[test]
+    fn the_strong_border_stands_out_from_the_page() {
+        use super::super::foundry_tokens::{theme_krang_dark as fd, theme_krang_light as fl};
+        let pairs = [
+            (fd::BORDER_STRONG, fd::BG),
+            (fd::BORDER_STRONG, fd::SURFACE),
+            (fl::BORDER_STRONG, fl::BG),
+            (fl::BORDER_STRONG, fl::SURFACE),
+        ];
+        for (border, page) in pairs {
+            assert!(contrast(border.into(), page.into()) >= 3.0);
         }
     }
 }

@@ -6,6 +6,7 @@ use iced::{Element, Length, Padding, Task};
 
 use crate::chat::Agent;
 use crate::review::diff::{Line, Sign};
+use crate::review::feedback::{Category, Kind, Severity};
 use crate::review::marks::Note;
 use crate::style::diff::NOTE;
 use crate::style::{self, size, space};
@@ -32,6 +33,11 @@ pub enum Dock {
 #[derive(Debug, Clone)]
 pub enum TalkMessage {
     Typed(text_editor::Action),
+    /// Fix now or follow-up.
+    Kind(Kind),
+    /// A press on the category or severity that is set takes it off.
+    Category(Category),
+    Severity(Severity),
     Keep,
     Drop,
     Close,
@@ -74,6 +80,7 @@ impl Screen {
                 line: number,
                 on: entry.file.lines().find(same)?.text.clone(),
                 text: String::new(),
+                label: Default::default(),
             })
         });
         let Some(note) = note else {
@@ -91,6 +98,20 @@ impl Screen {
         match (message, &mut self.dock) {
             (TalkMessage::Typed(action), Dock::Note(_, content, _)) => {
                 content.perform(action);
+                return Task::none();
+            }
+            (TalkMessage::Kind(kind), Dock::Note(note, _, _)) => {
+                note.label.kind = kind;
+                return Task::none();
+            }
+            (TalkMessage::Category(category), Dock::Note(note, _, _)) => {
+                let label = &mut note.label;
+                label.category = (label.category != Some(category)).then_some(category);
+                return Task::none();
+            }
+            (TalkMessage::Severity(severity), Dock::Note(note, _, _)) => {
+                let label = &mut note.label;
+                label.severity = (label.severity != Some(severity)).then_some(severity);
                 return Task::none();
             }
             (TalkMessage::Keep, Dock::Note(note, content, kept)) => {
@@ -209,7 +230,8 @@ impl Screen {
                     acts = acts.push(plain("Delete", TalkMessage::Drop));
                 }
                 acts = acts.push(plain("Cancel", TalkMessage::Close)).push(keep);
-                column![input, acts.spacing(space::M).align_y(iced::Center)]
+                let choices = choices(note, say);
+                column![input, choices, acts.spacing(space::M).align_y(iced::Center)]
             }
             Dock::Ask => {
                 let mut agents = row![].spacing(space::M);
@@ -248,4 +270,56 @@ impl Screen {
         .spacing(space::S)
         .into()
     }
+}
+
+/// Fix now or follow-up, then a category and a severity, one press each.
+/// Both may be left empty.
+fn choices<'a>(note: &Note, say: impl Fn(TalkMessage) -> Message) -> Element<'a, Message> {
+    let choice = |words: &'static str, on: bool, message: TalkMessage| {
+        button(label(words).style(style::inherit))
+            .padding(Padding::from([space::XXS, space::M]))
+            .style(style::toggle(on))
+            .on_press(say(message))
+    };
+    let label_of = note.label;
+    let mut kinds = row![].spacing(space::XS);
+    for kind in Kind::ALL {
+        kinds = kinds.push(choice(
+            kind.label(),
+            label_of.kind == kind,
+            TalkMessage::Kind(kind),
+        ));
+    }
+    let mut labels = row![].spacing(space::XS);
+    for category in Category::ALL {
+        let on = label_of.category == Some(category);
+        labels = labels.push(choice(
+            category.label(),
+            on,
+            TalkMessage::Category(category),
+        ));
+    }
+    labels = labels.push(Space::new().width(space::M));
+    for severity in Severity::ALL {
+        let on = label_of.severity == Some(severity);
+        labels = labels.push(choice(
+            severity.label(),
+            on,
+            TalkMessage::Severity(severity),
+        ));
+    }
+    let said = match label_of.kind {
+        Kind::FixNow => "Posted as a comment.",
+        Kind::FollowUp => "Posted as a comment. Once it is posted, an issue is made in Krang Work.",
+    };
+    row![
+        kinds,
+        quiet(said),
+        Space::new().width(space::L),
+        labels.wrap()
+    ]
+    .spacing(space::M)
+    .align_y(iced::Center)
+    .wrap()
+    .into()
 }

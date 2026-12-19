@@ -1,6 +1,7 @@
 //! The self-test's hand on the review screen: it opens a review and
 //! presses keys on it, for pictures and for timing the scroll. It runs
-//! only under `KRANG_SELFTEST`, and no key here posts.
+//! only under `KRANG_SELFTEST`, and no key here posts. It also opens the
+//! pages that commit, push and open a pull request, up to what they show.
 
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use iced::widget::text_editor::{Action, Edit};
 use super::super::selftest::Step;
 use super::super::{App, Body, Message, Pinned};
 use super::screen::{Loaded, Screen, ScreenMessage, for_test};
+use super::ship::{ShipMessage, Step as Towards};
 use super::{ReviewsMessage, ReviewsPane, Selected};
 
 /// How many steps the scroll is timed over, and how far each goes.
@@ -30,6 +32,7 @@ fn typed(words: &str) -> Action {
 fn messages(key: char) -> Vec<ScreenMessage> {
     match key {
         'T' => for_test::note(typed("What keeps a blank end date from the range check?")),
+        'K' => for_test::labelled(),
         'L' => for_test::look(typed("Please look at the note on the range check.")),
         key => {
             let key = iced::keyboard::Key::Character(key.to_string().into());
@@ -49,7 +52,8 @@ fn pane(app: &mut App) -> Option<(u64, &mut ReviewsPane)> {
 
 /// `41]nv` opens pull request 41 and presses `]`, `n` and `v`. `branch`
 /// instead of a number opens the first local branch. `S` pretends that an
-/// older version of the file was viewed, `T` writes a note, `L` asks for
+/// older version of the file was viewed, `T` writes a note, `K` marks the
+/// open note a follow-up and a bug of high severity and leaves it open, `L` asks for
 /// the page that shows what would be posted, and `M` times the scroll.
 pub fn show(app: &mut App, script: &str, number: u32) -> Task<Message> {
     let (what, keys) = match script.strip_prefix("branch") {
@@ -97,6 +101,53 @@ pub fn show(app: &mut App, script: &str, number: u32) -> Task<Message> {
         };
     }
     scroll(app, id)
+}
+
+/// `commit`, `push` and `open` show the page of that step for the first
+/// local branch. `commit-shown` and `open-shown` go on to the page that
+/// shows what would happen, and nothing here goes past it.
+pub fn ship(app: &mut App, script: &str, number: u32) -> Task<Message> {
+    let again = again(200, number);
+    let Some((id, reviews)) = pane(app) else {
+        return Task::batch([Task::done(Message::Pinned(Pinned::Reviews)), again]);
+    };
+    let (name, shown) = match script.strip_suffix("-shown") {
+        Some(name) => (name, true),
+        None => (script, false),
+    };
+    let step = match name {
+        "commit" => Towards::Commit,
+        "push" => Towards::Push,
+        _ => Towards::Open,
+    };
+    let send = move |message| Task::done(Message::Reviews(id, message));
+    let Some(ship) = &reviews.ship else {
+        let next = match (&reviews.selected, &reviews.detail) {
+            (None, _) => reviews.first(true).map(ReviewsMessage::Select),
+            (Some(_), None) => None,
+            (Some(_), Some(_)) => Some(ReviewsMessage::Begin(step)),
+        };
+        return Task::batch([next.map_or_else(Task::none, send), again]);
+    };
+    if step == Towards::Commit && ship.files.is_none() {
+        return again;
+    }
+    let mut messages = Vec::new();
+    if step == Towards::Commit {
+        // What was staged is left out, so the page has to say so.
+        let staged = ship.files.iter().flatten().filter(|file| file.staged);
+        messages.extend(staged.map(|file| ShipMessage::Tick(file.path.clone(), false)));
+        let words = "fix(import): keep a row with a blank end date\n\nThe range check runs only when both dates are there.";
+        messages.push(ShipMessage::Typed(typed(words)));
+    }
+    if shown {
+        messages.push(ShipMessage::Look);
+    }
+    let serial = ship.serial;
+    let sent = messages
+        .into_iter()
+        .map(|message| send(ReviewsMessage::Ship(serial, message)));
+    sent.fold(Task::none(), Task::chain)
 }
 
 /// One step of the timed scroll, and what came out of it after the last.

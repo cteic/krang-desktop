@@ -35,11 +35,39 @@ The last line of the screen shows them.
 | `s` | Only what is new since you viewed each file |
 | `d` | Side by side at any width. In a narrow pane each side wraps sooner. The next review opens the same way |
 | `f` | Show or hide the files. In a narrow pane it is the list or the diff |
-| `i` | What the change is about: the author's words, checks, threads |
+| `i` | What the change is about, and what is known before a merge |
 | `c` | A note on this line, or edit the note you are on |
 | `a` | Ask an agent about this part |
 | `w` | Write a review for GitHub |
 | Esc | Close what is open, then back to the queue |
+
+## What is known before a merge
+
+**What it is about** lists facts for a pull request or a local branch. It
+gives no verdict and has no merge button. Press a line to open where it
+came from: a file, a line, a page on GitHub, or the queue.
+
+| Line | From |
+| --- | --- |
+| Changed, Not read, Folded | The diff and your viewed marks |
+| Checks | GitHub for a pull request. The four checks on this Mac for a branch |
+| Silenced | Lines in the diff with words that switch a check off |
+| Threads | GitHub: each open thread |
+| Conflicts | GitHub. When it has not worked that out, a trial merge by git |
+| Behind | GitHub, and git on this Mac |
+
+What is not known starts with **Unknown**, and the last line names each gap:
+
+- A check that was skipped, is neutral, is still running or never reported.
+  None of these counts as passed.
+- Checks, threads and files that GitHub counts and the app did not read.
+  One read takes at most 50 checks and 50 threads.
+- A folded file, such as a lock file. It is not searched for silenced checks.
+- A conflict or a count that neither GitHub nor git could give.
+
+The trial merge is `git merge-tree`. It fetches nothing and changes no file,
+branch or index. It uses the base as this Mac last fetched it, and the line
+says so. What GitHub says is from when the queue was read.
 
 ## Viewed marks
 
@@ -74,8 +102,8 @@ branch's worktree when there is one.
 
 ## Posting to GitHub
 
-This is the only thing in the app that writes to GitHub. It posts one
-review on one pull request, and it takes two presses.
+It posts one review on one pull request, and it takes two presses. The
+other things that write to GitHub are in [reviews.md](reviews.md).
 
 1. Write the words and choose Comment, Approve or Request changes. Press
    **Show what will be posted**. The app asks GitHub who you are and how
@@ -95,6 +123,15 @@ documentation, so that is not offered either.
 
 There is no merge, no bulk action and no reply to a thread. No `kd`
 command, agent or timer can post.
+
+## PR feedback
+
+Each note can be **Fix now** or **Follow-up**, with a category and a
+severity. Once posted, it is kept with what became of it: fixed by a later
+commit, resolved, answered, merged, and whether CodeRabbit found the same
+thing. A follow-up also makes a Krang Work issue. The **PR feedback** tab
+lists them and exports them for the reviewer study. See
+[pr-feedback.md](pr-feedback.md).
 
 ## Limits
 

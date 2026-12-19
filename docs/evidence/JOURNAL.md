@@ -2222,6 +2222,68 @@ Pictures: `compare`, `compare-local` and `compare-eval`, dark and light.
 **Not checked.** A real agent on a real prompt: every run here was a
 made-up script. Answers show as plain text, not Markdown.
 
+## 2026-12-17, afternoon: PR feedback, notes kept as ground truth
+
+Pete asked for his review notes to build up as data for judging AI code
+reviewers, the reviewer study in CTE-321 to CTE-324.
+
+**What.** Each line note now takes a kind, **Fix now** or **Follow-up**, and
+an optional category and severity, one press each. Once GitHub says the
+review was posted, each note goes to `pr-feedback.jsonl` in the state
+folder. A follow-up also runs `krang issue add` once, unapproved, with the
+label `pr-feedback`. A **PR feedback** tab lists the notes with filters,
+reads what became of each from GitHub (fixed by a later commit, resolved,
+answered, merged), marks which CodeRabbit found within 3 lines, and exports
+CSV and JSONL for the study.
+
+- **Drafts never count.** A note is written only after the post succeeds.
+  A screen test keeps a note, fails a post, then posts: only the posted
+  notes with a line are in the file.
+- **A failed issue keeps the post.** The page says why, and the note keeps
+  the reason. Tested with the stand-in tracker refusing.
+- **Still one write to GitHub.** The outcome read is one GraphQL query and
+  one compare per commit. A test runs it through a wrapper that logs every
+  `gh` command: two queries and one compare, no write.
+- **Export drops other owners** a second time, whatever the file holds.
+
+`docs/pr-feedback.md` has the rules and the columns. Pictures:
+`reviews-feedback` and `review-note-kind`, dark and light.
+
+**Not checked.** A real pull request on GitHub: every read here was the
+stand-in. Real `krang issue add` was not run; its flags were read from the
+tracker's source. Issues get the tracker's default sensitivity and no
+project, which Pete may want to change.
+
+## 2026-12-17: a colour and a tick for each calendar
+
+Pete adds several calendars, such as a family one and an availability one
+for work blocks, and could not tell them apart or hide one without
+removing it.
+
+**What.** The Calendars list gives each calendar a checkbox, labelled
+with its name, and a dot that opens eight colours. An event wears its
+calendar's colour as a faint fill with a solid edge, in the week, the day,
+the whole-day strip and the Worklog tab's day. A new calendar takes the
+first colour no other has. An unticked calendar is still fetched and
+kept, but its events leave every view and its time is free to plan on.
+
+- **Kept apart from the links.** Tick and colour are in
+  `calendar-looks.json`, by name. A test reads the file and finds no link.
+  A calendar in `settings.toml` may give `colour` and `shown`. A choice
+  in the app wins, and `settings.toml` is never written.
+- **Readable in every theme.** The edge is at least 3:1 against the pane
+  and the text at least 4.5:1 on the fill, in all eight themes. Green is
+  left out, as worked hours use it.
+
+Evidence: window tests hide a calendar from the week and the day and plan
+in its freed time, give two new calendars two colours, and read both
+choices back in a new pane. Pictures: `calendar`, `calendar-narrow`,
+`calendar-list` and `worklog`, dark and light, with a third calendar
+hidden.
+
+**Not checked.** A real Google calendar. The colour list was clicked in
+tests, not by a person.
+
 ## 2026-12-17, afternoon: a Chat and Code switch in the rail
 
 Pete asked for a switch between personal chats and code work, like the one
@@ -2309,3 +2371,141 @@ has the rules.
   self-drawn picture the box grows to fit the draft but no text is drawn.
   The hand-off picture of 15 December shows the same, so it is not new.
 - The rail: groups, Archive row and counts wait for the switch.
+
+## 2026-12-17, afternoon: commit, push and open a pull request from a branch
+
+Pete asked for the steps between a finished branch and its pull request.
+
+**What.** An open local branch in the reviews pane has three buttons, one
+each for a commit, a push and a pull request. Each opens a page that shows
+exactly what would happen. Only that page has the button that does it, and
+no step starts the next.
+
+- **What was shown is what is done.** Each button looks again first. A
+  branch, a ticked file, `origin` or GitHub that moved is refused, with the
+  reason.
+- **Staged work is not swept in.** The commit takes the ticked files only.
+  What was staged and not ticked is named and stays staged.
+- **A hook that fails leaves nothing behind.** The page shows what it
+  printed, and the message stays.
+- **No way to force.** No forced push, no skipped hook, no push to `main`,
+  `master` or the default branch, and nothing for another owner.
+- **A pushed branch stays in the list** until its pull request is open. It
+  was compared with its own copy on `origin`, so it left the list at once.
+
+`docs/reviews.md` has the rules. Evidence: tests in temporary repositories
+with a bare repository for GitHub, reached through `scripts/fake-ssh`, and
+`scripts/fake-gh` for the pull request. Pictures: `ship-commit`,
+`ship-commit-shown`, `ship-push`, `ship-open` and `ship-open-shown`, dark
+and light.
+
+**Not checked.** No push and no pull request was made on the real GitHub.
+The message and text boxes look empty in the pictures: the window capture
+misses text in an editor, in the Compare pictures too. The same page drawn
+by the test renderer shows it.
+
+## 2026-12-17, afternoon: what is known before a merge
+
+Pete asked for one screen to answer "is this safe to merge?".
+
+**What.** The **What it is about** page now lists the facts for a pull
+request or a branch: files changed and not read, checks, silenced checks,
+open threads, conflicts and how far behind. Each line opens its source.
+There is no verdict and no merge button.
+
+- **Unknown is a state of its own.** A skipped or neutral check read as
+  passed before. It is unknown now, here and in the queue.
+- **Gaps are named.** The page counts the checks, threads and files that
+  GitHub has and the app did not read.
+- **A trial merge on this Mac** answers for a branch, and for a pull request
+  that GitHub has not worked out. A test found that `git merge-tree` ends
+  with 1 both for a conflict and for a commit it does not have. The second
+  is an error, and never "no conflict".
+
+`docs/reviewing.md` has the rules. Evidence: six page tests, and one test
+in a temporary repository that also checks nothing is written to it.
+Pictures: `review-about` and `review-about-branch`, dark and light.
+
+**Not checked.** A real pull request was not opened on this page.
+
+## 2026-12-17, afternoon: a worktree for any chat, and a safe way to remove it
+
+Pete asked for any project chat to be able to work in its own worktree, and
+for a way to clean up afterwards (CTE-331).
+
+**What.** An empty chat in a git repository has two choices: **Project
+folder**, the default, or **Its own copy**. The copy is made when the first
+message is sent, and the header says the folder and branch. **Worktrees**
+lists every worktree of a project with its branch, unmerged commits, unsaved
+files, what is pushed, what is open in it, its age and its size.
+**Remove...** previews and a second click removes. **Clear build output...**
+does the same for cargo's `target` alone.
+
+- **A failed copy never falls back.** The message waits until the worktree is
+  there. If git refuses, nothing is sent, and only a button press goes back
+  to the project folder.
+- **Every refusal is checked twice,** at the preview and again at the click,
+  so work that appears between the two stops the removal.
+- **A program that runs from the folder stops it too,** not only one that
+  works in it. The app asks `lsof` and names the program. If that check
+  fails, the removal is refused.
+- **Git is silent about ignored files,** so the preview names the ones that
+  look like a person's own, such as `.env.local`.
+- **The first layout was wrong.** The empty chat cut off the text that says
+  `.env` is not copied. The picture showed it and no test did. The choice now
+  sits above the message box, and a narrow picture keeps it there.
+
+`docs/guide.md` has the rules and `docs/worktree-layout.md` what git itself
+does. Evidence: tests on temporary repositories for each refusal, window
+tests that click through both flows, and the pictures `worktrees`,
+`worktrees-refused`, `worktrees-remove`, `worktrees-clear`,
+`worktrees-removed`, `own-copy`, `own-copy-narrow` and `own-copy-sent`, dark
+and light.
+
+**Not checked.** Removal was never run on a real project's worktrees, and no
+real agent was started in a new copy.
+
+## 2026-12-17, evening: a graph of questions, claims and evidence
+
+Pete asked what happened to the discourse graph that was to link projects
+and ideas. The first version drew one from a notes folder, and it left with
+that version. The tracker had since gained nodes, and held none.
+
+**What.** A **Graph** tab in the rail and the palette. It lists the
+questions, claims, evidence and decisions kept in Krang, by project, with
+every link read from both ends. Chat and Code are two views of one store,
+and a link may cross between them. **Needs work** lists what is missing: a
+question with no answer, a claim with no evidence, a decision past its
+review date.
+
+- **One store, not two.** Two graphs were asked for, and they overlap. The
+  tracker refuses a link between stores, so the domain of a node picks its
+  side and the store stays whole.
+- **An unknown domain is private.** It goes to Chat, so a new one is never
+  taken for code work by mistake.
+- **Two counts, no score.** A claim says `1 for, 1 against`. A single number
+  would hide that it is contested.
+- **The source comes before the text**, and reject is as near as confirm.
+  In published experiments people took a model's suggestion too readily.
+- **An agent reads none of it here.** `kd panes` says only `graph`.
+
+`docs/graph.md` has the rules. Evidence: unit tests for the sides, the
+links, the gaps and the filters, pane tests over `scripts/fake-krang`, and
+a window test that opens every made-up node and finds no title in what `kd`
+is told. Pictures: `graph` and `graph-open`, dark and light.
+
+**Not checked.** The pane over the real tracker, and a store of hundreds of
+nodes.
+
+**The drawing.** Opening a node now draws what is at most two links away.
+It runs from left to right, evidence to claim to decision, so its shape says
+how well a decision is held up. Nodes are ordinary buttons placed over a
+canvas that draws only the lines, so titles wrap and a test can press them.
+At most 50 nodes are drawn. The canvas is a feature of iced and adds the
+`lyon` path crates.
+
+**The map.** The first build opened on the list, and drew a node only once it
+was pressed. Nothing on screen said so. Pete opened it and asked where the
+graph was. The pane now opens on a map of every node in view, with the list
+one press away. The 50 node limit stays: past it the pane lists the nodes and
+asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.

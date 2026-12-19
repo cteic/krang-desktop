@@ -299,6 +299,13 @@ impl WorkPane {
                     )),
             )
             .push(Space::new().width(Length::Fill))
+            .extend(self.directory.is_some().then(|| {
+                button(label("Worktrees").style(style::inherit))
+                    .padding(Padding::from([space::XXS, space::L]))
+                    .style(style::quiet)
+                    .on_press(Message::ShowWorktrees(Some(id)))
+                    .into()
+            }))
             .push(
                 button(label("Refresh").style(style::inherit))
                     .padding(Padding::from([space::XXS, space::L]))
@@ -384,7 +391,7 @@ impl WorkPane {
 }
 
 /// The `krang` program to ask, or why there is none.
-fn krang() -> Result<std::path::PathBuf, String> {
+pub(super) fn krang() -> Result<std::path::PathBuf, String> {
     let path = crate::chat::runner::agent_path(
         dirs::home_dir().as_deref(),
         std::env::var("PATH").ok().as_deref(),

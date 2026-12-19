@@ -144,6 +144,7 @@ impl ReviewsPane {
                 change: Work::Branch(Box::new(branch(folder, name)?.clone())),
                 viewer: String::new(),
                 place: None,
+                read: self.read.clone(),
                 worktree: None,
             }),
             Selected::Pull(slug, number) => {
@@ -163,6 +164,7 @@ impl ReviewsPane {
                         .and_then(|branch| branch.worktree.clone()),
                     change: Work::Pull(Box::new(pull.clone())),
                     viewer: listing.viewer.clone(),
+                    read: self.read.clone(),
                     place: at
                         .filter(|_| stack.len() > 1)
                         .map(|at| (at + 1, stack.len())),

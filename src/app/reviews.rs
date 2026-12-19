@@ -1,7 +1,8 @@
 //! The reviews pane: local work that has no pull request yet, then each
-//! project's open pull requests. It reads git and `gh`. The
-//! one thing it can write is a review that the person posts from
-//! `screen/posting.rs`: nothing pushes, opens, replies, resolves or merges.
+//! project's open pull requests. It reads git and `gh`. What it can write
+//! is a review that the person posts from `screen/posting.rs`, and the
+//! commit, the push and the new pull request of `ship.rs`. Each is shown
+//! first and done on a click: nothing replies, resolves or merges.
 
 use std::sync::Arc;
 
@@ -21,21 +22,27 @@ use crate::style::{self, size, space};
 
 use super::Message;
 
+pub(super) mod feedback;
 mod github;
 mod local_view;
 mod queue;
 mod read;
 pub(super) mod screen;
 pub(super) mod selftest;
+mod ship;
+mod ship_view;
 mod update;
 mod window;
 
+#[cfg(test)]
+mod ship_tests;
 #[cfg(test)]
 mod tests;
 
 use queue::Progress;
 use read::{read_local, read_marks};
 use screen::Screen;
+use ship::{Ship, ShipMessage, Step};
 
 /// The row whose details are open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +106,12 @@ pub enum ReviewsMessage {
     Screen(u64, screen::ScreenMessage),
     /// How far each review was read, from the state folder.
     Marks(Arc<Vec<Record>>),
+    /// Open the page of one step for the open branch: it writes nothing.
+    Begin(Step),
+    /// For the step's page with this number, while it is the one on show.
+    Ship(u64, ShipMessage),
+    /// For the PR feedback tab.
+    Feedback(feedback::FeedbackMessage),
 }
 
 /// One project in the pane.
@@ -143,6 +156,10 @@ pub struct ReviewsPane {
     pub(super) refused: Option<String>,
     /// The review that is being read, over the queue.
     pub(super) screen: Option<Box<Screen>>,
+    /// The step towards a pull request that is on show, over the queue.
+    ship: Option<Box<Ship>>,
+    /// Why the open branch's work must stay on this Mac, when it must.
+    pub(super) kept_here: Option<String>,
     /// How many screens were opened, which numbers the next one.
     screens: u64,
     /// Whether the last review was read side by side. The next one opens
@@ -152,6 +169,8 @@ pub struct ReviewsPane {
     marks: std::collections::HashMap<Subject, Progress>,
     /// Where reviews are kept between runs. None keeps nothing.
     state: Option<std::path::PathBuf>,
+    /// The PR feedback tab.
+    board: feedback::Board,
 }
 
 fn label<'a>(words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -281,16 +300,26 @@ impl ReviewsPane {
         if let Some(screen) = &self.screen {
             return screen.view(id, available, mode);
         }
+        if let Some(ship) = &self.ship {
+            return ship.view(id);
+        }
         let mut head = row![].spacing(space::M).align_y(iced::Alignment::Center);
         for filter in Filter::ALL {
             let count = self.pulls().filter(|pull| filter.keeps(pull)).count();
             head = head.push(
                 button(label(format!("{} {count}", filter.label())).style(style::inherit))
                     .padding(Padding::from([space::XXS, space::L]))
-                    .style(style::toggle(self.filter == filter))
+                    .style(style::toggle(!self.board.shown && self.filter == filter))
                     .on_press(Message::Reviews(id, ReviewsMessage::Filter(filter))),
             );
         }
+        let show = ReviewsMessage::Feedback(feedback::FeedbackMessage::Show);
+        head = head.push(
+            button(label("PR feedback").style(style::inherit))
+                .padding(Padding::from([space::XXS, space::L]))
+                .style(style::toggle(self.board.shown))
+                .on_press(Message::Reviews(id, show)),
+        );
         if let Some(next) = self.unread(None, 1) {
             let left = self.left();
             let words = match next {
@@ -319,14 +348,18 @@ impl ReviewsPane {
                     .on_press(Message::Reviews(id, ReviewsMessage::Refresh)),
             );
         let mut body = column![head].spacing(space::XS);
-        if self.projects.is_empty() && !self.loading {
+        if self.projects.is_empty() && !self.loading && !self.board.shown {
             body = body.push(
                 label("No project is open. Open a project and its work shows here.")
                     .style(style::muted),
             );
         }
-        body = local_view::section(self, id, available, body);
-        body = github::section(self, id, available, body);
+        if self.board.shown {
+            body = feedback::section(self, id, body);
+        } else {
+            body = local_view::section(self, id, available, body);
+            body = github::section(self, id, available, body);
+        }
         scrollable(
             container(body)
                 .width(Length::Fill)
