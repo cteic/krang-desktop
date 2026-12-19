@@ -2,6 +2,7 @@
 //! proportion to their value.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use crate::number::round2;
 use crate::path::{Point, Step, to_svg};
@@ -144,6 +145,10 @@ pub struct SankeyLayout {
     pub total: f64,
 }
 
+/// The most of the height that gaps between nodes may take.
+const MOST_HEIGHT_FOR_GAPS: f64 = 0.5;
+
+#[derive(Clone, Copy)]
 struct Frame {
     left: f64,
     top: f64,
@@ -153,8 +158,27 @@ struct Frame {
     node_gap: f64,
 }
 
+/// Text with every byte but letters, digits and `-_.!~*'()` written as
+/// `%XX`, as JavaScript's `encodeURIComponent` writes it.
+fn percent_encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// The id of the link between two nodes. Each node id is percent-encoded,
+/// so an id that holds `->` cannot be mistaken for the join: `a->b` to `c`
+/// and `a` to `b->c` get different ids. A plain id such as `gas` is
+/// unchanged.
 pub fn sankey_link_id(source: &str, target: &str) -> String {
-    format!("{source}->{target}")
+    format!("{}->{}", percent_encoded(source), percent_encoded(target))
 }
 
 fn create_frame(options: &SankeyLayoutOptions) -> Frame {
@@ -264,6 +288,21 @@ fn size_nodes<'a>(input: &'a SankeyInput, links: &[SankeyLinkInput]) -> Vec<Vec<
     groups
 }
 
+/// The frame with a gap that fits. A column with many nodes would spend the
+/// whole height on gaps, so the gap shrinks until gaps take half the height
+/// at most.
+fn fit_gap(groups: &[Vec<SizedNode<'_>>], frame: Frame) -> Frame {
+    let most = groups.iter().map(Vec::len).max().unwrap_or(0);
+    if most < 2 {
+        return frame;
+    }
+    let room = frame.inner_height * MOST_HEIGHT_FOR_GAPS / (most - 1) as f64;
+    Frame {
+        node_gap: frame.node_gap.min(room),
+        ..frame
+    }
+}
+
 /// The largest scale at which the fullest column still fits the height.
 fn fit_scale(groups: &[Vec<SizedNode<'_>>], frame: &Frame) -> f64 {
     let scale_of = |group: &Vec<SizedNode<'_>>| {
@@ -276,8 +315,9 @@ fn fit_scale(groups: &[Vec<SizedNode<'_>>], frame: &Frame) -> f64 {
 }
 
 fn place_nodes(groups: &[Vec<SizedNode<'_>>], frame: &Frame, scale: f64) -> Vec<SankeyNode> {
+    let room = (frame.inner_width - frame.node_width).max(0.0);
     let step = if groups.len() > 1 {
-        (frame.inner_width - frame.node_width) / (groups.len() - 1) as f64
+        room / (groups.len() - 1) as f64
     } else {
         0.0
     };
@@ -401,21 +441,32 @@ fn place_links(links: &[SankeyLinkInput], nodes: &[SankeyNode], scale: f64) -> V
 ///
 /// Links with a value that is zero, negative or not a number are left out,
 /// as are links to a node that does not exist or that run backwards. A node
-/// with no flow is left out too.
+/// with no flow is left out too. Values too large to add up give an empty
+/// layout.
+///
+/// A column with too many nodes for `node_gap` gets a smaller gap, so every
+/// ribbon keeps a thickness. A drawing too narrow for its columns stacks
+/// them at the left edge and never places a later column before an earlier
+/// one.
 pub fn layout_sankey(input: &SankeyInput, options: &SankeyLayoutOptions) -> SankeyLayout {
     let links = usable_links(input);
     let groups = size_nodes(input, &links);
     let Some(first) = groups.first() else {
         return SankeyLayout::default();
     };
-    let frame = create_frame(options);
+    let total: f64 = first.iter().map(|node| node.value).sum();
+    let sized = groups.iter().flatten();
+    if !(total.is_finite() && sized.into_iter().all(|node| node.value.is_finite())) {
+        return SankeyLayout::default();
+    }
+    let frame = fit_gap(&groups, create_frame(options));
     let scale = fit_scale(&groups, &frame);
     let nodes = place_nodes(&groups, &frame, scale);
     SankeyLayout {
         links: place_links(&links, &nodes, scale),
         nodes,
         scale,
-        total: first.iter().map(|node| node.value).sum(),
+        total,
     }
 }
 
@@ -463,6 +514,35 @@ pub(crate) mod tests {
                 ("heat", "losses", 2.0),
             ],
         )
+    }
+
+    #[test]
+    fn a_link_id_cannot_be_mistaken_for_another() {
+        assert_eq!(sankey_link_id("gas", "heat"), "gas->heat");
+        assert_eq!(sankey_link_id("a->b", "c"), "a-%3Eb->c");
+        assert_eq!(sankey_link_id("a", "b->c"), "a->b-%3Ec");
+        assert_eq!(sankey_link_id("é x/y?", "(ok)"), "%C3%A9%20x%2Fy%3F->(ok)");
+    }
+
+    #[test]
+    fn a_crowded_column_keeps_a_thickness_and_huge_values_draw_nothing() {
+        let ends: Vec<String> = (0..30).map(|index| format!("end-{index}")).collect();
+        let mut nodes = vec![("start", "Start", 0)];
+        nodes.extend(ends.iter().map(|id| (id.as_str(), id.as_str(), 1)));
+        let links: Vec<(&str, &str, f64)> =
+            ends.iter().map(|id| ("start", id.as_str(), 1.0)).collect();
+        let crowded = input(&nodes, &links);
+        let layout = layout_sankey(&crowded, &SankeyLayoutOptions::new(600.0, 200.0));
+        // 29 gaps of 16 would not fit in 184. They take half of it.
+        assert!(layout.scale > 3.0);
+        assert!(layout.links.iter().all(|link| link.thickness > 3.0));
+
+        // Narrower than a node: every column at the left edge, none before it.
+        let narrow = layout_sankey(&energy(), &SankeyLayoutOptions::new(20.0, 200.0));
+        assert!(narrow.nodes.iter().all(|node| node.x == 8.0));
+
+        let huge = input(&SMALL_NODES, &[("a", "b", f64::MAX), ("a", "c", f64::MAX)]);
+        assert_eq!(lay(&huge), SankeyLayout::default());
     }
 
     pub(crate) fn lay(input: &SankeyInput) -> SankeyLayout {

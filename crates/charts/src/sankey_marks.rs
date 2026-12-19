@@ -27,8 +27,9 @@ pub struct SankeyReading {
     pub count: f64,
     /// What `count` is a share of.
     pub denominator: f64,
-    /// `count` over `denominator`, from 0 to 1. `None` when the denominator
-    /// is zero.
+    /// `count` over `denominator`. `None` when the denominator is zero. From
+    /// 0 to 1 when flow is balanced. A node that passes on more than the
+    /// first column sends out reads above 1.
     pub share: Option<f64>,
     /// For example "Screened: 79 of 727 (10.9%)".
     pub text: String,
@@ -189,31 +190,37 @@ pub fn read_sankey_mark(layout: &SankeyLayout, mark: &SankeyMark) -> Option<Sank
     read_sankey_mark_with(layout, mark, &format_count)
 }
 
-/// Cut a long label and end it with an ellipsis. A short one is returned as
-/// it is. Length is counted in characters, so a letter is never cut in half.
-/// An accent or emoji made of several characters can be.
+/// Cut a long label to `max_characters`, ellipsis included. A short one is
+/// returned as it is. A budget of one gives the ellipsis alone, and zero
+/// gives nothing. Length is counted in characters, so a letter is never cut
+/// in half. An accent or emoji made of several characters can be.
 pub fn fit_sankey_label(label: &str, max_characters: usize) -> String {
+    if max_characters == 0 {
+        return String::new();
+    }
     if label.chars().count() <= max_characters {
         return label.to_owned();
     }
-    let keep = max_characters.saturating_sub(1).max(1);
-    let kept: String = label.chars().take(keep).collect();
+    let kept: String = label.chars().take(max_characters - 1).collect();
     format!("{}{ELLIPSIS}", kept.trim_end())
 }
 
-/// Move labels apart so none overlaps, then pull them back inside the height.
+/// Move labels apart so none overlaps, then pull them back inside the
+/// height. More labels than the height has room for close up evenly and
+/// overlap, so none leaves the drawing.
 fn spread(centres: &[f64], line_height: f64, height: f64) -> Vec<f64> {
+    let step = line_height.min(height / centres.len().max(1) as f64);
     let mut placed = Vec::with_capacity(centres.len());
-    let mut floor = line_height / 2.0;
+    let mut floor = step / 2.0;
     for centre in centres {
         let y = centre.max(floor);
         placed.push(y);
-        floor = y + line_height;
+        floor = y + step;
     }
-    let mut ceiling = height - line_height / 2.0;
+    let mut ceiling = height - step / 2.0;
     for y in placed.iter_mut().rev() {
         *y = y.min(ceiling);
-        ceiling = *y - line_height;
+        ceiling = *y - step;
     }
     placed
 }
@@ -390,6 +397,8 @@ mod tests {
         assert_eq!(fit_sankey_label("Wind", 10), "Wind");
         assert_eq!(fit_sankey_label("Wind", 4), "Wind");
         assert_eq!(fit_sankey_label("Éire agus Albain", 6), "Éire…");
-        assert_eq!(fit_sankey_label("Wind", 0), "W…");
+        assert_eq!(fit_sankey_label("Wind", 0), "");
+        assert_eq!(fit_sankey_label("Wind", 1), "…");
+        assert_eq!(fit_sankey_label("Wind", 2), "W…");
     }
 }

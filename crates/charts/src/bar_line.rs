@@ -155,7 +155,7 @@ fn place_bars(buckets: &[CountBucket], means: &[DailyMean], scales: &Scales) -> 
     let baseline = scales.y.at(0.0);
     let place = |bucket: &CountBucket| {
         let slot_x = scales.x.at(x_of(bucket.start) - 0.5);
-        let slot_width = scales.x.at(x_of(bucket.end) + 0.5) - slot_x;
+        let slot_width = (scales.x.at(x_of(bucket.end) + 0.5) - slot_x).max(0.0);
         let gap = MAX_BAR_GAP.min(slot_width * BAR_GAP_SHARE);
         let y = scales.y.at(bucket.count);
         BarLineBar {
@@ -165,7 +165,7 @@ fn place_bars(buckets: &[CountBucket], means: &[DailyMean], scales: &Scales) -> 
             x: round2(slot_x + gap),
             y: round2(y),
             width: round2((slot_width - gap * 2.0).max(NARROWEST_BAR)),
-            height: round2(baseline - y),
+            height: round2((baseline - y).max(0.0)),
             mean: means.iter().find(|entry| entry.day == bucket.end).copied(),
         }
     };
@@ -243,8 +243,13 @@ fn axis_values(highest: f64) -> Vec<f64> {
     }
 }
 
-/// Everything the drawing needs. `None` when there are no days to draw. An
-/// error when the data or the range covers more days than a daily series may.
+/// Everything the drawing needs. `None` when there are no days to draw, or
+/// when the counts are too large to add up. An error when the data or the
+/// range covers more days than a daily series may.
+///
+/// A target that is negative or not a number is left out. In a drawing
+/// smaller than its margins the plot closes to nothing: no bar gets a
+/// negative size.
 pub fn bar_line_geometry(
     options: &BarLineOptions<'_>,
 ) -> Result<Option<BarLineGeometry>, TooManyDays> {
@@ -260,17 +265,25 @@ pub fn bar_line_geometry(
     let means = means_for(&days, options)?;
     let counts = buckets.iter().map(|bucket| bucket.count);
     let drawn = counts.chain(means.iter().map(|entry| entry.mean));
-    let highest = drawn.fold(options.target.unwrap_or(0.0), f64::max);
+    let target = options
+        .target
+        .filter(|value| value.is_finite() && *value >= 0.0);
+    let highest = drawn.fold(target.unwrap_or(0.0), f64::max);
+    if !highest.is_finite() {
+        return Ok(None);
+    }
     let values = axis_values(highest);
     let margin = options.margin;
+    let right = margin.left.max(options.width - margin.right);
+    let bottom = margin.top.max(options.height - margin.bottom);
     let scales = Scales {
         x: LinearScale::new(
             [x_of(first.day) - 0.5, x_of(last.day) + 0.5],
-            [margin.left, options.width - margin.right],
+            [margin.left, right],
         ),
         y: LinearScale::new(
             [0.0, values.last().copied().unwrap_or(1.0)],
-            [options.height - margin.bottom, margin.top],
+            [bottom, margin.top],
         ),
     };
     let first_full = means.iter().position(|entry| !entry.is_partial);
@@ -286,7 +299,7 @@ pub fn bar_line_geometry(
         partial_line: trace(&means[..partial_to], &scales),
         y_ticks: values.iter().map(tick).collect(),
         x_ticks: pick_date_ticks(&days, &scales.x, options.width),
-        target_y: options.target.map(|value| round2(scales.y.at(value))),
+        target_y: target.map(|value| round2(scales.y.at(value))),
         baseline: round2(scales.y.at(0.0)),
         summary: summarize_daily_counts(&days),
     }))
@@ -433,6 +446,26 @@ mod tests {
         assert!(geometry.partial_line.is_empty());
         let mean = geometry.bars[0].mean.expect("a mean");
         assert_eq!((mean.mean, mean.is_partial), (7.0, false));
+    }
+
+    #[test]
+    fn a_tiny_drawing_and_a_bad_target_give_no_negative_sizes() {
+        let data = series("2025-03-01", &[3.0, 5.0, 0.0, 2.0, 8.0]);
+        let tiny = drawn(&BarLineOptions::new(&data, 40.0, 40.0));
+        for bar in &tiny.bars {
+            assert_eq!((bar.slot_width, bar.height), (0.0, 0.0));
+            assert!(bar.width > 0.0);
+        }
+        let mut options = BarLineOptions::new(&data, 480.0, 200.0);
+        let plain = drawn(&options);
+        for bad in [-3.0, f64::NAN, f64::INFINITY] {
+            options.target = Some(bad);
+            assert_eq!(drawn(&options), plain, "{bad}");
+        }
+        // Counts too large to add up are nothing to draw.
+        let huge = series("2025-03-01", &[f64::MAX, f64::MAX]);
+        let options = BarLineOptions::new(&huge, 480.0, 200.0);
+        assert_eq!(bar_line_geometry(&options), Ok(None));
     }
 
     #[test]

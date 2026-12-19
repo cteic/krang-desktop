@@ -2642,3 +2642,18 @@ Pete answered both open questions with yes.
 to both canvases and check what is pointed at and what is kept. Example: a
 click on Codex keeps it, a second click lets it go. No test looks at the
 pixels drawn while the pointer is over a mark.
+
+### Later again: the web charts had moved, and the port followed
+
+Pete deferred the open decisions and asked for the work to carry on.
+
+- **The web charts merged with eight changes the port lacked.** Examples: a
+  link id is now percent-encoded, so `a->b` to `c` and `a` to `b->c` differ.
+  A column with 30 nodes gets a smaller gap, so every ribbon keeps a
+  thickness. A drawing smaller than its margins gives no negative sizes.
+- **The old fixtures did not show it.** The regenerated file was identical,
+  byte for byte, because no case reached the new code. Eight cases were
+  added. Rust failed two of the four parity tests on them, then passed all
+  four once the changes were ported.
+- **`dev` was merged in.** The usage pictures were redrawn on the merged
+  build and repeat at 0.000%.
