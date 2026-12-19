@@ -417,3 +417,28 @@ fn tick_and_colour_survive_a_restart_and_the_link_is_not_kept_with_them() {
     assert!(kept.contains("\"teal\"") && kept.contains("\"shown\": false"));
     gone(&pane);
 }
+
+#[test]
+fn a_small_pane_keeps_its_buttons_in_sight_and_its_notes_put_away() {
+    let mut pane = monday("small");
+    // With no calendar set the pane opens on the form that adds one.
+    let _ = pane.update(PANE, CalendarMessage::Show(View::Day));
+    let draw = |pane: &CalendarPane, click: bool| -> (bool, Vec<Message>) {
+        let size = (310.0, 360.0);
+        let mut ui = Simulator::with_size(iced::Settings::default(), size, pane.view(PANE));
+        let later = ui.find("Later").unwrap();
+        let bounds = iced_test::selector::Bounded::bounds(&later);
+        assert!(bounds.x + bounds.width <= size.0, "{bounds:?}");
+        let open = ui.find("Hide the notes").is_ok();
+        if click {
+            assert!(ui.click("Notes on this day").is_ok());
+        }
+        (open, ui.into_messages().collect())
+    };
+    let (open, sent) = draw(&pane, true);
+    assert!(!open);
+    send(&mut pane, sent);
+    assert!(draw(&pane, false).0);
+    // A tall pane has room for them.
+    assert_eq!(count(&pane, NARROW, "Hide the notes"), 0);
+}

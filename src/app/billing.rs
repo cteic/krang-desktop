@@ -63,6 +63,8 @@ pub struct Row {
     pub typed: Typed,
     pub said: Option<String>,
     pub checking: bool,
+    /// The agent is installed on this Mac.
+    pub found: bool,
 }
 
 /// Everything the Billing section draws.
@@ -111,7 +113,7 @@ impl Panel {
         put(&mut self.endings, agent, String::from(ending));
     }
 
-    pub fn facts(&self, prefs: &crate::shell::prefs::Prefs) -> Facts {
+    pub fn facts(&self, prefs: &crate::shell::prefs::Prefs, installed: &[Agent]) -> Facts {
         let rows = Agent::ALL
             .into_iter()
             .map(|agent| Row {
@@ -124,6 +126,7 @@ impl Panel {
                 typed: find(&self.typed, agent).unwrap_or_default(),
                 said: find(&self.said, agent),
                 checking: self.checking.contains(&agent),
+                found: installed.contains(&agent),
             })
             .collect();
         Facts {
@@ -341,15 +344,18 @@ fn cap_form(facts: &Facts) -> Element<'static, Message> {
     .into()
 }
 
+/// Whether nobody bills an agent's turns, because the models are the
+/// person's own.
+fn own_models(agent: Agent) -> bool {
+    agent.runs_locally() || matches!(agent, Agent::OpenCode)
+}
+
 fn agent_row(row: &Row, facts: &Facts) -> Element<'static, Message> {
     let agent = row.agent;
     let choice: Element<'static, Message> =
         match (billing::offers_key(agent), billing::key_only(agent)) {
             (true, false) => modes(agent, row.billing),
             (true, true) => meta("API key only"),
-            (false, _) if agent.runs_locally() || matches!(agent, Agent::OpenCode) => {
-                meta("Your own models")
-            }
             (false, _) => meta("Your login only"),
         };
     let name = text(agent.label())
@@ -361,7 +367,10 @@ fn agent_row(row: &Row, facts: &Facts) -> Element<'static, Message> {
             true => column![name, choice].spacing(space::XS).into(),
             false => row![name, choice].align_y(Alignment::Center).into(),
         };
-    let mut body = column![head, meta(billing::explain(agent, row.billing))].spacing(space::XS);
+    // What a login means is said once, above the rows.
+    let explained =
+        (row.billing == Billing::Key).then(|| meta(billing::explain(agent, row.billing)));
+    let mut body = column![head].extend(explained).spacing(space::XS);
     if let Some(caution) = agent.caution() {
         body = body.push(text(caution).size(size::META).style(style::wait));
     }
@@ -372,6 +381,17 @@ fn agent_row(row: &Row, facts: &Facts) -> Element<'static, Message> {
         }
     }
     body.into()
+}
+
+/// Several agents that have nothing to choose, on one line.
+fn line(name: &'static str, agents: &str, says: &'static str) -> Element<'static, Message> {
+    column![
+        text(name).size(size::BODY).font(style::ui_medium()),
+        text(agents.to_string()).size(size::LABEL),
+        meta(says),
+    ]
+    .spacing(space::XS)
+    .into()
 }
 
 /// The section's rows, for Settings to place.
@@ -403,8 +423,24 @@ pub fn section(facts: Facts) -> Vec<Element<'static, Message>> {
     rows.push(meta(
         "Your login is the account you signed in with in each agent's own app. An API key is billed per token by its provider and is kept only in the macOS Keychain.",
     ));
+    let names = |keep: &dyn Fn(&Row) -> bool| {
+        let kept = facts.rows.iter().filter(|row| keep(row));
+        let names: Vec<&str> = kept.map(|row| row.agent.label()).collect();
+        names.join(", ")
+    };
     for row in &facts.rows {
-        rows.push(agent_row(row, &facts));
+        if row.found && !own_models(row.agent) {
+            rows.push(agent_row(row, &facts));
+        }
+    }
+    let own = names(&|row| row.found && own_models(row.agent));
+    if !own.is_empty() {
+        rows.push(line("Your own models", &own, "Nobody bills these turns."));
+    }
+    let missing = names(&|row| !row.found);
+    if !missing.is_empty() {
+        let says = "An agent is listed above once it is installed and the app is started again.";
+        rows.push(line("Not installed", &missing, says));
     }
     rows.push(Space::new().height(space::XS).into());
     rows
@@ -433,7 +469,8 @@ pub(super) fn scene(app: &mut super::App, show: &str) -> Task<Message> {
     let offset: f32 = std::env::var("KRANG_SELFTEST_OFFSET")
         .ok()
         .and_then(|offset| offset.parse().ok())
-        .unwrap_or(2005.0);
+        .unwrap_or(0.0);
+    app.bar.settings = super::settings::Page::Agents;
     let open = Task::done(Message::Shortcut(super::shortcuts::Action::Settings));
     let wait = Task::perform(
         tokio::time::sleep(std::time::Duration::from_millis(400)),
@@ -471,6 +508,7 @@ mod tests {
                 typed: Typed::default(),
                 said: None,
                 checking: false,
+                found: agent != Agent::Codex,
             })
             .collect();
         Facts {
@@ -507,6 +545,8 @@ mod tests {
         assert!(ui.find("Paste your API key").is_err());
         // DeepSeek has no login, so its key field is always there.
         assert!(ui.find("API key only").is_ok());
+        // One with nothing to choose is only named.
+        assert!(ui.find("Not installed").is_ok() && ui.find("Codex").is_ok());
         assert!(ui.find(crate::chat::deepseek::CAUTION).is_ok());
         assert!(ui.click("API key").is_ok());
         let sent: Vec<Message> = ui.into_messages().collect();

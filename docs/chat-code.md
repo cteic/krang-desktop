@@ -2,7 +2,24 @@
 
 The switch at the top of the rail shows one half of your work at Home:
 **Chat** for chats with no folder, **Code** for chats and terminals in one.
-It only filters the rail. Nothing is closed, moved or deleted.
+Each side has its own tabs in the top bar. Nothing is closed, moved or
+deleted.
+
+## Two sets of tabs
+
+- **The top bar shows one side's projects.** Example: on Chat it has
+  `household`, and on Code it has `tide-times`. Home is on both. A narrow
+  window has no switch, so its bar has every project.
+- **A switch goes back to where that side was left.** Example: leave Code on
+  `tide-times`, go to Chat, switch back, and `tide-times` is on show.
+- **Opening a project takes the switch to its side**, so Home from there is
+  that side's Home.
+- **A dot on the other side of the switch** means a chat there has something
+  to report.
+- Cmd+1 to Cmd+9 count the tabs that are shown.
+
+After a restart the window opens where it closed. The other side opens on
+its first tab at Home, or else its first open project.
 
 ## What each side lists
 
@@ -41,7 +58,6 @@ is Chat. A web pane alone is on both.
   there.
 - **A project's rail lists everything in it**, and shows the side its group
   is on. Example: `tide-times` is Code, and a household folder is Chat.
-  Choosing the other side in a project goes Home.
 - **Search chats is not filtered.** Cmd+Y finds a chat from either side.
 
 ## Ways to switch

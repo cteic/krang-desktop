@@ -351,9 +351,11 @@ pub(super) fn scene(app: &mut App, show: &str) -> Task<Message> {
     tasks.push(app.terminal_called(waiting[1], Some(Call::Message(said))));
     match show {
         "list" => tasks.push(app.show_pinned(super::Pinned::Dashboard)),
-        "settings" => tasks.push(Task::done(Message::Shortcut(
-            super::shortcuts::Action::Settings,
-        ))),
+        "settings" => {
+            app.bar.settings = super::settings::Page::Alerts;
+            let open = super::shortcuts::Action::Settings;
+            tasks.push(Task::done(Message::Shortcut(open)));
+        }
         _ => tasks.push(app.show_tab()),
     }
     Task::batch(tasks)

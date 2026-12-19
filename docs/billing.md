@@ -3,8 +3,8 @@
 Each agent's turns are paid one of two ways. **Your login** is the default:
 the account you signed in with in the agent's own app, such as a Claude or
 ChatGPT subscription. **API key** sends the turns to the provider's API,
-billed per token to a key you paste. Settings, under Billing, has one row per
-agent with its choice and one line on who is billed.
+billed per token to a key you paste. Settings, under Agents, has one row per
+installed agent that has a choice, and says who is billed for one on a key.
 
 | Agent | Your login | API key | Key variable the run gets |
 |---|---|---|---|

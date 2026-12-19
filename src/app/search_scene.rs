@@ -205,10 +205,17 @@ pub(super) fn imported(app: &mut App, show: &str) -> Task<Message> {
     if show == "rail-groups" {
         return Task::none();
     }
-    if show == "rail-personal" {
+    if show.starts_with("rail-personal") {
         let household = dirs::home_dir().unwrap_or_default();
         let household = household.join("made-up-sources/household");
-        return app.open_project(&household.to_string_lossy());
+        let opened = app.open_project(&household.to_string_lossy());
+        // `rail-personal-settings`: with the panel open, so each pane is
+        // at its narrowest.
+        if show == "rail-personal-settings" {
+            app.bar.settings = super::settings::Page::Chats;
+            app.bar.drawer = Some(super::topbar::Drawer::Settings);
+        }
+        return opened;
     }
     if show == "search-source" {
         let opened = app.open_search();

@@ -268,3 +268,69 @@ fn a_chat_already_open_is_held_once_the_file_says_so() {
     assert!(app.listed.said().is_some());
     assert!(app.listed.holds(&folder.path("src/ledger-app")));
 }
+
+/// Whether the top bar has a tab with this name.
+fn barred(app: &App, words: &str) -> bool {
+    simulator(app.top_bar()).find(words).is_ok()
+}
+
+#[test]
+fn each_side_has_its_own_tabs_and_goes_back_to_where_it_was_left() {
+    let folder = Folder::new("tabs");
+    let (mut app, runtime) = folder.boot();
+    let _inside = runtime.enter();
+    open(&mut app, folder.path("sources/household"));
+    open(&mut app, folder.path("src/tide-times"));
+    // Opening a code project took the switch to Code, and its bar is Code's.
+    assert_eq!(app.side(), Side::Code);
+    assert!(barred(&app, "tide-times") && !barred(&app, "household"));
+    open(&mut app, folder.path("src/ledger-app"));
+    // A narrow window has no switch, so its bar has both sides.
+    let width = std::mem::replace(&mut app.width, 600.0);
+    assert!(barred(&app, "household") && barred(&app, "ledger-app"));
+    app.width = width;
+
+    let _ = app.update(Message::Side(Side::Chat));
+    assert_eq!(app.place(), Some(folder.path("sources/household").as_str()));
+    assert!(barred(&app, "household"));
+    assert!(!barred(&app, "tide-times") && !barred(&app, "ledger-app"));
+    let tabs = app.tabs.len();
+    let _ = app.update(Message::Side(Side::Code));
+    assert_eq!(app.place(), Some(folder.path("src/ledger-app").as_str()));
+    assert_eq!(app.tabs.len(), tabs, "a switch opens and closes nothing");
+
+    // Home from a project is the Home of its side, and is gone back to.
+    let _ = app.update(Message::Bar(topbar::BarMessage::Home));
+    assert_eq!((app.place(), app.side()), (None, Side::Code));
+    let _ = app.update(Message::Side(Side::Chat));
+    assert!(app.place().is_some());
+    let _ = app.update(Message::Side(Side::Code));
+    assert_eq!((app.place(), app.side()), (None, Side::Code));
+    // The keys count the tabs that are shown.
+    let _ = app.update(Message::Shortcut(shortcuts::Action::GoToTab(1)));
+    assert_eq!(app.side(), Side::Code);
+    assert!(app.place().is_some());
+}
+
+#[test]
+fn one_press_shows_the_titles_of_held_chats_and_it_is_kept() {
+    let folder = Folder::new("titles");
+    let (mut app, runtime) = folder.boot();
+    let _inside = runtime.enter();
+    open(&mut app, folder.path("sources/household"));
+    assert!(shows(&app, sessions::HIDDEN_TITLE));
+    assert!(!shows(&app, "Draught in the back bedroom"));
+    let sent: Vec<Message> = {
+        let mut ui = simulator(app.rail());
+        assert!(ui.click("Show titles").is_ok());
+        ui.into_messages().collect()
+    };
+    for message in sent {
+        let _ = app.update(message);
+    }
+    assert!(shows(&app, "Draught in the back bedroom"));
+    assert!(!shows(&app, sessions::HIDDEN_TITLE) && !shows(&app, "Show titles"));
+    assert!(Prefs::load(&folder.state()).show_held);
+    let _ = app.open_search();
+    assert!(app.search.as_ref().unwrap().reveal_held);
+}

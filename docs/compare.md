@@ -25,7 +25,7 @@ is `src/app/compare.rs`.
 Each agent runs the way a read-only chat runs: in an empty folder,
 `compare/folder` in the state folder, with no `kd` tools and no earlier
 session. It runs on your login, or on the API key you chose for it in
-Settings, under Billing. Authentication stays in each agent's own CLI.
+Settings, under Agents. Authentication stays in each agent's own CLI.
 
 Each column shows:
 

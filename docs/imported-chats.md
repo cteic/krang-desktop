@@ -19,7 +19,7 @@ Search chats, and carried on in a new chat. They are never sent to again.
    "Tide Times" = "tide-times"
    ```
 
-2. Open Settings and press **Import past chats** under Past chats.
+2. Open Settings, Chats, and press **Import past chats**.
 
 The line under the button says what happened. Example: "15 chats: 9 in 7
 projects, 5 in Archive, 1 hidden as noise. 15 new." Press it again after
@@ -67,7 +67,8 @@ The first rule that fits wins.
 
 A held chat behaves as a chat opened on a sensitive issue: its title shows
 as `Title hidden` in lists and search, and only agents that run on this Mac
-are offered.
+are offered. **Show titles** beside the list shows them, and the choice is
+kept: see Settings, Privacy, **Show chats held to this Mac**.
 
 - **The archive is only read.** The importer opens no file in it for
   writing. It refuses to run when the app's state folder is inside the
