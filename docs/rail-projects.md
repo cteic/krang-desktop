@@ -5,14 +5,15 @@ project goes to its tab, or opens one.
 
 | Part | Side of the switch | What it shows |
 | --- | --- | --- |
-| **Dashboard** | Chat | Its own row |
-| **App** | both | Usage, Graph, Calendar, Worklog, Reviews, Compare and Plugins, each on its side. It starts closed |
 | Pinned projects | Chat | The folders under `pinned`, with a pin |
 | Your groups | see below | The projects you listed |
 | **Projects**, or **Other** | where each project belongs | Projects in no group: open ones, favourites and the 5 opened last |
 | **Archive** | Chat | Imported chats that belong to no project. It starts closed, lists the newest 20, and searches the rest |
 
 Open chats, files and earlier chats come under these.
+
+The app's own pages are not in this list. They are icons in the strip at
+the far left: see [guide.md](guide.md).
 
 A row shows how many chats the project has, not counting hidden noise. A
 dot means a chat in it has something to report. A lock means its chats are

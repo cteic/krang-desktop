@@ -2,8 +2,8 @@
 
 The Plugins page shows what each agent's CLI has installed: in which agent,
 what it adds, which tools its skills ask for, what it costs in tokens each
-turn, and how to switch it off. Open it from the quiet **Plugins** row under
-**App** in Home's rail, or with "Go to plugins" in the palette.
+turn, and how to switch it off. Open it from the last page icon in the strip
+at the far left, or with "Go to plugins" in the palette.
 
 ## Where each fact comes from
 

@@ -1,5 +1,5 @@
 //! The bar across the top: Home, a tab for each project, and at the right
-//! end search and the settings. The window's own buttons sit at its start,
+//! end search, with the settings in a narrow window. The window's own buttons sit at its start,
 //! so it is also what the window is moved by. The allowance in use is in
 //! the bar along the bottom: see `usage_bar.rs`.
 
@@ -438,12 +438,8 @@ impl App {
                     .on_double_click(Message::Bar(BarMessage::Zoom)),
             );
         let open = |drawer| Message::Bar(BarMessage::Toggle(drawer));
-        let end = row![
-            style::hint(
-                control(Icon::Search, false, Message::Shortcut(Action::Palette)),
-                "Search and commands",
-                Some("Cmd+K"),
-            ),
+        // A wide window has the settings at the foot of the strip.
+        let settings = (self.width < measure::NARROW).then(|| {
             style::hint(
                 control(
                     Icon::Settings,
@@ -452,8 +448,14 @@ impl App {
                 ),
                 "Themes and settings",
                 Some("Cmd+,"),
-            ),
-        ]
+            )
+        });
+        let end = row![style::hint(
+            control(Icon::Search, false, Message::Shortcut(Action::Palette)),
+            "Search and commands",
+            Some("Cmd+K"),
+        )]
+        .extend(settings)
         .spacing(space::XS)
         .align_y(Alignment::Center);
         let lights = match cfg!(target_os = "macos") {

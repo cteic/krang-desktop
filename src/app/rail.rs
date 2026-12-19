@@ -1,6 +1,7 @@
 //! The rail down the left of a wide window: what belongs to the place that
-//! is open in the top bar. Home has the app's pages, the projects in their
-//! groups (see `groups.rs`) and the chats with no project. A project has its documents, chats, editors and terminals.
+//! is open in the top bar. Home has the projects in their groups (see
+//! `groups.rs`) and the chats with no project. A project has its documents, chats, editors and terminals.
+//! The app's own pages are in the strip of icons beside it: see `strip.rs`.
 //! The Chat and Code switch at its top filters Home's list: see `side.rs`.
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text};
@@ -15,7 +16,7 @@ use crate::style::{self, Icon, measure, size, space};
 use super::projects::ProjectMessage;
 use super::shortcuts::Action;
 use super::side::Side;
-use super::{App, Body, Message, NewPane, Pinned, Tab};
+use super::{App, Body, Message, NewPane, Tab};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RailMessage {
@@ -70,7 +71,7 @@ impl App {
             RailMessage::Near(near) => self.rail_state.near = near,
             RailMessage::Grab => self.rail_state.held = true,
             RailMessage::To(x) => {
-                let width = x - measure::RAIL_GRIP / 2.0;
+                let width = x - measure::STRIP - measure::RAIL_GRIP / 2.0;
                 self.prefs.rail = width.clamp(prefs::RAIL_LEAST, prefs::RAIL_MOST);
             }
             RailMessage::Drop => {
@@ -196,32 +197,6 @@ impl App {
         .into()
     }
 
-    /// An always-on tab. The dashboard's row says when a chat has something
-    /// to report: the most urgent state, and how many are in it.
-    pub(super) fn pinned_row(&self, pinned: Pinned) -> Element<'_, Message> {
-        let urgent = self
-            .live
-            .headline()
-            .filter(|_| pinned == Pinned::Dashboard)
-            .and_then(|(state, count)| Some((super::chat::marker(state)?, count)));
-        let end = urgent.map(|(marker, count)| {
-            let count = text(count.to_string())
-                .size(size::META)
-                .style(style::inherit);
-            row![style::dot(marker), count]
-                .spacing(space::S)
-                .align_y(Alignment::Center)
-                .into()
-        });
-        self.rail_row(
-            pinned.icon(),
-            pinned.label(),
-            end,
-            self.pinned_of(self.tab()) == Some(pinned),
-            Message::Pinned(pinned),
-        )
-    }
-
     /// Tabs by their place in the window, the shown one with its panes
     /// under it when it has more than one.
     fn tab_rows(&self, tabs: Vec<usize>) -> Element<'_, Message> {
@@ -254,7 +229,7 @@ impl App {
         let mut list = column![].spacing(space::XXS);
         match place {
             None => {
-                list = list.push(self.app_rows()).push(self.group_rows());
+                list = list.push(self.group_rows());
             }
             Some(_) => {
                 list = list.push(self.rail_row(
@@ -338,7 +313,7 @@ impl App {
             .push(container(self.add_pane_button(true)).width(Length::Fill))
             .spacing(space::L)
             .padding(
-                Padding::from([space::S, space::L])
+                Padding::from([space::S, space::XS])
                     .bottom(space::XS)
                     .right(space::XXS),
             )

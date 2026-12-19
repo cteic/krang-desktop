@@ -37,7 +37,7 @@ while running. Dark is used when the system does not say.
 | A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
 | **+** | Opens a project |
 | The magnifier | Commands and panes, as Cmd+K |
-| The cog | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma |
+| The cog, in a narrow window | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma. A wide window has it at the foot of the strip |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
 
@@ -74,8 +74,33 @@ Home: chats with no folder, or chats and terminals in a folder. It only
 filters the rail. See [chat-code.md](chat-code.md).
 
 Home's rail lists your projects under headings you name in `settings.toml`.
-The app's own pages are under **App**, which starts closed. See
-[rail-projects.md](rail-projects.md).
+See [rail-projects.md](rail-projects.md).
+
+### The strip of icons
+
+A narrow column at the far left of a wide window has one icon for each of
+the app's own pages, and the settings at its foot.
+
+| Icon, top to bottom | Page |
+| ---- | ---- |
+| Four squares | Dashboard. A mark at its corner is the most urgent state of any chat |
+| A calendar | Calendar |
+| A clock | Worklog |
+| Two joined dots | Reviews. A number at its corner counts the pull requests that need you |
+| A chart | Usage |
+| A branch | Graph |
+| Two columns | Compare |
+| A list of ticks | Plugins |
+| A cog, at the foot | Settings, as Cmd+comma |
+
+- Rest the pointer on an icon to read its name.
+- The page on show has a filled icon.
+- Every page is there on both sides of the Chat and Code switch. Going to a
+  page of one side still moves the switch: see [chat-code.md](chat-code.md).
+- Reviews shows its number once a Reviews page is open and has read the pull
+  requests. Before that it shows none.
+- A window under 900 points wide has no strip. Use the command palette
+  there, such as "Go to the calendar".
 
 Drag the rail's right edge to make the rail wider or narrower. Double-click
 the edge to put it back. What you choose in the settings panel, and the
@@ -677,7 +702,7 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 
 ## The graph
 
-**Graph** in the rail lists Krang's questions, claims, evidence and
+**Graph** in the strip of icons lists Krang's questions, claims, evidence and
 decisions, and how they link your projects. Chat and Code are two views of
 one store, so a link may cross between them. `docs/graph.md` has the rules.
 
@@ -727,7 +752,7 @@ An emulator takes presses, drags and typing. A simulator is to look at.
 
 What each agent's CLI has installed, what it adds, what it costs in tokens
 each turn by that CLI's own figure, and buttons that ask before they switch
-one off. It is the quiet **Plugins** row under **App** in Home's rail.
+one off. It is the last page icon in the strip at the far left.
 `docs/plugins.md` has every rule.
 
 ## The reviews pane
@@ -858,7 +883,8 @@ Every chat is in one of five states, and each has its own marker in the
 rail: needs you (a ring), blocked (a square), ready (a bar), running (a
 dot) and idle (none). Ready means a turn ended and you have not looked at
 that chat since. The dashboard lists every open chat by
-urgency, and its row in the rail shows the most urgent state and a count.
+urgency, and its icon in the strip shows the most urgent state. The bar
+along the bottom counts each state.
 Cmd+J goes to the most urgent chat.
 
 ![The sessions list with a chat in every state](../tests/visual/sessions-dark.png)
@@ -1110,7 +1136,7 @@ a chat runs. `spend::history::record` and `record_hit` are there for it.
 
 ## The calendar
 
-The Calendar tab is right before Worklog in the rail. It shows a week or a
+The Calendar icon is right before Worklog in the strip. It shows a week or a
 day of your calendars, your hours and your plan, and it is where you add a
 calendar. `type = "calendar"` in a layout adds one as a pane, and
 `KRANG_SELFTEST_SHOW=calendar` goes to the tab.
@@ -1118,7 +1144,7 @@ calendar. `type = "calendar"` in a layout adds one as a pane, and
 
 ## The worklog
 
-The fourth always-on tab, under Dashboard, Usage and Calendar in the rail.
+The third icon in the strip, after Dashboard and Calendar.
 It tracks your hours by project, shows the day's calendar and lets you
 plan around it. `type = "worklog"` in a layout adds one as a pane.
 [docs/worklog.md](worklog.md) has the detail.

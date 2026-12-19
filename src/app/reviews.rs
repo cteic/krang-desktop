@@ -37,7 +37,7 @@ mod window;
 #[cfg(test)]
 mod ship_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use queue::Progress;
 use read::{read_local, read_marks};
@@ -288,12 +288,16 @@ impl ReviewsPane {
         listings.flat_map(|listing| listing.pulls.iter())
     }
 
+    /// How many pull requests need the person. None while they load.
+    pub fn needs_me(&self) -> Option<usize> {
+        (!self.loading).then(|| self.pulls().filter(|pull| rules::needs_me(pull)).count())
+    }
+
     pub fn status_note(&self) -> String {
-        if self.loading {
-            return String::from("Loading");
+        match self.needs_me() {
+            Some(needs) => format!("{needs} need you"),
+            None => String::from("Loading"),
         }
-        let needs = self.pulls().filter(|pull| rules::needs_me(pull)).count();
-        format!("{needs} need you")
     }
 
     pub fn view(&self, id: u64, available: &[Agent], mode: style::Mode) -> Element<'_, Message> {

@@ -140,10 +140,8 @@ fn a_heading_closes_and_is_still_closed_after_a_restart() {
     {
         let (mut app, runtime) = folder.boot();
         let _inside = runtime.enter();
-        assert!(!shows(&app, "Calendar"), "App starts closed");
-        toggle(&mut app, "app");
+        assert!(shows(&app, "household"), "a group starts open");
         toggle(&mut app, "group:Quiet");
-        assert!(shows(&app, "Calendar"));
         assert!(shows(&app, "Quiet") && !shows(&app, "household"));
         assert!(shows(&app, "1 project"));
     }
@@ -151,7 +149,7 @@ fn a_heading_closes_and_is_still_closed_after_a_restart() {
     assert_eq!(kept.get("group:Quiet"), Some(&false));
     let (mut app, runtime) = folder.boot();
     let _inside = runtime.enter();
-    assert!(shows(&app, "Calendar") && !shows(&app, "household"));
+    assert!(shows(&app, "Quiet") && !shows(&app, "household"));
     toggle(&mut app, "group:Quiet");
     assert!(shows(&app, "household"));
 }

@@ -1214,6 +1214,20 @@ pub fn hint<'a, Message: 'a>(
     )
 }
 
+/// The same for a control at the window's left edge.
+pub fn hint_beside<'a, Message: 'a>(
+    control: impl Into<Element<'a, Message>>,
+    says: &'a str,
+    shortcut: Option<&'a str>,
+) -> Element<'a, Message> {
+    hint_at(
+        control,
+        says,
+        shortcut,
+        iced::widget::tooltip::Position::Right,
+    )
+}
+
 /// The same for a control at the bottom of the window.
 pub fn hint_above<'a, Message: 'a>(
     control: impl Into<Element<'a, Message>>,

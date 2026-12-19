@@ -45,6 +45,9 @@ mod shortcuts;
 mod side;
 #[cfg(test)]
 mod side_tests;
+mod strip;
+#[cfg(test)]
+mod strip_tests;
 mod terminal;
 mod tool;
 mod topbar;
@@ -4577,7 +4580,8 @@ impl App {
             ]
             .into()
         } else {
-            let body = row![self.rail(), self.rail_grip(), grid].extend(self.drawer());
+            let body =
+                row![self.strip(), self.rail(), self.rail_grip(), grid].extend(self.drawer());
             column![self.top_bar(), body, self.usage_bar()].into()
         };
         let mut layers = stack![
@@ -4661,7 +4665,7 @@ fn leaf_ids(grid: &pane_grid::State<u64>, node: &pane_grid::Node) -> Vec<u64> {
         .collect()
 }
 
-/// A tab that is always on offer at the top of the rail.
+/// A tab that is always on offer, from the strip of icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pinned {
     Dashboard,
@@ -4669,7 +4673,6 @@ pub enum Pinned {
     Calendar,
     Worklog,
     Reviews,
-    /// Reached from a quiet row of its own, not from [`Pinned::ALL`].
     Plugins,
     /// One prompt to several agents, side by side.
     Compare,
@@ -4678,16 +4681,6 @@ pub enum Pinned {
 }
 
 impl Pinned {
-    const ALL: [Pinned; 7] = [
-        Pinned::Dashboard,
-        Pinned::Usage,
-        Pinned::Graph,
-        Pinned::Calendar,
-        Pinned::Worklog,
-        Pinned::Reviews,
-        Pinned::Compare,
-    ];
-
     fn label(self) -> &'static str {
         match self {
             Pinned::Dashboard => "Dashboard",

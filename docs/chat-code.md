@@ -10,11 +10,13 @@ It only filters the rail. Nothing is closed, moved or deleted.
 | --- | --- | --- |
 | Tabs and earlier chats | Chats with no folder: research, planning, personal | Chats in a folder, terminals, files, editors, previews |
 | Projects | Pinned ones, groups held to this Mac, the Archive | Every other group: see [rail-projects.md](rail-projects.md) |
-| Always-on tabs | Dashboard, Usage, Calendar, Worklog | Usage, Reviews, Compare, Plugins |
+| The side a page belongs to | Dashboard, Calendar, Worklog | Reviews, Compare, Plugins |
 | Other rows | New chat, New terminal, Search chats | The same |
 | New chat (Cmd+N) | Starts with no folder, read only | Starts where the focused pane works, read only |
 
-Usage is on both sides: it counts every agent, whatever the chat was about.
+The pages are not listed in the rail. Each has an icon in the strip at the
+far left, on both sides: see [guide.md](guide.md). Usage and Graph belong to
+both sides.
 Preview the app and Preview on both show only in a phone app's project,
 which is always Code.
 New terminal is on both: a terminal opened from Chat shows under Code.
@@ -36,7 +38,8 @@ is Chat. A web pane alone is on both.
 ## What stays in sight
 
 - **A page takes the switch to its side.** Example: on Chat, go to Reviews
-  from the palette. The switch moves to Code, where Reviews is listed. The
+  from the strip or the palette. The switch moves to Code, the side Reviews
+  belongs to. The
   switch is yours after that: choose Chat while Reviews is on show and it
   stays on Chat, through a restart too. Usage and Graph are on both sides
   and leave it alone.

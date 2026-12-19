@@ -129,7 +129,8 @@ fn the_rail_is_sized_by_its_edge_and_the_width_is_kept() {
     let mut bench = Bench::new("rail");
     let rail = Message::Rail;
     bench.send(rail(RailMessage::Grab));
-    bench.send(rail(RailMessage::To(324.0)));
+    // The pointer is counted from the window's edge, past the strip.
+    bench.send(rail(RailMessage::To(324.0 + crate::style::measure::STRIP)));
     assert_eq!(bench.kept().rail, prefs::RAIL);
     bench.send(rail(RailMessage::Drop));
     assert_eq!(bench.kept().rail, 320.0);
