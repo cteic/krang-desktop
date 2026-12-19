@@ -2532,5 +2532,7 @@ Pete answered both open questions with yes.
   ribbon thinner than 4 pixels is treated as 4 pixels thick. Where two
   ribbons cross, the one drawn last wins.
 
-**Not checked.** No test moves a pointer over either canvas. The tests
-cover which mark a point is on, what is lit and what is said.
+**Pointer events are tested, drawing is not.** Tests send moves and clicks
+to both canvases and check what is pointed at and what is kept. Example: a
+click on Codex keeps it, a second click lets it go. No test looks at the
+pixels drawn while the pointer is over a mark.

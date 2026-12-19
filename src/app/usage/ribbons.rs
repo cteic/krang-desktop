@@ -352,6 +352,66 @@ mod tests {
         assert_eq!(mark_at(&drawing, Point::new(880.0, 160.0)), None);
     }
 
+    const BOUNDS: Rectangle = Rectangle {
+        x: 40.0,
+        y: 100.0,
+        width: 900.0,
+        height: HEIGHT,
+    };
+
+    /// Sends one mouse event with the pointer at `at`, a place in the
+    /// drawing. Says whether the canvas asked to be drawn again.
+    fn send(flows: &Flows, kept: &mut Kept, event: mouse::Event, at: Point) -> bool {
+        let cursor = mouse::Cursor::Available(Point::new(at.x + BOUNDS.x, at.y + BOUNDS.y));
+        let program = Ribbons { flows };
+        let event = Event::Mouse(event);
+        let action: Option<canvas::Action<()>> =
+            canvas::Program::update(&program, kept, &event, BOUNDS, cursor);
+        action.is_some()
+    }
+
+    #[test]
+    fn moving_the_pointer_and_clicking_keep_and_let_go_of_a_mark() {
+        let flows = made(&turns());
+        let drawing = drawing(&flows, BOUNDS.width).expect("flows to draw");
+        let codex = node(&drawing, "Codex");
+        let (on, off) = (middle(codex), Point::new(450.0, 5.0));
+        let mark = Some(SankeyMark::Node(codex.id.clone()));
+        let moved = mouse::Event::CursorMoved { position: on };
+        let pressed = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let mut kept = Kept::default();
+
+        // Moving onto a node redraws once, and moving within it does not.
+        assert!(send(&flows, &mut kept, moved, on));
+        assert_eq!((&kept.over, &kept.chosen), (&mark, &None));
+        assert!(!send(&flows, &mut kept, moved, on));
+        // A click keeps it, and it stays kept when the pointer leaves.
+        assert!(send(&flows, &mut kept, pressed, on));
+        assert_eq!(kept.chosen, mark);
+        assert!(send(&flows, &mut kept, moved, off));
+        assert_eq!((&kept.over, &kept.chosen), (&None, &mark));
+        // A second click on it lets it go, and so does a click on nothing.
+        assert!(send(&flows, &mut kept, pressed, on));
+        assert_eq!(kept.chosen, None);
+        assert!(send(&flows, &mut kept, pressed, on));
+        assert!(send(&flows, &mut kept, pressed, off));
+        assert_eq!(kept.chosen, None);
+
+        // A click outside the canvas changes nothing.
+        assert!(send(&flows, &mut kept, pressed, on));
+        let outside = Point::new(-20.0, -50.0);
+        assert!(send(&flows, &mut kept, pressed, outside));
+        assert_eq!(kept.chosen, mark);
+        // The pointer is a hand over a mark and an arrow elsewhere.
+        let program = Ribbons { flows: &flows };
+        let hand = |at: Point| {
+            let cursor = mouse::Cursor::Available(Point::new(at.x + BOUNDS.x, at.y + BOUNDS.y));
+            canvas::Program::<()>::mouse_interaction(&program, &kept, BOUNDS, cursor)
+        };
+        assert_eq!(hand(on), mouse::Interaction::Pointer);
+        assert_eq!(hand(off), mouse::Interaction::default());
+    }
+
     #[test]
     fn pointing_at_an_agent_lights_only_its_own_routes() {
         let flows = made(&turns());

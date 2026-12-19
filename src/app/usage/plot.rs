@@ -492,6 +492,43 @@ mod tests {
     }
 
     #[test]
+    fn moving_the_pointer_redraws_only_when_the_column_changes() {
+        let days = month(1000);
+        let bounds = Rectangle {
+            x: 40.0,
+            y: 100.0,
+            width: 900.0,
+            height: HEIGHT,
+        };
+        let geometry = geometry(&days, None, 30, bounds.width).expect("days to draw");
+        let plot = Plot {
+            days: &days,
+            since: None,
+            drawn: 30,
+            chosen: 7,
+        };
+        let centre = |bar: usize| {
+            let bar = &geometry.bars[bar];
+            (bar.slot_x + bar.slot_width / 2.0) as f32
+        };
+        let mut over = None;
+        let mut move_to = |x: f32, y: f32| {
+            let position = Point::new(bounds.x + x, bounds.y + y);
+            let event = Event::Mouse(mouse::Event::CursorMoved { position });
+            let cursor = mouse::Cursor::Available(position);
+            let action: Option<canvas::Action<()>> =
+                canvas::Program::update(&plot, &mut over, &event, bounds, cursor);
+            (action.is_some(), over)
+        };
+        assert_eq!(move_to(centre(2), 60.0), (true, Some(2)));
+        // Elsewhere in the same column, at any height.
+        assert_eq!(move_to(centre(2) + 3.0, 150.0), (false, Some(2)));
+        assert_eq!(move_to(centre(3), 60.0), (true, Some(3)));
+        assert_eq!(move_to(10.0, 60.0), (true, None));
+        assert_eq!(move_to(centre(3), -20.0), (false, None));
+    }
+
+    #[test]
     fn nothing_is_drawn_with_fewer_days_than_asked_for() {
         assert!(geometry(&month(10)[..5], None, 30, 900.0).is_none());
         assert!(geometry(&[], None, 30, 900.0).is_none());
