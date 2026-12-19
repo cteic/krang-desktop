@@ -571,6 +571,10 @@ impl App {
             tasks.push(task);
         }
         app.active = active.min(app.tabs.len() - 1);
+        // A window that opens on a page of one side opens on that side.
+        if let Some(pinned) = app.pinned_of(app.tab()) {
+            app.follow_side(pinned);
+        }
         tasks.push(app.show_tab());
         if let Some((_, count)) = app.state_dir.as_deref().and_then(store::rescued) {
             tasks.push(app.say(format!(
@@ -2297,6 +2301,7 @@ impl App {
 
     /// Goes to an always-on tab, opening it when it is not open.
     fn show_pinned(&mut self, pinned: Pinned) -> Task<Message> {
+        self.follow_side(pinned);
         let open =
             (0..self.tabs.len()).find(|index| self.pinned_of(&self.tabs[*index]) == Some(pinned));
         if let Some(index) = open {

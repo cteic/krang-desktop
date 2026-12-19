@@ -49,7 +49,7 @@ impl Screen {
             second = second.push(self.switch(id, words, self.since, Act::Since));
         }
         let words = String::from("Side by side");
-        second = second.push(self.switch(id, words, self.split, Act::Split));
+        second = second.push(self.switch(id, words, self.splits(), Act::Split));
         second = second.push(self.switch(id, String::from("Files"), self.files, Act::Files));
         let first = first.spacing(space::M).align_y(iced::Center);
         let second = second.spacing(space::M).align_y(iced::Center);
