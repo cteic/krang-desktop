@@ -36,11 +36,38 @@ while running. Dark is used when the system does not say.
 | **Home** | Your dashboard, usage, worklog and reviews, and the chats that belong to no project |
 | A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
 | **+** | Opens a project |
-| The usage figure | The share used of the plan nearest its limit, or today's tokens when no agent gives a share. A press shows every agent. |
 | The magnifier | Commands and panes, as Cmd+K |
 | The cog | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
+
+### The bar along the bottom
+
+A thin bar under everything says what is left to spend and what wants you.
+
+| Part | What it shows |
+| ---- | ------------- |
+| An agent's mark, at the left | One for each agent whose CLI printed a share: a meter of its tightest limit, then each limit's share used and the time until it resets |
+| **84%** in amber | A fifth or less is left |
+| **Used up** in red | A limit is reached, or a turn ended at one. "back in 40 min" follows when the CLI printed a reset time |
+| "read 2 h ago" | The reading is an hour old or more. Its meter is grey |
+| "On this Mac" | The agent's model runs here and has no allowance |
+| "12.6k tokens today, no allowance read yet" | No CLI has printed a share. Nothing is estimated |
+| The counts, at the right | The chats that need you, are blocked, are ready or are working |
+| The clock | How long agents ran today in this app, from the turn lengths in `ledger.jsonl` |
+
+- An agent with no share printed has no mark in the bar. The usage panel
+  names it and says why.
+- A press on the left opens the usage panel, with every agent and the
+  tokens of today. A count goes to the dashboard, and the clock to the
+  worklog.
+- A window under 900 points wide keeps the marks, the shares and the
+  counts, and drops the words.
+- The figures are read at start and once a minute. The rules are in
+  `src/app/usage_bar.rs` and `src/shell/spend/standing.rs`.
+
+The top bar no longer has a usage figure. It showed the same share, or the
+same tokens of today.
 
 The **Chat** and **Code** switch at the top of the rail shows one half of
 Home: chats with no folder, or chats and terminals in a folder. It only

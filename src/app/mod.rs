@@ -50,6 +50,9 @@ mod tool;
 mod topbar;
 mod tour;
 mod usage;
+mod usage_bar;
+#[cfg(test)]
+mod usage_bar_tests;
 mod web;
 mod work;
 mod worklog;
@@ -4558,23 +4561,24 @@ impl App {
         let narrow = self.width < measure::NARROW;
         let panes = column![self.command_card(), self.panes_view()];
         let grid = container(panes).height(Length::Fill).padding(if narrow {
-            Padding::from([space::NONE, space::L]).bottom(space::L)
+            Padding::from([space::NONE, space::L]).bottom(space::XS)
         } else {
             Padding::from([space::NONE, space::L])
                 .left(space::NONE)
-                .bottom(space::L)
+                .bottom(space::XS)
         });
         let body: Element<'_, Message> = if narrow {
             column![
                 self.top_bar(),
                 self.tab_bar(),
                 container(self.notice_line()).padding(Padding::from([space::NONE, space::L])),
-                grid
+                grid,
+                self.usage_bar()
             ]
             .into()
         } else {
             let body = row![self.rail(), self.rail_grip(), grid].extend(self.drawer());
-            column![self.top_bar(), body].into()
+            column![self.top_bar(), body, self.usage_bar()].into()
         };
         let mut layers = stack![
             container(body)
@@ -4586,7 +4590,7 @@ impl App {
             let drawer = container(drawer)
                 .align_right(Length::Fill)
                 .height(Length::Fill)
-                .padding(Padding::default().top(measure::BAR));
+                .padding(Padding::default().top(measure::BAR).bottom(measure::FOOT));
             layers = layers.push(drawer);
         }
         if let Some(palette) = &self.palette {

@@ -339,7 +339,7 @@ impl App {
             .spacing(space::L)
             .padding(
                 Padding::from([space::S, space::L])
-                    .bottom(space::L)
+                    .bottom(space::XS)
                     .right(space::XXS),
             )
             .width(self.prefs.rail)
