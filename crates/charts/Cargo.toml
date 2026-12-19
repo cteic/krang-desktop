@@ -1,0 +1,13 @@
+[package]
+name = "cteic-charts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+description = "Chart maths with no drawing: scales, ticks, daily counts, bar and line geometry, Sankey layout"
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

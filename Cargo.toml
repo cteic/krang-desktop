@@ -15,7 +15,15 @@ path = "src/lib.rs"
 name = "krang-desktop"
 path = "src/main.rs"
 
+# The chart maths is its own crate with no UI in it, so another app can use
+# it. Every cargo command run here covers both.
+[workspace]
+members = ["crates/charts"]
+default-members = [".", "crates/charts"]
+exclude = ["vendor"]
+
 [dependencies]
+cteic-charts = { path = "crates/charts" }
 iced = { version = "0.14.0", features = ["tokio", "advanced", "markdown", "highlighter", "image", "canvas"] }
 # Already built for `iced`. Named for the quit patch, see vendor/README.md.
 iced_winit = { version = "0.14.0", default-features = false }
