@@ -208,6 +208,11 @@ scene home - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 # Code the chats and files in one. The chat on show stays listed on Code.
 scene rail-chat - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
+# The projects in their groups on each side, with imported chats counted,
+# and a personal folder's own tab: a held chat, its notes and the calendar.
+scene rail-groups - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-groups KRANG_NOW=$dashboard_now TZ=UTC
+scene rail-groups-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-groups KRANG_NOW=$dashboard_now TZ=UTC
+scene rail-personal - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-personal KRANG_NOW=$dashboard_now TZ=UTC
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
 # Billing in Settings: the login for every agent, then a key saved, then a
 # made-up key exported before the app started. The other scenes empty every

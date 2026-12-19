@@ -17,6 +17,9 @@ mod editor;
 mod feed;
 mod files;
 mod graph;
+mod groups;
+#[cfg(test)]
+mod groups_tests;
 #[cfg(test)]
 mod imported_tests;
 #[cfg(test)]
@@ -198,6 +201,7 @@ pub enum Message {
     Project(ProjectMessage),
     /// The rail's edge.
     Rail(rail::RailMessage),
+    Group(groups::GroupMessage),
     Bar(topbar::BarMessage),
     Settings(settings::SettingsMessage),
     /// An import of past chats ended: what it did, or why it did not.
@@ -316,6 +320,8 @@ pub struct App {
     notices: u64,
     /// What the last import of past chats did, and whether one is going.
     import_said: Option<String>,
+    /// The projects Home's rail lists, and the folders held to this Mac.
+    listed: crate::shell::rail::Rail,
     importing: bool,
     /// The work timer, and the break it may be on.
     breaks: breaks::Breaks,
@@ -539,6 +545,7 @@ impl App {
             // It stays until something else is said.
             notice: (!aside.is_empty()).then_some((0, aside)),
             import_said: None,
+            listed: Default::default(),
             importing: false,
             notices: 0,
         };
@@ -552,6 +559,12 @@ impl App {
             tasks.push(iced::system::theme().map(Message::SystemTheme));
         }
         tasks.push(app.read_glance());
+        app.read_rail();
+        if app.listed.refused.is_some()
+            && let Some(said) = app.listed.said()
+        {
+            tasks.push(app.say(said));
+        }
         let mut specs: Vec<TabSpec> = Vec::new();
         let mut active = 0;
         for path in &options.layouts {
@@ -580,6 +593,7 @@ impl App {
             tasks.push(task);
         }
         app.active = active.min(app.tabs.len() - 1);
+        app.hold_chats();
         tasks.push(app.show_tab());
         if let Some((_, count)) = app.state_dir.as_deref().and_then(store::rescued) {
             tasks.push(app.say(format!(
@@ -777,6 +791,11 @@ impl App {
                 // A chat that began on a sensitive issue stays on this Mac.
                 if held {
                     chat.keep_local();
+                }
+                // Nor does one in a folder the rail holds.
+                let folder = chat.directory.as_deref();
+                if folder.is_some_and(|folder| self.listed.holds_really(folder)) {
+                    chat.stay_local();
                 }
                 chat.read_standing(self.state_dir.as_deref(), usage::now());
                 // The folder for chats with no project is never a checkout,
@@ -1180,6 +1199,7 @@ impl App {
                 .map(|agent| (agent.label(), self.available.contains(agent)))
                 .collect(),
             billing: self.billing.facts(&self.prefs),
+            rail: self.listed.said(),
             import: settings::ImportFacts {
                 said: self.import_said.clone(),
                 busy: self.importing,
@@ -1228,7 +1248,7 @@ impl App {
                 .collect(),
             aliases: settings.folders,
             sources: settings.sources,
-            held: Default::default(),
+            held: self.listed.held_names.iter().cloned().collect(),
         };
         self.importing = true;
         self.import_said = Some(String::from("Importing past chats…"));
@@ -2222,8 +2242,8 @@ impl App {
         iced::widget::operation::focus(PROJECT_INPUT)
     }
 
-    /// Goes to a project: its tab when it has one, or else a new tab with
-    /// a chat in the project's folder. Nothing that is open is closed.
+    /// Goes to a project: its tab when it has one, or else a new tab in
+    /// the project's folder. Nothing that is open is closed.
     fn open_project(&mut self, path: &str) -> Task<Message> {
         let Some(path) = projects::resolve(path) else {
             return self.say(format!("{path} is not a folder"));
@@ -2239,23 +2259,11 @@ impl App {
             self.save();
             return self.show_tab();
         }
-        let chat = PaneKind::Chat {
-            agent: crate::chat::harness::preferred(&self.available),
-            directory: Some(path.clone()),
-            mode: crate::chat::Mode::ReadOnly,
-            trusted: false,
-            transcript: Default::default(),
-            model: None,
-            local_only: Some(false),
-            draft: String::new(),
-        };
+        let tree = self.project_tree(&path);
         let (tab, task) = self.build_tab(TabSpec {
             title: registry::name_of(&path),
             named: false,
-            tree: Tree::Pane(PaneSpec {
-                title: None,
-                kind: chat,
-            }),
+            tree,
             focus: Some(0),
             maximized: false,
             project: Some(path),
@@ -3069,6 +3077,7 @@ impl App {
             return Task::none();
         }
         let task = self.handle(message);
+        self.hold_chats();
         self.sync_web();
         self.mark_seen();
         self.mark_permits();
@@ -3464,6 +3473,7 @@ impl App {
             }
             Message::Project(message) => return self.project(message),
             Message::Rail(message) => return self.rail_update(message),
+            Message::Group(message) => return self.group_update(message),
             Message::Bar(message) => return self.bar_update(message),
             Message::Settings(message) => return self.settings(message),
             Message::Imported(said) => {
@@ -3674,12 +3684,7 @@ impl App {
         }) = self.panes.get_mut(&opened)
         {
             if local_only {
-                chat.keep_local();
-                if !chat.available.contains(&chat.agent)
-                    && let Some(first) = chat.available.first()
-                {
-                    chat.agent = *first;
-                }
+                chat.stay_local();
             }
             chat.draft = iced::widget::text_editor::Content::with_text(&draft);
         }

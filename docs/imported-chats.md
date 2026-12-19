@@ -61,6 +61,7 @@ The first rule that fits wins.
 | Rule | Example |
 | --- | --- |
 | A chat in a personal domain's folder is held to models on this Mac | a wellness chat |
+| A chat in a project of a `local_only` group is held: see [rail-projects.md](rail-projects.md) | a chat in a folder you listed there |
 | A `scope = personal` chat in career, household, legal or wellness is held wherever it lands | a career chat in a repo's project |
 | A client chat may use hosted models | owner's decision, 16 December 2026 |
 

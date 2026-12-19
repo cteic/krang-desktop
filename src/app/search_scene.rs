@@ -196,11 +196,20 @@ fn import_fixture(app: &mut App) -> Option<std::path::PathBuf> {
 
 /// `search-source`: imported chats found and narrowed to one app.
 /// `imported-chat`: a held imported chat, open. `imported-continue`: the
-/// new chat that carries it on, with its draft.
+/// new chat that carries it on, with its draft. `rail-groups`: the rail
+/// with the imported chats counted. `rail-personal`: a personal folder.
 pub(super) fn imported(app: &mut App, show: &str) -> Task<Message> {
     let Some(dir) = import_fixture(app) else {
         return Task::none();
     };
+    if show == "rail-groups" {
+        return Task::none();
+    }
+    if show == "rail-personal" {
+        let household = dirs::home_dir().unwrap_or_default();
+        let household = household.join("made-up-sources/household");
+        return app.open_project(&household.to_string_lossy());
+    }
     if show == "search-source" {
         let opened = app.open_search();
         let _ = app.search_update(SearchMessage::Typed(String::from("tide app")));

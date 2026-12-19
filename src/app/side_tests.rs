@@ -51,6 +51,11 @@ impl Folder {
         for saved in &chats {
             assert!(matches!(history::save(&self.state(), saved), Ok(Some(_))));
         }
+        // The pages are under the App heading, which starts closed.
+        crate::shell::prefs::change(&self.state(), |prefs| {
+            prefs.headings.insert(String::from("app"), true);
+        })
+        .unwrap();
         let (app, _unrun) = App::boot(crate::app::Options {
             state_dir: Some(self.state()),
             ..crate::app::Options::default()

@@ -2509,3 +2509,34 @@ was pressed. Nothing on screen said so. Pete opened it and asked where the
 graph was. The pane now opens on a map of every node in view, with the list
 one press away. The 50 node limit stays: past it the pane lists the nodes and
 asks for a filter. Pictures: `graph`, `graph-list` and `graph-both`.
+
+## 2026-12-19: the projects in Home's rail, under their groups
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327, the last
+part of it. The Chat and Code switch had merged, so the groups went on top.
+
+**What.** Home's rail lists projects under headings from `[rail]` in
+`settings.toml`. The switch picks which groups show. The app's own pages
+moved under one closed **App** heading. The Archive opens to its newest
+chats. A personal folder opens on a chat, its notes and the calendar.
+
+- **The hold is on the folder, not the list.** The same file that draws a
+  lock decides which agents a chat offers. It is checked when a chat is made
+  and again after every message, so a chat moved into a held project's tab,
+  or open when the file changed, is held too.
+- **The file can add to the hold and not take away.** The five personal
+  domain folders are held in code.
+- **No test looks at the real folders.** The default sources path is a
+  made-up one in a test build, so not even their existence is read.
+- **A name that matches nothing is said.** Settings lists it.
+
+Three glyphs (a lock, a pin, an archive box) were added to the icon font
+from the same Lucide version. The other 37 are unchanged, outline by
+outline.
+
+Evidence: 6 tests of the rules in `src/shell/rail.rs` and 6 window tests in
+`src/app/groups_tests.rs`. Pictures: `rail-groups`, `rail-groups-code` and
+`rail-personal`, dark and light.
+
+**Not checked.** The owner's own `settings.toml` and real folders. The hero
+and plugins tours now press App first, and were not recorded again.

@@ -18,7 +18,11 @@ use serde::Deserialize;
 use crate::shell::layout::expand_home;
 
 /// Where the personal domain folders are when `sources` is not set.
+#[cfg(not(test))]
 pub const SOURCES: &str = "~/.krang/sources";
+/// A test never looks at the real folders, not even for whether they exist.
+#[cfg(test)]
+pub const SOURCES: &str = "/made-up/krang-sources";
 
 #[derive(Debug, Default, Deserialize)]
 struct SettingsFile {

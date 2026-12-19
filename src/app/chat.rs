@@ -241,6 +241,22 @@ impl ChatPane {
         self.keep_where(|agent| !out.contains(&agent));
     }
 
+    /// As [`Self::keep_local`], and a chat with nothing in it moves to an
+    /// agent it may use: one with tools when there is one.
+    pub fn stay_local(&mut self) {
+        self.keep_local();
+        if self.available.contains(&self.agent) || !self.can_switch_agent() {
+            return;
+        }
+        let mut agents = self.available.iter().copied();
+        self.agent = agents
+            .find(|agent| agent.has_tools())
+            .or(self.available.first().copied())
+            .unwrap_or(Agent::Local);
+        self.model = None;
+        self.transcript.session_id = None;
+    }
+
     fn keep_where(&mut self, here: impl Fn(Agent) -> bool) {
         self.local_only = true;
         self.available.retain(|agent| here(*agent));
@@ -1220,7 +1236,7 @@ impl ChatPane {
         }
         if self.local_only && !imported {
             foot = foot.push(notice(String::from(
-                "Sensitive issue: this chat stays on a model that runs on this Mac.",
+                "This chat stays on a model that runs on this Mac.",
             )));
         }
         // An imported chat has no message box: it carries on in a new chat.

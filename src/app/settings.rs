@@ -37,6 +37,8 @@ pub struct Facts {
     pub agents: Vec<(&'static str, bool)>,
     pub billing: super::billing::Facts,
     pub import: ImportFacts,
+    /// What is wrong under `[rail]`, when something is.
+    pub rail: Option<String>,
 }
 
 /// What the panel says about importing past chats.
@@ -244,11 +246,15 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
         section("Agents", agents.collect()),
         section("Billing", super::billing::section(facts.billing)),
         section("Past chats", past),
-        section(
-            "Plans, calendars, breaks and agent paths",
-            vec![folder.into()],
-        ),
     ]
+    .extend(facts.rail.map(|said| {
+        let said = text(said).size(size::LABEL);
+        section("Projects in the rail", vec![said.into()])
+    }))
+    .push(section(
+        "Plans, calendars, breaks and agent paths",
+        vec![folder.into()],
+    ))
     .spacing(space::HUGE);
     scrollable(page)
         .id(scroll_id())

@@ -162,6 +162,8 @@ fn one_prompt_runs_on_each_ticked_agent_side_by_side() {
     let mut app = folder.boot();
     // Compare is on the Code side of the rail's switch.
     let _ = app.update(Message::Side(crate::app::side::Side::Code));
+    let app_heading = crate::app::groups::GroupMessage::Toggle(String::from("app"));
+    let _ = app.update(Message::Group(app_heading));
     assert!(shows(&app, "Compare"), "the rail has no way in");
     let id = open(&folder, &mut app);
     assert!(shows(&app, "Tick at least 2 agents."));

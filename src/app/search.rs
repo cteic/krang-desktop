@@ -232,6 +232,12 @@ fn start(dir: PathBuf, request: Request, asked: u64, latest: Arc<AtomicU64>) -> 
 impl App {
     /// Opens the panel, with the palette and the project list shut.
     pub(super) fn open_search(&mut self) -> Task<Message> {
+        let place = self.place().map(String::from);
+        self.open_search_in(place.as_deref())
+    }
+
+    /// Opens the panel on one project, or the Archive, or on everything.
+    pub(super) fn open_search_in(&mut self, place: Option<&str>) -> Task<Message> {
         self.palette = None;
         self.switcher = None;
         let mut agents: Vec<Agent> = Vec::new();
@@ -246,7 +252,7 @@ impl App {
         }
         agents.sort_by_key(|agent| Agent::ALL.iter().position(|known| known == agent));
         sources.sort_by_key(|source| Source::ALL.iter().position(|known| known == source));
-        let mut search = Search::new(self.place(), agents);
+        let mut search = Search::new(place, agents);
         search.sources = sources;
         search.has_noise = self.recent.iter().any(crate::shell::history::Entry::noise);
         self.search = Some(search);

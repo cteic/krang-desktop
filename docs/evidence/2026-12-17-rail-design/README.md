@@ -1,6 +1,6 @@
 # Design note: projects in the rail, and past chats imported (CTE-327)
 
-Status: agreed by the owner on 17 December 2026. Import, search, Continue and privacy are built; the rail waits for the Chat / Code switch.
+Status: agreed by the owner on 17 December 2026. Import, search, Continue and privacy were built that day, and the rail on 19 December, on top of the Chat / Code switch. `docs/rail-projects.md` says how it works now.
 
 The proposal: Home's rail lists every project, grouped by area from
 `settings.toml`. Inside a project, the rail lists its own chats, with

@@ -46,6 +46,10 @@ The **Chat** and **Code** switch at the top of the rail shows one half of
 Home: chats with no folder, or chats and terminals in a folder. It only
 filters the rail. See [chat-code.md](chat-code.md).
 
+Home's rail lists your projects under headings you name in `settings.toml`.
+The app's own pages are under **App**, which starts closed. See
+[rail-projects.md](rail-projects.md).
+
 Drag the rail's right edge to make the rail wider or narrower. Double-click
 the edge to put it back. What you choose in the settings panel, and the
 rail's width, are kept in `preferences.json` in the state folder.
@@ -696,7 +700,7 @@ An emulator takes presses, drags and typing. A simulator is to look at.
 
 What each agent's CLI has installed, what it adds, what it costs in tokens
 each turn by that CLI's own figure, and buttons that ask before they switch
-one off. It is the quiet **Plugins** row under Home's tabs in the rail.
+one off. It is the quiet **Plugins** row under **App** in Home's rail.
 `docs/plugins.md` has every rule.
 
 ## The reviews pane

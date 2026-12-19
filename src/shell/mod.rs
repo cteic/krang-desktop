@@ -15,6 +15,7 @@ pub mod only;
 pub mod paths;
 pub mod prefs;
 pub mod projects;
+pub mod rail;
 pub mod saver;
 pub mod spend;
 pub mod store;
