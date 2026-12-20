@@ -89,7 +89,7 @@ worth a banner. The file has no say over sounds or the Dock.
 
 An agent CLI run in a terminal pane calls you only if it prints one of the
 sequences above. Each agent decides that in its own settings file.
-Settings, under "Let an agent in a terminal call you", shows each line
+Settings, Alerts, under "Let an agent in a terminal call you", shows each line
 with a Copy button. The app changes no agent's settings.
 
 | Agent | File | Line | Source |

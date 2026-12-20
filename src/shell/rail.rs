@@ -79,6 +79,10 @@ pub struct Rail {
     held: Vec<PathBuf>,
     /// The names of the projects the file holds, for the import.
     pub held_names: Vec<String>,
+    /// The chat archive `[import]` names.
+    archive: Option<PathBuf>,
+    /// `[import]` could not be read, so its folders are not known.
+    pub import_unread: bool,
 }
 
 /// Turns the names in the file into folders.
@@ -148,10 +152,17 @@ impl Rail {
     /// `look` lists the repositories on disk: it runs only when the file
     /// has a name that no known project has.
     pub fn read(text: &str, known: &Projects, look: impl FnOnce() -> Vec<String>) -> Self {
-        let sources = import::settings::configured(text)
-            .map(|settings| settings.sources)
-            .unwrap_or_else(|_| expand_home(import::settings::SOURCES));
         let mut rail = Self::default();
+        let sources = match import::settings::configured(text) {
+            Ok(settings) => {
+                rail.archive = settings.archive;
+                settings.sources
+            }
+            Err(_) => {
+                rail.import_unread = true;
+                expand_home(import::settings::SOURCES)
+            }
+        };
         let table = match toml::from_str::<SettingsFile>(text) {
             Ok(file) => file.rail,
             Err(error) => {
@@ -242,6 +253,18 @@ impl Rail {
             }
         }
         self.held_names.extend(before.held_names.iter().cloned());
+        self.archive = self.archive.take().or_else(|| before.archive.clone());
+    }
+
+    /// What an agent whose model is not on this Mac may never read: the
+    /// held folders, the chat archive, and the chats and drafts the app
+    /// keeps under `state`.
+    pub fn private(&self, state: Option<&Path>) -> Vec<PathBuf> {
+        let kept = state.map(crate::shell::store::kept_chats);
+        let mut paths = self.held.clone();
+        paths.extend(self.archive.iter().cloned());
+        paths.extend(kept.into_iter().flatten());
+        paths
     }
 
     /// Whether a folder is held, or is inside one that is.

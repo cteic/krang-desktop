@@ -86,6 +86,8 @@ pub fn start(
         stay: (local_only && stand_in.is_none()).then_some(model),
         pay,
         program: stand_in,
+        // It is read only, in an empty folder: `guard::confine` holds it.
+        wall: None,
     };
     let started = runner::start(
         agent,

@@ -8,6 +8,7 @@ use iced_test::simulator;
 use super::groups::GroupMessage;
 use super::side::Side;
 use super::*;
+use crate::chat::Agent;
 use crate::chat::harness::runs_on_this_machine;
 use crate::shell::prefs::Prefs;
 
@@ -267,4 +268,130 @@ fn a_chat_already_open_is_held_once_the_file_says_so() {
     app.read_rail();
     assert!(app.listed.said().is_some());
     assert!(app.listed.holds(&folder.path("src/ledger-app")));
+}
+
+/// Whether the top bar has a tab with this name.
+fn barred(app: &App, words: &str) -> bool {
+    simulator(app.top_bar()).find(words).is_ok()
+}
+
+#[test]
+fn each_side_has_its_own_tabs_and_goes_back_to_where_it_was_left() {
+    let folder = Folder::new("tabs");
+    let (mut app, runtime) = folder.boot();
+    let _inside = runtime.enter();
+    open(&mut app, folder.path("sources/household"));
+    open(&mut app, folder.path("src/tide-times"));
+    // Opening a code project took the switch to Code, and its bar is Code's.
+    assert_eq!(app.side(), Side::Code);
+    assert!(barred(&app, "tide-times") && !barred(&app, "household"));
+    open(&mut app, folder.path("src/ledger-app"));
+    // A narrow window has no switch, so its bar has both sides.
+    let width = std::mem::replace(&mut app.width, 600.0);
+    assert!(barred(&app, "household") && barred(&app, "ledger-app"));
+    app.width = width;
+
+    let _ = app.update(Message::Side(Side::Chat));
+    assert_eq!(app.place(), Some(folder.path("sources/household").as_str()));
+    assert!(barred(&app, "household"));
+    assert!(!barred(&app, "tide-times") && !barred(&app, "ledger-app"));
+    let tabs = app.tabs.len();
+    let _ = app.update(Message::Side(Side::Code));
+    assert_eq!(app.place(), Some(folder.path("src/ledger-app").as_str()));
+    assert_eq!(app.tabs.len(), tabs, "a switch opens and closes nothing");
+
+    // Home from a project is the Home of its side, and is gone back to.
+    let _ = app.update(Message::Bar(topbar::BarMessage::Home));
+    assert_eq!((app.place(), app.side()), (None, Side::Code));
+    let _ = app.update(Message::Side(Side::Chat));
+    assert!(app.place().is_some());
+    let _ = app.update(Message::Side(Side::Code));
+    assert_eq!((app.place(), app.side()), (None, Side::Code));
+    // The keys count the tabs that are shown.
+    let _ = app.update(Message::Shortcut(shortcuts::Action::GoToTab(1)));
+    assert_eq!(app.side(), Side::Code);
+    assert!(app.place().is_some());
+}
+
+#[test]
+fn one_press_shows_the_titles_of_held_chats_and_it_is_kept() {
+    let folder = Folder::new("titles");
+    let (mut app, runtime) = folder.boot();
+    let _inside = runtime.enter();
+    open(&mut app, folder.path("sources/household"));
+    assert!(shows(&app, sessions::HIDDEN_TITLE));
+    assert!(!shows(&app, "Draught in the back bedroom"));
+    let sent: Vec<Message> = {
+        let mut ui = simulator(app.rail());
+        assert!(ui.click("Show titles").is_ok());
+        ui.into_messages().collect()
+    };
+    for message in sent {
+        let _ = app.update(message);
+    }
+    assert!(shows(&app, "Draught in the back bedroom"));
+    assert!(!shows(&app, sessions::HIDDEN_TITLE) && !shows(&app, "Show titles"));
+    assert!(Prefs::load(&folder.state()).show_held);
+    let _ = app.open_search();
+    assert!(app.search.as_ref().unwrap().reveal_held);
+}
+
+/// The wall a new chat in `folder` would start behind, as the window sends.
+fn wall_of(
+    app: &App,
+    agent: Agent,
+    mode: crate::chat::Mode,
+    folder: &str,
+) -> Result<Option<crate::chat::wall::Wall>, String> {
+    let mut chat = ChatPane::new(
+        agent,
+        Some(folder.to_string()),
+        mode,
+        false,
+        Default::default(),
+    );
+    chat.private = app.listed.private(app.state_dir.as_deref());
+    let endpoints = crate::chat::harness::Endpoints::default();
+    chat.wall(None, Some(Path::new(folder)), &endpoints)
+}
+
+#[test]
+fn an_agent_that_can_edit_is_kept_out_unless_it_runs_on_this_mac() {
+    use crate::chat::Mode;
+    let folder = Folder::new("wall");
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat-archive");
+    let rail = format!(
+        "[[rail.groups]]\nname = \"Quiet\"\nprojects = [{:?}]\nlocal_only = true\n",
+        folder.path("plan-spring"),
+    );
+    let text = format!("archive = {archive:?}\n{rail}");
+    folder.settings(&text);
+    let (mut app, _runtime) = folder.boot();
+    let code = folder.path("src/tide-times");
+    let private = [
+        archive.clone(),
+        folder.0.join("plan-spring"),
+        folder.0.join("sources/household"),
+        folder.state().join("chats"),
+        folder.state().join("workspace.json"),
+    ];
+    for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+        let wall = wall_of(&app, agent, Mode::Edit, &code).unwrap().unwrap();
+        for path in &private {
+            assert!(wall.covers(path), "{agent:?} {}", path.display());
+        }
+        assert!(!wall.covers(Path::new(&code)));
+        // Nor can it be started in one.
+        let held = folder.path("sources/household");
+        let told = wall_of(&app, agent, Mode::Edit, &held).unwrap_err();
+        assert!(told.contains("Nothing was sent"), "{told}");
+    }
+    // A model on this Mac reads the held folder its chat works in.
+    let held = folder.path("sources/household");
+    assert_eq!(wall_of(&app, Agent::Local, Mode::Edit, &held), Ok(None));
+    // A slip in the file does not take the archive's wall down.
+    folder.settings(&format!("archve = \"x\"\n{rail}"));
+    app.read_rail();
+    let wall = wall_of(&app, Agent::Claude, Mode::Edit, &code);
+    assert!(wall.unwrap().unwrap().covers(&archive));
 }

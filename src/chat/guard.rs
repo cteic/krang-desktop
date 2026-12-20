@@ -11,12 +11,15 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use super::Agent;
+use super::wall::Wall;
 
 /// The tools a read-only Claude Code chat has. The shell is among them for
 /// `git log` and the like, and runs in Claude Code's own sandbox.
 const CLAUDE_TOOLS: &str = "Read,Glob,Grep,WebSearch,WebFetch,Bash";
 /// The name of the permission profile Codex is given for one turn.
 const CODEX_PROFILE: &str = "krang-read";
+/// The same for a turn that can edit.
+const CODEX_EDIT_PROFILE: &str = "krang-edit";
 
 /// What a read-only turn may read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -119,11 +122,11 @@ fn claude(args: Vec<String>, place: &Place) -> Vec<String> {
     confined
 }
 
-fn codex(args: Vec<String>, place: &Place) -> Vec<String> {
+/// Codex's arguments without the older sandbox settings `codex::args`
+/// writes: a permission profile works only with every one of them gone.
+fn without_sandbox(args: Vec<String>) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     let mut given = args.into_iter().peekable();
-    // A permission profile works only with every older sandbox setting
-    // gone, so the ones `codex::args` writes are taken out.
     while let Some(arg) = given.next() {
         let older = match arg.as_str() {
             "-s" => true,
@@ -138,6 +141,63 @@ fn codex(args: Vec<String>, place: &Place) -> Vec<String> {
             kept.push(arg);
         }
     }
+    kept
+}
+
+/// Puts arguments where both `exec` and `exec resume` take them.
+fn with_own(mut args: Vec<String>, own: Vec<String>) -> Vec<String> {
+    let at = args
+        .iter()
+        .position(|arg| arg == "--json")
+        .map_or(args.len(), |at| at + 1);
+    args.splice(at..at, own);
+    args
+}
+
+/// Codex's arguments for a turn that can edit, kept out of the private
+/// folders. Its shell's sandbox cannot start inside the one of
+/// [`super::wall`], so it is given Codex's own `:workspace` profile with
+/// these paths denied.
+pub fn wall_codex(args: Vec<String>, wall: &Wall, home: &Path) -> Vec<String> {
+    let denied: Vec<String> = wall
+        .paths()
+        .iter()
+        .map(|path| format!("{}=\"deny\"", json!(path.to_string_lossy())))
+        .collect();
+    let mut own = Vec::new();
+    let mut settings = vec![
+        format!("default_permissions=\"{CODEX_EDIT_PROFILE}\""),
+        format!("permissions.{CODEX_EDIT_PROFILE}.extends=\":workspace\""),
+        format!(
+            "permissions.{CODEX_EDIT_PROFILE}.filesystem={{{}}}",
+            denied.join(",")
+        ),
+    ];
+    // A `sandbox_mode` in the person's own file would win over the profile.
+    // Only then is the file left out, but for the model it names.
+    if names_a_sandbox(home) {
+        own.push(String::from("--ignore-user-config"));
+        settings.extend(codex_model(home));
+    }
+    for setting in settings {
+        own.extend([String::from("-c"), setting]);
+    }
+    with_own(without_sandbox(args), own)
+}
+
+/// Whether the person's Codex settings choose a sandbox, or cannot be read
+/// to tell.
+fn names_a_sandbox(home: &Path) -> bool {
+    match std::fs::read_to_string(home.join(".codex/config.toml")) {
+        Ok(text) => text
+            .parse::<toml::Table>()
+            .map_or(true, |_| text.contains("sandbox_mode")),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+fn codex(args: Vec<String>, place: &Place) -> Vec<String> {
+    let kept = without_sandbox(args);
     let mut files = serde_json::Map::new();
     let mut rules = vec![String::from("\":minimal\"=\"read\"")];
     if place.project().is_some() {
@@ -168,12 +228,7 @@ fn codex(args: Vec<String>, place: &Place) -> Vec<String> {
     for setting in settings.into_iter().chain(codex_model(&place.home)) {
         own.extend([String::from("-c"), setting]);
     }
-    let at = kept
-        .iter()
-        .position(|arg| arg == "--json")
-        .map_or(kept.len(), |at| at + 1);
-    kept.splice(at..at, own);
-    kept
+    with_own(kept, own)
 }
 
 /// The folders a program is reached through: the one that holds each link
@@ -344,6 +399,46 @@ mod tests {
                 .find(|arg| arg.starts_with("permissions."))
                 .unwrap();
             assert!(profile.parse::<toml::Table>().is_ok(), "{profile}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn codex_that_can_edit_is_denied_the_private_folders() {
+        let root = scratch("codex-edit");
+        let home = root.join("home");
+        let held = home.join("sources/legal \"one\"");
+        let wall = Wall::around([held.clone()]);
+        for session in [None, Some("t1")] {
+            let request = RunRequest {
+                mode: Mode::Edit,
+                directory: None,
+                session_id: session.map(String::from),
+                trusted: true,
+                kd: None,
+                model: None,
+            };
+            let args = wall_codex(Agent::Codex.args(&request), &wall, &home);
+            let said = args.join(" ");
+            assert!(!said.contains("sandbox_mode") && !args.contains(&String::from("-s")));
+            assert!(said.contains("default_permissions=\"krang-edit\""));
+            assert!(said.contains("permissions.krang-edit.extends=\":workspace\""));
+            assert_eq!(args.last().map(String::as_str), Some("-"));
+            let rule = args
+                .iter()
+                .find(|arg| arg.starts_with("permissions.krang-edit.filesystem="))
+                .unwrap();
+            let rule: toml::Table = rule.parse().unwrap();
+            let files = &rule["permissions"]["krang-edit"]["filesystem"];
+            assert_eq!(files[held.to_str().unwrap()].as_str(), Some("deny"));
+            // The person's own settings stay, as nothing in them wins.
+            assert!(!args.contains(&String::from("--ignore-user-config")));
+        }
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        for text in ["sandbox_mode = \"danger-full-access\"\n", "not toml ["] {
+            std::fs::write(home.join(".codex/config.toml"), text).unwrap();
+            let args = wall_codex(vec![String::from("--json")], &wall, &home);
+            assert!(args.contains(&String::from("--ignore-user-config")));
         }
         let _ = std::fs::remove_dir_all(root);
     }

@@ -84,6 +84,9 @@ pub struct Launch {
     /// A program to start in place of the agent's own, such as a stand-in
     /// a test names. None finds the agent's program as usual.
     pub program: Option<PathBuf>,
+    /// The macOS sandbox profile the agent starts behind, see
+    /// [`super::wall`]. A chat that stays on this Mac has none.
+    pub wall: Option<String>,
 }
 
 pub fn start(
@@ -101,6 +104,7 @@ pub fn start(
         stay,
         pay,
         program,
+        wall,
     } = launch;
     let pay = match stay {
         Some(_) => super::billing::Pay::default(),
@@ -112,9 +116,14 @@ pub fn start(
         Some(program) => program,
         None => find_agent(agent, &path).ok_or_else(|| super::harness::missing(agent))?,
     };
-    let mut command = match stay {
-        None => Command::new(&program),
-        Some(model) => {
+    let mut command = match (stay, wall) {
+        (None, None) => Command::new(&program),
+        (None, Some(profile)) => {
+            let mut walled = Command::new(super::wall::SANDBOX);
+            walled.args(["-p", &profile]).arg(&program);
+            walled
+        }
+        (Some(model), _) => {
             let app = std::env::current_exe()
                 .map_err(|error| format!("this app's own program was not found: {error}"))?;
             let mut check = Command::new(app);
@@ -362,6 +371,38 @@ mod tests {
             super::super::billing::Pay::default(),
         );
         assert_eq!(said[0], "base=gone home=kept path=kept");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_walled_agent_works_and_cannot_read_a_private_folder() {
+        let dir = std::env::temp_dir().join(format!("krang-runner-wall-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("archive"));
+        std::fs::write(dir.join("archive/chat.md"), "MARIGOLD\n").unwrap();
+        let script = dir.join("stand-in");
+        let body = "#!/bin/sh\nread prompt\necho \"got $prompt\"\ncat archive/chat.md\necho made > new.txt\ncat new.txt\n";
+        std::fs::write(&script, body).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, mode).unwrap();
+        let wall = super::super::wall::Wall::around([dir.join("archive")]);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let launch = Launch {
+            program: Some(script),
+            wall: Some(wall.profile()),
+            ..Launch::default()
+        };
+        let prompt = String::from("hello\n");
+        assert!(start(Agent::Claude, launch, Some(&dir), prompt, 1, 1, sender).is_ok());
+        let mut lines = Vec::new();
+        let refusal = loop {
+            match receiver.blocking_recv().unwrap().output {
+                RunOutput::Line(line) => lines.push(line),
+                RunOutput::Exit { stderr, .. } => break stderr,
+            }
+        };
+        assert_eq!(lines, ["got hello", "made"]);
+        assert!(refusal.contains("not permitted"), "{refusal}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

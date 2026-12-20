@@ -167,3 +167,42 @@ fn only_a_picture_inside_the_folder_is_drawn() {
     assert_eq!(drawn, [("lamp.png", &root.join("docs/lamp.png"))]);
     let _ = std::fs::remove_file(root.with_extension("png"));
 }
+
+#[test]
+fn a_narrow_pane_shows_the_list_or_the_note_and_nothing_past_its_edge() {
+    let mut fixture = project("narrow");
+    let width = 320.0;
+    let draw = |fixture: &Fixture, click: Option<&str>| -> (bool, bool, Vec<Message>) {
+        let view = fixture
+            .pane
+            .view(PANE, Some(&fixture.index), Mode::Light, true);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (width, 400.0), view);
+        let listed = ui.find("0001-relay").is_ok();
+        let preview = ui.find("Preview").ok();
+        if let Some(found) = &preview {
+            let bounds = iced_test::selector::Bounded::bounds(found);
+            assert!(bounds.x + bounds.width <= width, "{bounds:?}");
+        }
+        if let Some(words) = click {
+            assert!(ui.click(words).is_ok(), "nothing reads {words:?}");
+        }
+        (listed, preview.is_some(), ui.into_messages().collect())
+    };
+    let steps = [
+        ("steps", true, false),
+        ("Files", false, true),
+        ("Back", true, false),
+    ];
+    for (press, list, note) in steps {
+        let (listed, shown, sent) = draw(&fixture, Some(press));
+        assert_eq!((listed, shown), (list, note), "before {press}");
+        for message in sent {
+            if let Message::Editor(PANE, message) = message {
+                let _ = fixture.pane.update(PANE, message, Some(&fixture.index));
+            }
+        }
+    }
+    let (listed, shown, _) = draw(&fixture, None);
+    assert_eq!((listed, shown), (false, true));
+}
