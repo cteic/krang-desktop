@@ -12,8 +12,8 @@ use cteic_charts::sankey::{
 };
 use cteic_charts::sankey_hit::sankey_mark_at;
 use cteic_charts::sankey_marks::{
-    SankeyLabel, SankeyLabelOptions, SankeyMark, SankeyTrace, layout_sankey_labels,
-    read_sankey_mark_with, trace_sankey_path,
+    SankeyLabel, SankeyLabelOptions, SankeyMark, SankeyTrace, fit_sankey_label,
+    layout_sankey_labels, read_sankey_mark_with, trace_sankey_path,
 };
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, Text};
 use iced::widget::text;
@@ -34,6 +34,10 @@ const NARROW_WIDTH: f32 = 520.0;
 /// may be, in a wide drawing and in a narrow one.
 const WIDE: (f64, usize) = (190.0, 28);
 const NARROW: (f64, usize) = (120.0, 14);
+/// Average width of one character of a label.
+const CHARACTER_WIDTH: f64 = 7.0;
+/// Space between a label and its count, and between a count and the next column.
+const COUNT_GAP: f64 = 6.0;
 const ROUND: f32 = 2.0;
 const CHOSEN: f32 = 1.5;
 const HINT: &str = "Point at a flow to read it. Click to keep it lit.";
@@ -91,7 +95,33 @@ fn drawing(flows: &Flows, width: f32) -> Option<Drawing> {
     let mut fit = SankeyLabelOptions::new(f64::from(HEIGHT));
     fit.max_characters = max_characters;
     let labels = layout_sankey_labels(&layout, &fit);
+    let labels = fit_labels(labels, &layout, f64::from(width), max_characters);
     Some(Drawing { layout, labels })
+}
+
+/// Shorten each label to the room it has: up to the next column, or to the
+/// edge of the drawing for the last one. The count takes its room first, so
+/// it is never the part that is cut.
+fn fit_labels(
+    labels: Vec<SankeyLabel>,
+    layout: &SankeyLayout,
+    width: f64,
+    max_characters: usize,
+) -> Vec<SankeyLabel> {
+    let fitted = |mut label: SankeyLabel| {
+        let Some(node) = layout.nodes.iter().find(|node| node.id == label.node_id) else {
+            return label;
+        };
+        let later = layout.nodes.iter().map(|other| other.x);
+        let next = later.filter(|x| *x > node.x).min_by(f64::total_cmp);
+        let end = next.map_or(width, |x| x - COUNT_GAP);
+        let count = short(label.count).chars().count() as f64 * CHARACTER_WIDTH + COUNT_GAP;
+        let budget = ((end - label.x - count) / CHARACTER_WIDTH).floor().max(1.0);
+        let most = max_characters.min(budget as usize);
+        label.text = fit_sankey_label(&node.label, most);
+        label
+    };
+    labels.into_iter().map(fitted).collect()
 }
 
 fn mark_at(drawing: &Drawing, at: Point) -> Option<SankeyMark> {
@@ -327,6 +357,31 @@ mod tests {
         assert!(long.max() <= Some(NARROW.1));
         assert_eq!(drawing(&flows, 900.0), Some(wide));
         assert!(drawing(&Flows::default(), 900.0).is_none());
+    }
+
+    #[test]
+    fn a_label_ends_before_the_next_column_and_keeps_its_count() {
+        let flows = made(&turns());
+        for width in [900.0, 520.0, 400.0, 260.0] {
+            let drawing = drawing(&flows, width).expect("flows to draw");
+            for label in &drawing.labels {
+                let node = &drawing.layout.nodes[..];
+                let own = node.iter().find(|node| node.id == label.node_id);
+                let own = own.expect("a label has a node");
+                let later = node.iter().map(|node| node.x).filter(|x| *x > own.x);
+                let end = later.min_by(f64::total_cmp).unwrap_or(f64::from(width));
+                let count = short(label.count).chars().count() as f64 * CHARACTER_WIDTH;
+                let long = label.text.chars().count();
+                let ends = label.x + long as f64 * CHARACTER_WIDTH + COUNT_GAP + count;
+                // One character is always kept, however little room there is.
+                assert!(ends <= end || long == 1, "{} at {width}", label.text);
+                assert!(!label.text.is_empty());
+            }
+        }
+        // With room to spare a label is whole.
+        let wide = drawing(&flows, 1600.0).expect("flows to draw");
+        let whole = |name: &str| wide.labels.iter().any(|label| label.text == name);
+        assert!(whole("Claude Code") && whole("demo-api"));
     }
 
     #[test]
