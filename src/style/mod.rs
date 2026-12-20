@@ -154,6 +154,12 @@ pub mod measure {
     /// The panels that open from the right end of the top bar.
     pub const DRAWER: f32 = 320.0;
     pub const SIDEBAR: f32 = 184.0;
+    /// From this width a notes pane has its list beside the note.
+    pub const NOTES_BESIDE: f32 = 440.0;
+    /// From this width the calendar's date and its buttons share a line.
+    pub const DATE_LINE: f32 = 400.0;
+    /// Under this height the calendar's notes scroll with the day.
+    pub const CALENDAR_SHORT: f32 = 460.0;
     /// The same column with a project's documents, whose names run longer.
     pub const DOCUMENTS: f32 = 216.0;
     pub const PROPERTY_KEY: f32 = 88.0;

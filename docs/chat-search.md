@@ -60,7 +60,8 @@ the next match.
 - The search runs on this Mac. No model is asked, and nothing is sent.
 - A chat held to models on this Mac shows as `Title hidden` with no text.
   **Show held chats** shows them until the panel closes. The next panel
-  starts with them hidden again.
+  starts as Settings, Privacy, **Show chats held to this Mac** says. That is
+  off until you turn it on.
 - `kd` has no command that searches or lists the history, so an agent in a
   chat cannot read the results.
 - Only the app's own files in `chats/` are read. Chats in the trash, and the

@@ -16,6 +16,10 @@ pub enum SettingsMessage {
     Paint(Paint),
     Scale(f32),
     Sensitive(bool),
+    /// Show the titles and text of chats held to this Mac.
+    Held(bool),
+    /// Go to a page of the panel.
+    Page(Page),
     Outside(bool),
     MenuBar(bool),
     Alert(Choice, bool),
@@ -29,12 +33,42 @@ pub enum SettingsMessage {
     Import,
 }
 
+/// The pages of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Look,
+    Privacy,
+    Alerts,
+    Agents,
+    Chats,
+}
+
+impl Page {
+    pub const ALL: [Self; 5] = [
+        Self::Look,
+        Self::Privacy,
+        Self::Alerts,
+        Self::Agents,
+        Self::Chats,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Look => "Look",
+            Self::Privacy => "Privacy",
+            Self::Alerts => "Alerts",
+            Self::Agents => "Agents",
+            Self::Chats => "Chats",
+        }
+    }
+}
+
 /// What the panel says beside the choices themselves.
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     /// `KRANG_THEME` fixes light or dark, so the choice here waits.
     pub look_fixed: bool,
-    pub agents: Vec<(&'static str, bool)>,
     pub billing: super::billing::Facts,
     pub import: ImportFacts,
     /// What is wrong under `[rail]`, when something is.
@@ -122,7 +156,36 @@ fn section<'a>(name: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Me
     .into()
 }
 
-pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message> {
+/// The panel, one page of it at a time.
+pub fn view(prefs: &Prefs, mode: Mode, page: Page, facts: Facts) -> Element<'static, Message> {
+    let pages = Page::ALL.map(|of| {
+        let chosen = of == page;
+        (String::from(of.name()), chosen, SettingsMessage::Page(of))
+    });
+    let body = match page {
+        Page::Look => look_page(prefs, mode, facts.look_fixed),
+        Page::Privacy => privacy_page(prefs),
+        Page::Alerts => column![
+            section("Alerts", alert_rows(prefs)),
+            section("Let an agent in a terminal call you", guide_rows()),
+        ],
+        Page::Agents => column![section(
+            "Who pays for each agent",
+            super::billing::section(facts.billing)
+        )],
+        Page::Chats => chats_page(facts.import, facts.rail),
+    };
+    let body = scrollable(body.spacing(space::HUGE))
+        .id(scroll_id())
+        .direction(style::scroll_lane())
+        .style(style::scrollbar)
+        .height(Length::Fill);
+    column![parts(pages), body].spacing(space::XXL).into()
+}
+
+type Sections = iced::widget::Column<'static, Message>;
+
+fn look_page(prefs: &Prefs, mode: Mode, fixed: bool) -> Sections {
     let themes = PAINTS.map(|(paint, name)| {
         let chosen = prefs.paint == paint;
         let end: Element<'_, Message> = match chosen {
@@ -165,103 +228,98 @@ pub fn view(prefs: &Prefs, mode: Mode, facts: Facts) -> Element<'static, Message
         )
     });
     let mut light = vec![parts(look)];
-    if facts.look_fixed {
-        light.push(
-            text("KRANG_THEME is set, so it decides until the app starts without it.")
-                .size(size::META)
-                .style(style::muted)
-                .into(),
-        );
+    if fixed {
+        light.push(about(
+            "KRANG_THEME is set, so it decides until the app starts without it.",
+        ));
     }
-    let agents = facts.agents.into_iter().map(|(name, found)| {
-        row![
-            text(name).size(size::BODY).width(Length::Fill),
-            text(if found { "Found" } else { "Not installed" })
-                .size(size::META)
-                .style(style::muted),
-        ]
-        .align_y(Alignment::Center)
-        .into()
-    });
-    let folder = button(
-        text("Show settings.toml in Finder")
-            .size(size::BODY)
-            .font(style::ui_medium())
-            .style(style::inherit),
-    )
-    .padding(Padding::from([space::M, space::L]))
-    .style(style::secondary)
-    .on_press(Message::Settings(SettingsMessage::Folder));
-    let import_button = button(
-        text("Import past chats")
-            .size(size::BODY)
-            .font(style::ui_medium())
-            .style(style::inherit),
-    )
-    .padding(Padding::from([space::M, space::L]))
-    .style(style::secondary)
-    .on_press_maybe((!facts.import.busy).then_some(Message::Settings(SettingsMessage::Import)));
-    let mut past = vec![
-        text("Copies chats from the archive named under [import] in settings.toml. The archive is only read, and a second import adds nothing.")
-            .size(size::META)
-            .style(style::muted)
-            .into(),
-        container(import_button).into(),
-    ];
-    if let Some(said) = facts.import.said {
-        past.push(text(said).size(size::META).into());
-    }
-    let page = column![
+    let menu_bar = check(
+        "Menu bar icon",
+        "Brings the window back and says how many chats need you.",
+        prefs.menu_bar,
+        SettingsMessage::MenuBar,
+    );
+    column![
         section("Theme", themes.into()),
         section("Light or dark", light),
         section("Size", vec![parts(scale)]),
+        section("Mac", vec![menu_bar]),
+    ]
+}
+
+fn privacy_page(prefs: &Prefs) -> Sections {
+    column![
         section(
-            "Privacy",
+            "When someone can see your screen",
             vec![
                 check(
-                    "Show sensitive titles",
-                    "On the dashboard. Turn it off when someone can see your screen.",
-                    prefs.show_sensitive,
-                    SettingsMessage::Sensitive,
+                    "Show chats held to this Mac",
+                    "Their titles and text, in the rail, the sessions list and search. Other agents are never given them.",
+                    prefs.show_held,
+                    SettingsMessage::Held,
                 ),
                 check(
-                    "Count usage outside this app",
-                    "Reads token counts from other apps' records on this Mac, never what was said.",
-                    prefs.outside_usage,
-                    SettingsMessage::Outside,
+                    "Show sensitive titles",
+                    "The titles of sensitive issues, on the dashboard.",
+                    prefs.show_sensitive,
+                    SettingsMessage::Sensitive,
                 ),
             ],
         ),
         section(
-            "Mac",
+            "Usage",
             vec![check(
-                "Menu bar icon",
-                "Brings the window back and says how many chats need you.",
-                prefs.menu_bar,
-                SettingsMessage::MenuBar,
+                "Count usage outside this app",
+                "Reads token counts from other apps' records on this Mac, never what was said.",
+                prefs.outside_usage,
+                SettingsMessage::Outside,
             )],
         ),
-        section("Alerts", alert_rows(prefs)),
-        section("Let an agent in a terminal call you", guide_rows()),
-        section("Agents", agents.collect()),
-        section("Billing", super::billing::section(facts.billing)),
-        section("Past chats", past),
     ]
-    .extend(facts.rail.map(|said| {
-        let said = text(said).size(size::LABEL);
-        section("Projects in the rail", vec![said.into()])
-    }))
-    .push(section(
-        "Plans, calendars, breaks and agent paths",
-        vec![folder.into()],
-    ))
-    .spacing(space::HUGE);
-    scrollable(page)
-        .id(scroll_id())
-        .direction(style::scroll_lane())
-        .style(style::scrollbar)
-        .height(Length::Fill)
-        .into()
+}
+
+fn chats_page(import: ImportFacts, rail: Option<String>) -> Sections {
+    let press = |words: &'static str, message: Option<SettingsMessage>| {
+        button(
+            text(words)
+                .size(size::BODY)
+                .font(style::ui_medium())
+                .style(style::inherit),
+        )
+        .padding(Padding::from([space::M, space::L]))
+        .style(style::secondary)
+        .on_press_maybe(message.map(Message::Settings))
+    };
+    let import_now = (!import.busy).then_some(SettingsMessage::Import);
+    let mut past = vec![
+        about(
+            "Copies chats from the archive named under [import] in settings.toml. The archive is only read, and a second import adds nothing.",
+        ),
+        press("Import past chats", import_now).into(),
+    ];
+    past.extend(import.said.map(|said| text(said).size(size::META).into()));
+    column![section("Past chats", past)]
+        .extend(rail.map(|said| {
+            let said = text(said).size(size::LABEL);
+            section("Projects in the rail", vec![said.into()])
+        }))
+        .push(section(
+            "settings.toml",
+            vec![
+                about(
+                    "Your own file. It names the rail's groups, calendars, breaks, plans and agent paths. The app reads it and never writes it.",
+                ),
+                press(
+                    "Show settings.toml in Finder",
+                    Some(SettingsMessage::Folder),
+                )
+                .into(),
+            ],
+        ))
+}
+
+fn about(words: &'static str) -> Element<'static, Message> {
+    text(words).size(size::META).style(style::muted).into()
 }
 
 /// The panel's scroll, so a picture can show its lower sections.
@@ -417,20 +475,24 @@ mod tests {
 
     #[test]
     fn a_press_on_a_choice_asks_for_it() {
-        let facts = Facts {
-            agents: vec![("Claude Code", true), ("Codex", false)],
-            ..Facts::default()
-        };
-        let mut ui = iced_test::simulator(view(&Prefs::default(), Mode::Dark, facts));
+        let draw = |page| view(&Prefs::default(), Mode::Dark, page, Facts::default());
+        let mut ui = iced_test::simulator(draw(Page::Look));
         assert!(ui.click("Midnight").is_ok());
         assert!(ui.click("125%").is_ok());
+        assert!(ui.find("Show sensitive titles").is_err());
+        assert!(ui.click("Privacy").is_ok());
+        let mut sent: Vec<Message> = ui.into_messages().collect();
+        let mut ui = iced_test::simulator(draw(Page::Privacy));
+        assert!(ui.click("Show chats held to this Mac").is_ok());
         assert!(ui.click("Show sensitive titles").is_ok());
-        let sent: Vec<Message> = ui.into_messages().collect();
+        sent.extend(ui.into_messages());
         assert!(matches!(
             sent.as_slice(),
             [
                 Message::Settings(SettingsMessage::Paint(Paint::Midnight)),
                 Message::Settings(SettingsMessage::Scale(scale)),
+                Message::Settings(SettingsMessage::Page(Page::Privacy)),
+                Message::Settings(SettingsMessage::Held(true)),
                 Message::Settings(SettingsMessage::Sensitive(true)),
             ] if *scale == 1.25
         ));

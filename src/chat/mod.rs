@@ -24,6 +24,7 @@ pub mod runner;
 pub mod state;
 pub mod stay;
 pub mod transcript;
+pub mod wall;
 
 use serde::{Deserialize, Serialize};
 

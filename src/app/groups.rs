@@ -16,6 +16,7 @@ use crate::shell::rail::Rail;
 use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::{ProjectMessage, RECENT};
+use super::settings::SettingsMessage;
 use super::side::Side;
 use super::{App, Body, Message};
 
@@ -51,7 +52,7 @@ impl App {
             registry::discover(&roots)
         };
         let mut listed = Rail::read(&text, &self.projects, look);
-        if listed.refused.is_some() {
+        if listed.refused.is_some() || listed.import_unread {
             listed.keep_holds(&self.listed);
         }
         self.listed = listed;
@@ -362,18 +363,40 @@ impl App {
             false,
             Message::Group(GroupMessage::SearchArchive),
         ))
-        .extend(chats.take(ARCHIVE_SHOWN).map(kept_row))
+        .extend(self.reveal_held(chats.clone().take(ARCHIVE_SHOWN)))
+        .extend(
+            chats
+                .take(ARCHIVE_SHOWN)
+                .map(|entry| kept_row(entry, self.prefs.show_held)),
+        )
         .spacing(space::XXS)
         .into()
     }
+
+    /// The way to see the titles a list hides, when it hides any. The
+    /// choice is also in Settings, under Privacy.
+    pub(super) fn reveal_held<'a>(
+        &self,
+        mut listed: impl Iterator<Item = &'a Entry>,
+    ) -> Option<Element<'a, Message>> {
+        let hides = !self.prefs.show_held && listed.any(|entry| entry.local_only);
+        hides.then(|| {
+            button(text("Show titles").size(size::META).style(style::inherit))
+                .padding(Padding::from([space::S, space::L]))
+                .style(style::quiet)
+                .on_press(Message::Settings(SettingsMessage::Held(true)))
+                .into()
+        })
+    }
 }
 
-/// A chat that is not open, by its title. A press opens it.
-pub(super) fn kept_row(entry: &Entry) -> Element<'_, Message> {
+/// A chat that is not open, by its title. A press opens it. `show` gives
+/// the title of one held to this Mac.
+pub(super) fn kept_row(entry: &Entry, show: bool) -> Element<'_, Message> {
     // Clipped by the row, not cut by a count of letters, so a title uses
     // the width the rail has.
     let line = container(
-        text(super::rail::shown_title(entry))
+        text(super::rail::shown_title(entry, show))
             .size(size::LABEL)
             .style(style::inherit)
             .wrapping(text::Wrapping::None),

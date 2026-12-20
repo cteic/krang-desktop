@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use iced::widget::{Space, button, column, container, responsive, row, text};
-use iced::{Alignment, Element, Length, Padding, Task};
+use iced::{Alignment, Element, Length, Padding, Size, Task};
 
 use crate::shell::ledger;
 use crate::shell::worklog::feeds::Secret;
@@ -49,6 +49,8 @@ pub enum CalendarMessage {
     Act(i64, Act),
     /// List the projects to plan on, or put the list away.
     Choosing(bool),
+    /// In a short pane: show what the day leaves out, or put it away.
+    Notes(bool),
     /// Choose the project that blocks are planned on.
     Project(String),
     /// Read the settings again and fetch every calendar.
@@ -92,6 +94,8 @@ pub struct CalendarPane {
     /// The project a block is planned on. Empty is no project.
     project: String,
     choosing: bool,
+    /// The notes under a short pane's day are open.
+    noted: bool,
     calendars: Calendars,
     /// What to read when the reading that is under way ends.
     again: Option<Ask>,
@@ -137,6 +141,7 @@ impl CalendarPane {
             projects: Vec::new(),
             project: String::new(),
             choosing: false,
+            noted: false,
             calendars: Calendars::default(),
             again: None,
             form: links::Form::default(),
@@ -327,6 +332,7 @@ impl CalendarPane {
                     CalendarMessage::WholeDay(whole) => self.whole = whole,
                     CalendarMessage::Act(day, act) => self.act(day, act),
                     CalendarMessage::Choosing(choosing) => self.choosing = choosing,
+                    CalendarMessage::Notes(noted) => self.noted = noted,
                     CalendarMessage::Project(project) => {
                         self.project = project;
                         self.choosing = false;
@@ -356,7 +362,7 @@ impl CalendarPane {
     }
 
     /// What is on show, the buttons that move it, and the ways to see it.
-    fn head(&self, id: u64, view: View, wide: bool) -> Element<'_, Message> {
+    fn head(&self, id: u64, view: View, wide: bool, width: f32) -> Element<'_, Message> {
         let chip = |name: String, chosen: bool, message: Option<CalendarMessage>| {
             button(label(name).style(style::inherit))
                 .padding(Padding::from([space::XXS, space::L]))
@@ -377,9 +383,7 @@ impl CalendarPane {
             View::Day | View::Calendars => self.day == today,
         };
         let title = text(title).size(size::SUBTITLE).font(style::ui_strong());
-        let mut moves = row![title, Space::new().width(Length::Fill)]
-            .spacing(space::M)
-            .align_y(Alignment::Center);
+        let mut moves = row![].spacing(space::M).align_y(Alignment::Center);
         if view != View::Calendars {
             moves = moves
                 .push(go("Earlier", self.day - step, false))
@@ -407,7 +411,14 @@ impl CalendarPane {
                 .push(chip(whole, self.whole, Some(from_midnight)));
         }
         let tools = tools.push(chip(String::from("Refresh calendars"), false, refresh));
-        let mut head = column![moves, tools.wrap()].spacing(space::M);
+        // In a narrow pane the date has a line of its own.
+        let first: Element<'_, Message> = match width < measure::DATE_LINE {
+            true => column![title, moves].spacing(space::S).into(),
+            false => row![title, Space::new().width(Length::Fill), moves]
+                .align_y(Alignment::Center)
+                .into(),
+        };
+        let mut head = column![first, tools.wrap()].spacing(space::M);
         if self.choosing && view != View::Calendars {
             let mut projects = row![].spacing(space::S);
             for project in &self.projects {
@@ -425,7 +436,8 @@ impl CalendarPane {
     }
 
     /// The pane at a width. One too narrow for seven days shows the day.
-    fn at_width(&self, id: u64, width: f32) -> Element<'_, Message> {
+    fn at_size(&self, id: u64, size: Size) -> Element<'_, Message> {
+        let width = size.width;
         let wide = width >= measure::WEEK;
         let view = match self.shown() {
             View::Week if !wide => View::Day,
@@ -471,7 +483,7 @@ impl CalendarPane {
         if view != self.shown() {
             how.push_str(" The week needs a wider pane.");
         }
-        let mut pane = column![self.head(id, view, wide)].spacing(space::L);
+        let mut pane = column![self.head(id, view, wide, width)].spacing(space::L);
         if let Some(problem) = &self.problem {
             pane = pane.push(
                 container(label(problem.as_str()))
@@ -481,14 +493,29 @@ impl CalendarPane {
         }
         let notes = self.calendars.notes(&self.zone, self.now, &crowded, place);
         let how = (view != View::Calendars).then(|| meta(how));
-        let notes = column![how, notes].spacing(space::XXS);
+        let mut notes = column![how, notes].spacing(space::XXS);
+        // In a short pane the notes would leave the day no room.
+        if size.height < measure::CALENDAR_SHORT && view != View::Calendars {
+            let words = match self.noted {
+                true => "Hide the notes",
+                false => "Notes on this day",
+            };
+            let press = button(meta(words))
+                .padding(Padding::from([space::XXS, space::NONE]))
+                .style(style::plain)
+                .on_press(Message::Calendar(id, CalendarMessage::Notes(!self.noted)));
+            notes = match self.noted {
+                true => column![press, notes].spacing(space::XXS),
+                false => column![press],
+            };
+        }
         pane.push(container(body).height(Length::Fill))
             .push(notes)
             .into()
     }
 
     pub fn view(&self, id: u64) -> Element<'_, Message> {
-        container(responsive(move |size| self.at_width(id, size.width)))
+        container(responsive(move |size| self.at_size(id, size)))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(Padding::from([space::L, space::XL]))

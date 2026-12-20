@@ -50,6 +50,8 @@ pub enum Drawer {
 #[derive(Debug, Default)]
 pub struct Bar {
     pub drawer: Option<Drawer>,
+    /// The page Settings is on, kept while the app is open.
+    pub settings: settings::Page,
     hover: Option<String>,
     /// A project asked to close while it has several tabs. The second press
     /// closes it.
@@ -193,8 +195,8 @@ impl App {
         self.tab().project.as_deref()
     }
 
-    /// The projects with a tab in the bar: those with something open, and
-    /// the favourites.
+    /// The projects of both sides that may have a tab in the bar: those
+    /// with something open, and the favourites.
     pub(super) fn projects_shown(&self) -> Vec<String> {
         let of: Vec<Option<&str>> = self.tabs.iter().map(|tab| tab.project.as_deref()).collect();
         projects::groups(&self.projects, &of)
@@ -214,7 +216,13 @@ impl App {
             return;
         };
         let place = tab.project.clone();
+        if place.is_none() {
+            self.side_homes.insert(self.prefs.side, pane);
+        }
         self.last_shown.insert(place, pane);
+        self.follow_project();
+        let place = self.place().map(String::from);
+        self.side_places.insert(self.side(), place);
     }
 
     /// The tab last shown at a place, or its first.
@@ -228,8 +236,9 @@ impl App {
             .or_else(|| self.tabs.iter().position(here))
     }
 
+    /// Home, on the side that is on show.
     pub(super) fn go_home(&mut self) -> Task<Message> {
-        match self.tab_at(None) {
+        match self.home_tab(self.side()).or_else(|| self.tab_at(None)) {
             Some(index) => {
                 self.active = index;
                 self.show_tab()
@@ -238,12 +247,12 @@ impl App {
         }
     }
 
-    /// The `index`th tab of the top bar: Home, then the projects.
+    /// The `index`th tab of the top bar: Home, then this side's projects.
     pub(super) fn go_to_place(&mut self, index: usize) -> Task<Message> {
         if index == 0 {
             return self.go_home();
         }
-        match self.projects_shown().get(index - 1).cloned() {
+        match self.bar_projects().get(index - 1).cloned() {
             Some(path) => self.open_project(&path),
             None => Task::none(),
         }
@@ -530,7 +539,7 @@ impl App {
         if self.width >= measure::NARROW {
             return self.place_bar();
         }
-        let shown = self.projects_shown();
+        let shown = self.bar_projects();
         let width = tab_width(self.width, shown.len() + 1);
         let home = bar_button(
             row![
@@ -612,7 +621,12 @@ impl App {
             Drawer::Usage => ("Usage", usage_panel(&self.bar.glance)),
             Drawer::Settings => (
                 "Settings",
-                settings::view(&self.prefs, self.mode, self.settings_facts()),
+                settings::view(
+                    &self.prefs,
+                    self.mode,
+                    self.bar.settings,
+                    self.settings_facts(),
+                ),
             ),
         };
         let head = row![

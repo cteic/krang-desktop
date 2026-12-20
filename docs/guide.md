@@ -41,7 +41,7 @@ while running. Dark is used when the system does not say.
 | **+** after the tabs | A new chat here, as Cmd+N |
 | The folder | Opens a project, as Cmd+Shift+O |
 | The magnifier | Commands and panes, as Cmd+K |
-| The cog, in a narrow window | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma. A wide window has it at the foot of the strip |
+| The cog, in a narrow window | Settings, as Cmd+comma, in five pages: Look, Privacy, Alerts, Agents and Chats. A wide window has it at the foot of the strip |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
 
@@ -84,8 +84,8 @@ The top bar no longer has a usage figure. It showed the same share, or the
 same tokens of today.
 
 The **Chat** and **Code** switch at the top of the rail shows one half of
-Home: chats with no folder, or chats and terminals in a folder. It only
-filters the rail. See [chat-code.md](chat-code.md).
+Home: chats with no folder, or chats and terminals in a folder. Each side
+keeps its own place. See [chat-code.md](chat-code.md).
 
 The rail lists your projects under headings you name in `settings.toml`,
 at Home and in a project alike. The project that is open is marked, with
@@ -500,9 +500,10 @@ top bar has the tabs of the one that is open.
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- Cmd+2 to Cmd+9 count the projects with something open in them and the
-  favourites, favourites first. A narrow window shows them in that order
-  in its top bar. A wide window does not show the order.
+- Cmd+2 to Cmd+9 count the projects of the side on show, Chat or Code,
+  with something open in them, and that side's favourites, favourites
+  first. A narrow window has no switch: its top bar shows every project in
+  that order. A wide window does not show the order.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.

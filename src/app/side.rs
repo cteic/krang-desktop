@@ -1,18 +1,19 @@
-//! The Chat and Code switch at the top of the rail. It only filters what
-//! the rail and the top bar list at Home: nothing is closed or moved, and
-//! the tab on show is always listed. A project's rail is the side its group
-//! is on, and its top bar lists every tab in the project.
+//! The Chat and Code switch at the top of the rail. Each side has its own
+//! place: a switch goes back to where that side was left. It filters what
+//! the rail and the top bar list at Home. Nothing is closed, and the tab on
+//! show is always listed. A project's rail is the side its group is on, and
+//! its top bar lists every tab in the project.
 
 use std::path::Path;
 
 use iced::widget::{button, container, row, text};
-use iced::{Element, Length, Padding, Task};
+use iced::{Alignment, Element, Length, Padding, Task};
 
-use crate::chat::guard;
+use crate::chat::{guard, state};
 use crate::shell::history::Entry;
 use crate::shell::layout;
 pub use crate::shell::prefs::Side;
-use crate::style::{self, size, space};
+use crate::style::{self, measure, size, space};
 
 use super::{App, Body, Message, Pinned, Tab};
 
@@ -108,14 +109,90 @@ impl App {
         }
     }
 
-    /// Sets the switch and keeps it. From a project of the other side it
-    /// goes Home, where that side's work is.
+    /// Sets the switch, keeps it, and goes back to where that side was
+    /// left.
     pub(super) fn switch_side(&mut self, side: Side) -> Task<Message> {
-        self.choose(move |prefs| prefs.side = side);
-        match self.place().is_some() && side != self.side() {
-            true => self.go_home(),
-            false => Task::none(),
+        let from = self.side();
+        if from == side {
+            return Task::none();
         }
+        let place = self.place().map(String::from);
+        self.side_places.insert(from, place);
+        self.choose(move |prefs| prefs.side = side);
+        match self.left_at(side) {
+            Some(index) => {
+                self.active = index;
+                self.save();
+                self.show_tab()
+            }
+            None if self.place().is_some() => self.go_home(),
+            None => Task::none(),
+        }
+    }
+
+    /// The tab a side was left at. With none, as after a restart: a tab of
+    /// its own at Home, or else its first open project.
+    fn left_at(&self, side: Side) -> Option<usize> {
+        let project = |path: &str| self.tab_at(Some(path)).filter(|_| self.of_side(path, side));
+        match self.side_places.get(&side) {
+            Some(Some(path)) => project(path).or_else(|| self.home_tab(side)),
+            Some(None) => self.home_tab(side),
+            None => self.home_tab(side).or_else(|| {
+                let shown = self.projects_shown();
+                shown.iter().find_map(|path| project(path))
+            }),
+        }
+    }
+
+    /// The tab at Home last shown on a side, or the first that is that
+    /// side's alone.
+    pub(super) fn home_tab(&self, side: Side) -> Option<usize> {
+        let home = |tab: &Tab| tab.project.is_none();
+        let last = self.side_homes.get(&side);
+        let holds = |tab: &Tab| last.is_some_and(|last| tab.grid.iter().any(|(_, id)| id == last));
+        let mut tabs = self.tabs.iter();
+        tabs.position(|tab| home(tab) && holds(tab)).or_else(|| {
+            let mut tabs = self.tabs.iter();
+            tabs.position(|tab| home(tab) && self.tab_side(tab) == Some(side))
+        })
+    }
+
+    fn of_side(&self, path: &str, side: Side) -> bool {
+        self.listed.side_of(path) == side
+    }
+
+    /// The projects with a tab in the bar: the ones of the side on show. A
+    /// narrow window has no rail, so no switch, and its bar has them all.
+    pub(super) fn bar_projects(&self) -> Vec<String> {
+        let side = self.side();
+        let narrow = self.width < measure::NARROW;
+        let mut shown = self.projects_shown();
+        shown.retain(|path| narrow || self.of_side(path, side));
+        shown
+    }
+
+    /// A project takes the switch to its side, so Home from there is that
+    /// side's Home.
+    pub(super) fn follow_project(&mut self) {
+        let side = self.side();
+        if self.prefs.side != side {
+            self.choose(move |prefs| prefs.side = side);
+        }
+    }
+
+    /// The most urgent state among the chats of a side, so its part of the
+    /// switch can say that one waits there.
+    fn side_state(&self, side: Side) -> state::State {
+        let there = |tab: &&Tab| match tab.project.as_deref() {
+            Some(path) => self.of_side(path, side),
+            None => self.tab_side(tab) == Some(side),
+        };
+        let panes = self.tabs.iter().filter(there);
+        state::most_urgent(
+            panes
+                .flat_map(|tab| tab.grid.iter())
+                .filter_map(|(_, id)| self.pane_state(*id)),
+        )
     }
 
     /// A page of one side takes the switch with it.
@@ -138,6 +215,13 @@ impl App {
                 .size(size::LABEL)
                 .font(style::ui_medium())
                 .style(style::inherit);
+            let dot = (side != shown)
+                .then(|| super::chat::marker(self.side_state(side)))
+                .flatten();
+            let words = row![words]
+                .extend(dot.map(style::dot))
+                .spacing(space::S)
+                .align_y(Alignment::Center);
             button(container(words).center_x(Length::Fill))
                 .width(Length::Fill)
                 .padding(Padding::from([space::XS, space::XS]))

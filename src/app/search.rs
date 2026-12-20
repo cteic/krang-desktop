@@ -254,6 +254,7 @@ impl App {
         sources.sort_by_key(|source| Source::ALL.iter().position(|known| known == source));
         let mut search = Search::new(place, agents);
         search.sources = sources;
+        search.reveal_held = self.prefs.show_held;
         search.has_noise = self.recent.iter().any(crate::shell::history::Entry::noise);
         self.search = Some(search);
         // The word index is brought up to date while the first words are

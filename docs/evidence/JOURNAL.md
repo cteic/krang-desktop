@@ -2577,6 +2577,51 @@ Going to a page still moves the switch. A start does not.
 Evidence: `rail-groups-code` matches again, and the made-up Reviews scenes
 keep Code in their preferences, as a person who went to Reviews would have.
 
+## 2026-12-19, evening: the first use on real projects
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327. Pete imported
+1,258 past chats and opened a personal folder. Four things were wrong.
+
+- **Panes drew past their edge.** With Settings open, the notes pane's
+  buttons ran under the panel. The made-up pictures never had a personal
+  folder and Settings open together. A notes pane under 440 wide now shows
+  its list or its note, one at a time. The calendar puts its date on a line
+  of its own, and a short one puts its notes behind a press. A scene and two
+  tests hold it.
+- **Settings was one long list.** It has five pages now: Look, Privacy,
+  Alerts, Agents and Chats. An agent with nothing to choose is only named.
+- **Code projects had tabs on the Chat side.** Each side now has its own
+  tabs, and a switch goes back to where that side was left.
+- **Every earlier chat read `Title hidden`.** Hiding suits a shared screen,
+  not a whole list. One press shows them, and the choice is kept. An agent
+  that asks `kd` is still never given them.
+
+Pictures: `rail-personal-settings` and `settings-privacy` are new.
+
+## 2026-12-19, night: an agent that can edit is kept out of the private folders
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-340.
+
+**What.** A hosted agent in edit mode cannot read the chat archive, the
+app's kept chats or a folder held to this Mac. An agent on this Mac can.
+
+- **One wall for most agents.** A rule for each agent's file tool would miss
+  its shell, and some agents have no such rule. macOS refuses the paths to
+  the whole process instead.
+- **Codex needed another way.** Its shell has a macOS sandbox, and one
+  cannot start inside another. It gets its own profile with the same paths.
+- **Moving a folder would be a way round.** So the rule refuses moving a
+  private folder, or one that holds it, as well as reading it.
+- **It costs something.** `ps` and a second sandbox do not start behind it.
+
+Evidence: a test that tries links, moves and hard links on macOS itself, a
+stand-in agent that works behind the wall, a window test on the made-up
+archive, and one real turn each on Claude Code, Codex and Antigravity.
+
+`docs/read-guard.md` has the rules and what they cannot cover.
+
+**Not checked.** Gemini CLI and OpenCode. A real project that needs `ps`.
+
 ## 2026-12-19, night: a usage bar, a strip of icons, and tabs that belong to the open place
 
 Pete looked at a mock of the whole window and said to build it. Three
@@ -2625,3 +2670,16 @@ window. No picture shows an agent with two limits or one that is used up:
 the tests do. The bar reads the real clock in most scenes, so it says "No
 agent time today" beside a made-up worklog that has some. Cmd+1 to Cmd+9
 in a wide window is a call for Pete: places as now, or the tabs in the bar.
+
+## 2026-12-20: the keys stay, and each side's place meets the new bar
+
+Pete chose to keep Cmd+1 to Cmd+9 on Home and the projects, and to refine
+later. Two changes had landed meanwhile: each side of the switch keeps its
+own place, and Settings has five pages.
+
+- **A wide window has no project tabs to split by side.** Its bar has the
+  open place's tabs. What stays of the other change there: a switch goes
+  back to where that side was left, and the keys count that side's projects.
+- **A narrow window is as that change left it**: every project in its bar.
+
+Evidence: the pictures were redrawn from one full run after the merge.
