@@ -1235,6 +1235,13 @@ impl App {
             ));
             return Task::none();
         };
+        let subjects = match settings.subjects {
+            Ok(subjects) => subjects,
+            Err(refused) => {
+                self.import_said = Some(format!("Nothing was imported: {refused}."));
+                return Task::none();
+            }
+        };
         let listed = std::env::var(registry::ENV_ROOTS).ok();
         let roots = registry::roots(listed.as_deref(), dirs::home_dir().as_deref());
         let known = self
@@ -1251,6 +1258,7 @@ impl App {
             aliases: settings.folders,
             sources: settings.sources,
             held: self.listed.held_names.iter().cloned().collect(),
+            subjects,
         };
         self.importing = true;
         self.import_said = Some(String::from("Importing past chats…"));

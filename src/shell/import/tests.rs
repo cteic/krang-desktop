@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::archive::{self, Row, parse_csv};
-use super::place::Rules;
+use super::place::{Rules, Subject};
 use super::run::{self, Report, chat_id};
 use super::*;
 use crate::chat::transcript::Item;
@@ -36,6 +36,7 @@ fn rules() -> Rules {
         aliases: BTreeMap::from([(String::from("Tide Times"), String::from("tide-times"))]),
         sources: PathBuf::from("/made-up/sources"),
         held: Default::default(),
+        subjects: Vec::new(),
     }
 }
 
@@ -136,7 +137,7 @@ fn row(scope: &str, domain: &str, folder: &str) -> Row {
 #[test]
 fn each_rule_places_a_chat() {
     let rules = rules();
-    let place = |scope, domain, folder| rules.place(&row(scope, domain, folder));
+    let place = |scope, domain, folder| rules.place(&row(scope, domain, folder), "");
     // 1. Noise goes to the Archive, hidden.
     let noise = place("noise", "other", "tide-times");
     assert_eq!((noise.project.as_str(), noise.noise), (ARCHIVE, true));
@@ -152,7 +153,7 @@ fn each_rule_places_a_chat() {
         place("cteic", "engineering", "Tide Times").project,
         "tide-times"
     );
-    // 4. A personal domain goes to its folder, held to this Mac.
+    // 5. A personal domain goes to its folder, held to this Mac.
     let home = place("personal", "household", "");
     assert_eq!(home.project, "household");
     assert_eq!(
@@ -161,7 +162,7 @@ fn each_rule_places_a_chat() {
     );
     assert!(home.local_only);
     assert!(place("personal", "education", "").local_only);
-    // 5. Anything else is the Archive.
+    // 6. Anything else is the Archive.
     assert_eq!(place("unsure", "engineering", "old-spike").project, ARCHIVE);
     assert_eq!(place("cteic", "business", "").project, ARCHIVE);
     let hobby = place("personal", "engineering", "");
@@ -171,18 +172,93 @@ fn each_rule_places_a_chat() {
 #[test]
 fn a_personal_chat_in_a_held_domain_is_held_wherever_it_lands() {
     let rules = rules();
-    let in_repo = rules.place(&row("personal", "career", "tide-times"));
+    let in_repo = rules.place(&row("personal", "career", "tide-times"), "");
     assert_eq!(in_repo.project, "tide-times");
     assert!(in_repo.local_only);
-    let in_archive = rules.place(&row("personal", "legal", "old-spike"));
+    let in_archive = rules.place(&row("personal", "legal", "old-spike"), "");
     assert!(in_archive.local_only);
     // A project of a held rail group holds its chats too.
     let mut held = rules.clone();
     held.held.insert(String::from("ledger-app"));
     assert!(
-        held.place(&row("cteic", "engineering", "ledger-app"))
+        held.place(&row("cteic", "engineering", "ledger-app"), "")
             .local_only
     );
+}
+
+/// [`rules`], with two subjects.
+fn sorted() -> Rules {
+    Rules {
+        subjects: vec![
+            Subject::new("wellness", "fitness", &["Gym", "long run"]),
+            Subject::new("education", "guitar", &["guitar"]),
+        ],
+        ..rules()
+    }
+}
+
+#[test]
+fn a_subject_takes_chats_from_its_own_domain_and_the_unsorted() {
+    let rules = sorted();
+    let place = |scope: &str, domain: &str, title: &str, first: &str| {
+        let row = Row {
+            title: title.into(),
+            ..row(scope, domain, "")
+        };
+        rules.place(&row, first)
+    };
+    // By the title, in any case, and held because its domain is.
+    let gym = place("personal", "wellness", "A GYM plan", "");
+    assert_eq!(gym.project, "fitness");
+    assert_eq!(
+        gym.directory.as_deref(),
+        Some("/made-up/sources/wellness/fitness")
+    );
+    assert!(gym.local_only);
+    // By the first message, and from a chat with no domain of its own.
+    let chords = place("personal", "other", "Chords", "Which guitar chords first?");
+    assert_eq!(chords.project, "guitar");
+    assert!(chords.local_only, "education is held");
+    // Whole words, in order.
+    for title in ["Gymnastics", "A long way to run"] {
+        assert_eq!(place("personal", "wellness", title, "").project, "wellness");
+    }
+    // Not from another domain, another scope, or far down a long paste.
+    assert_eq!(
+        place("personal", "legal", "Gym contract", "").project,
+        "legal"
+    );
+    assert_eq!(place("cteic", "other", "Gym app", "").project, ARCHIVE);
+    assert!(place("noise", "other", "Gym", "").noise);
+    let paste = format!("{} gym", "x ".repeat(400));
+    assert_eq!(
+        place("personal", "wellness", "Notes", &paste).project,
+        "wellness"
+    );
+    // A folder that names a project comes first.
+    let repo = Row {
+        title: String::from("Gym"),
+        ..row("personal", "wellness", "tide-times")
+    };
+    assert_eq!(rules.place(&repo, "").project, "tide-times");
+}
+
+#[test]
+fn a_second_import_moves_old_chats_to_a_new_subject() {
+    let work = temp("subjects");
+    let state = work.join("state");
+    run::import(&state, &fixture(), &rules()).unwrap();
+    let moved = run::import(&state, &fixture(), &sorted()).unwrap();
+    assert_eq!((moved.added, moved.updated, moved.same), (0, 1, 14));
+    assert!(history::list_for(&state, "wellness").is_empty());
+    let fitness = history::list_for(&state, "fitness");
+    assert_eq!(fitness.len(), 1);
+    assert_eq!(fitness[0].title, "Stretches after a long run");
+    let kept = history::load(&state, &fitness[0].id).unwrap();
+    assert!(kept.local_only);
+    let again = run::import(&state, &fixture(), &sorted()).unwrap();
+    assert_eq!((again.added, again.updated, again.same), (0, 0, 15));
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 #[test]
