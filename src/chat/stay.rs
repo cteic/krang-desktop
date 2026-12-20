@@ -189,8 +189,14 @@ fn own_settings(agent: Agent, folder: &Path, home: Option<&Path>) -> Option<Stri
     None
 }
 
-/// The whole check, as it is made just before a message goes.
-fn check(agent: Agent, model: Option<&str>, endpoints: &Endpoints) -> Option<String> {
+/// What the settings say against a turn in `folder`, with nothing asked
+/// over the network.
+pub fn refusal_in(
+    agent: Agent,
+    model: Option<&str>,
+    endpoints: &Endpoints,
+    folder: &Path,
+) -> Option<String> {
     if let Some(why) = refusal(agent, model, endpoints) {
         return Some(why);
     }
@@ -205,8 +211,13 @@ fn check(agent: Agent, model: Option<&str>, endpoints: &Endpoints) -> Option<Str
     {
         return Some(format!("{name} is set, and it may name another model."));
     }
+    own_settings(agent, folder, dirs::home_dir().as_deref())
+}
+
+/// The whole check, as it is made just before a message goes.
+fn check(agent: Agent, model: Option<&str>, endpoints: &Endpoints) -> Option<String> {
     let folder = std::env::current_dir().unwrap_or_default();
-    if let Some(why) = own_settings(agent, &folder, dirs::home_dir().as_deref()) {
+    if let Some(why) = refusal_in(agent, model, endpoints, &folder) {
         return Some(why);
     }
     for (url, model) in calls(agent, model, endpoints) {

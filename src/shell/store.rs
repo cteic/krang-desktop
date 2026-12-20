@@ -72,6 +72,12 @@ pub fn keep_unsaved(dir: &Path, path: &str, text: &str) -> std::io::Result<PathB
     }
 }
 
+/// Where the app keeps what was said: the chats, and the workspace, which
+/// has each open chat's draft.
+pub fn kept_chats(dir: &Path) -> [PathBuf; 2] {
+    [super::history::chats_dir(dir), workspace_file(dir)]
+}
+
 fn workspace_file(dir: &Path) -> PathBuf {
     dir.join("workspace.json")
 }

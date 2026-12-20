@@ -28,6 +28,7 @@ mod choosing;
 mod finding;
 mod noting;
 mod own_copy;
+mod walling;
 
 pub use finding::FindMessage;
 pub use own_copy::CopyMessage;
@@ -91,6 +92,9 @@ pub struct ChatPane {
     /// The chat was opened on a sensitive issue, so it stays on a model
     /// that runs on this machine.
     pub(super) local_only: bool,
+    /// What an agent that is not on this Mac may never read. The window
+    /// sets it before each send.
+    pub(super) private: Vec<PathBuf>,
     /// Whether the list of agents is open.
     pub(super) choosing: bool,
     /// What is kept of each agent's allowance, read when the list opens
@@ -178,6 +182,7 @@ impl ChatPane {
             agent,
             available: Agent::ALL.to_vec(),
             local_only: false,
+            private: Vec::new(),
             choosing: false,
             standing: Vec::new(),
             turn_began: None,
@@ -576,6 +581,15 @@ impl ChatPane {
             true => crate::chat::harness::runs_on_this_machine(self.agent),
             false => self.agent.runs_locally(),
         };
+        let endpoints = crate::chat::harness::Endpoints::read();
+        let wall = match self.wall(request.model.as_deref(), folder.as_deref(), &endpoints) {
+            Ok(wall) => wall,
+            Err(error) => {
+                self.transcript.start_failed(error);
+                self.refresh();
+                return;
+            }
+        };
         let mut given: Vec<PathBuf> = Vec::new();
         let attached = self
             .attachments(&prompt, folder.as_deref())
@@ -603,6 +617,17 @@ impl ChatPane {
         if self.mode == Mode::ReadOnly {
             args = guard::confine(self.agent, args, &self.place(folder, given));
         }
+        // Codex takes the wall as a rule of its own. The profile is macOS's,
+        // so on another system the other agents have none.
+        let wall = match wall {
+            Some(wall) if self.agent == Agent::Codex => {
+                let home = dirs::home_dir().unwrap_or_default();
+                args = guard::wall_codex(args, &wall, &home);
+                None
+            }
+            Some(wall) if cfg!(target_os = "macos") => Some(wall.profile()),
+            _ => None,
+        };
         // An agent that takes the prompt as an argument gets nothing typed
         // on standard input.
         let typed = match self.agent.prompt_arg(&prompt) {
@@ -625,6 +650,7 @@ impl ChatPane {
                 stay: self.local_only.then(|| request.model.clone()),
                 pay: pay.clone(),
                 program: None,
+                wall,
             },
             directory.as_deref(),
             typed,

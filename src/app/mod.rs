@@ -3744,6 +3744,7 @@ impl App {
                     return making;
                 }
                 self.next_id += 1;
+                chat.private = self.listed.private(self.state_dir.as_deref());
                 let link = self
                     .tool
                     .as_ref()

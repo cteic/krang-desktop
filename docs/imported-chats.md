@@ -76,8 +76,8 @@ kept: see Settings, Privacy, **Show chats held to this Mac**.
 - **Imported chats are in the state folder,** outside every project, so a
   read-only agent cannot read them. `kd` has no command that lists the
   history.
-- **An agent in edit mode can read any file,** the archive included. See
-  `docs/read-guard.md`.
+- **A hosted agent in edit mode cannot read it** either, nor the archive.
+  See `docs/read-guard.md` for how, and for what that does not cover.
 
 ## An imported chat
 
