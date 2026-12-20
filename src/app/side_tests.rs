@@ -51,11 +51,6 @@ impl Folder {
         for saved in &chats {
             assert!(matches!(history::save(&self.state(), saved), Ok(Some(_))));
         }
-        // The pages are under the App heading, which starts closed.
-        crate::shell::prefs::change(&self.state(), |prefs| {
-            prefs.headings.insert(String::from("app"), true);
-        })
-        .unwrap();
         let (app, _unrun) = App::boot(crate::app::Options {
             state_dir: Some(self.state()),
             ..crate::app::Options::default()
@@ -92,8 +87,17 @@ fn rail_shows(app: &App, words: &str) -> bool {
     simulator(app.rail()).find(words).is_ok()
 }
 
-const CHAT_ROWS: [&str; 3] = ["Dashboard", "Calendar", "Worklog"];
-const CODE_ROWS: [&str; 3] = ["Reviews", "Compare", "Plugins"];
+/// Whether the top bar of a wide window shows these words.
+fn bar_shows(app: &App, words: &str) -> bool {
+    simulator(app.top_bar()).find(words).is_ok()
+}
+
+/// The page whose icon the strip marks as on show.
+fn page_shown(app: &App) -> Option<Pinned> {
+    let pages = app.strip_pages();
+    pages.iter().find(|page| page.shown).map(|page| page.pinned)
+}
+
 const CHAT_CHATS: [&str; 2] = ["Plan a weekend by the sea", "Compare three kettles"];
 
 #[test]
@@ -102,25 +106,19 @@ fn the_switch_lists_one_side_of_the_work_at_a_time() {
     let mut app = folder.boot();
     app.persist = false;
     assert_eq!(app.side(), Side::Chat, "a new window starts on Chat");
-    let both = ["Usage", "Chat", "Code", "Search chats", "New chat"];
-    for words in CHAT_ROWS.iter().chain(&CHAT_CHATS).chain(&both) {
+    let both = ["Chat", "Code", "Search chats", "New chat"];
+    for words in CHAT_CHATS.iter().chain(&both) {
         assert!(rail_shows(&app, words), "Chat does not list {words:?}");
     }
-    for words in CODE_ROWS.iter().chain(&["Draw the tide curve"]) {
-        assert!(!rail_shows(&app, words), "Chat lists {words:?}");
-    }
+    assert!(!rail_shows(&app, "Draw the tide curve"));
 
     let tabs = app.tabs.len();
     let _ = app.update(Message::Side(Side::Code));
     assert_eq!(app.side(), Side::Code);
-    for words in CODE_ROWS
-        .iter()
-        .chain(&["Draw the tide curve"])
-        .chain(&both)
-    {
+    for words in ["Draw the tide curve"].iter().chain(&both) {
         assert!(rail_shows(&app, words), "Code does not list {words:?}");
     }
-    for words in CHAT_ROWS.iter().chain(&CHAT_CHATS) {
+    for words in CHAT_CHATS {
         assert!(!rail_shows(&app, words), "Code lists {words:?}");
     }
     // Nothing was closed or opened: the switch only filters.
@@ -142,8 +140,8 @@ fn the_switch_is_kept_and_read_back() {
     drop(app);
     let again = folder.boot();
     assert_eq!(again.side(), Side::Code);
-    assert!(rail_shows(&again, "Reviews"));
-    assert!(!rail_shows(&again, "Dashboard"));
+    assert!(rail_shows(&again, "Draw the tide curve"));
+    assert!(!rail_shows(&again, "Plan a weekend by the sea"));
 }
 
 #[test]
@@ -154,12 +152,11 @@ fn the_tab_on_show_is_listed_whatever_the_switch_says() {
     // Reviews is on the Code side, and going to it takes the switch there.
     let _ = app.update(Message::Pinned(Pinned::Reviews));
     assert_eq!(app.side(), Side::Code);
-    assert!(rail_shows(&app, "Reviews"));
-    assert!(rail_shows(&app, "Compare"));
+    assert_eq!(page_shown(&app), Some(Pinned::Reviews));
     // The dashboard is on Chat, and takes it back.
     let _ = app.update(Message::Pinned(Pinned::Dashboard));
     assert_eq!(app.side(), Side::Chat);
-    assert!(!rail_shows(&app, "Reviews"));
+    assert_eq!(page_shown(&app), Some(Pinned::Dashboard));
     // Usage is on both, and leaves the switch alone.
     let _ = app.update(Message::Pinned(Pinned::Usage));
     assert_eq!(app.side(), Side::Chat);
@@ -169,13 +166,14 @@ fn the_tab_on_show_is_listed_whatever_the_switch_says() {
     let _ = app.update(Message::Reopen(String::from("c-code")));
     let shown = app.active;
     assert_eq!(app.tab_side(&app.tabs[shown]), Some(Side::Code));
-    assert!(rail_shows(&app, "Draw the tide curve"));
+    app.width = 1280.0;
+    assert!(bar_shows(&app, "Draw the tide curve"));
     let _ = app.update(Message::Pinned(Pinned::Dashboard));
-    assert!(!rail_shows(&app, "Draw the tide curve"));
+    assert!(!bar_shows(&app, "Draw the tide curve"));
     // It is still open, and the other side lists it.
     assert!(app.pane_holding("c-code").is_some());
     let _ = app.update(Message::Side(Side::Code));
-    assert!(rail_shows(&app, "Draw the tide curve"));
+    assert!(bar_shows(&app, "Draw the tide curve"));
 }
 
 #[test]

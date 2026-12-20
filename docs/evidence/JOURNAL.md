@@ -2622,6 +2622,87 @@ archive, and one real turn each on Claude Code, Codex and Antigravity.
 
 **Not checked.** Gemini CLI and OpenCode. A real project that needs `ps`.
 
+## 2026-12-20: past chats sorted by subject
+
+Harness and model: Claude Code, Claude Opus 5.5. Asked for by Pete after
+pinning two folders that sit inside personal domains.
+
+**What.** `[[subjects]]` in `settings.toml` names a folder inside a domain
+and the words that mean it. The importer puts a matching chat there. A
+second import moves the ones already imported.
+
+- **Words, not a model.** The rule can be read and changed, and no chat is
+  sent anywhere to be sorted. It will miss some chats and take a few wrongly.
+- **A table of its own.** `[import]` refuses a key it does not know, so a
+  key in it would have stopped the import in every older build.
+- **Held as before.** A folder inside a held domain was not itself held by
+  the importer's rule. It is now, so a sorted chat stays on this Mac.
+
+Evidence: tests on the made-up archive. The real one was not read, so how
+well the words fit it is not known.
+
+## 2026-12-19, night: a usage bar, a strip of icons, and tabs that belong to the open place
+
+Pete looked at a mock of the whole window and said to build it. Three
+changes, one commit each.
+
+**What.**
+
+- **A bar along the bottom.** Each agent whose CLI printed a share has its
+  mark, a meter, the share used and the time left. The right end counts the
+  chats in each state and how long agents ran today.
+- **A strip of icons at the far left.** One icon for each of the app's
+  pages, on both sides of the Chat and Code switch, with Settings at the
+  foot. The Dashboard row and the App heading left the rail.
+- **The top bar has the open place's tabs.** Its left names the place. The
+  rail lists the projects in a project as it does at Home, and is where
+  another one is chosen.
+
+**Why each choice.**
+
+- **No figure is made up.** An agent with no share printed has no mark in
+  the bar. With no share from any agent the bar says "no allowance read
+  yet" beside the tokens of today. Reviews has no count until a Reviews
+  page has read the pull requests.
+- **The usage figure left the top bar.** It showed the same share, or the
+  same tokens of today, and opened the same panel.
+- **The mock had no Chat and Code switch. The app keeps it.** Going to a
+  page from the strip still moves the switch to that page's side.
+- **Nothing saved changed, and no key changed.** A tab still belongs to a
+  project in `workspace.json`. Cmd+1 is still Home and Cmd+2 to Cmd+9 the
+  projects, though a wide window no longer shows that order.
+- **A narrow window is as it was** above the bar: it has no rail, so its top
+  bar keeps a tab for each project.
+- **The panes of a tab are still listed**, under "This tab" in the rail.
+
+Evidence: 6 window tests in `src/app/usage_bar_tests.rs`, 5 in
+`src/app/strip_tests.rs`, 5 new ones in `src/app/places_tests.rs` and 1 of
+the rule in `src/shell/spend/standing.rs`. 194 of the 196 pictures in
+`tests/visual` were redrawn from one full run: every scene has the bar or
+the rail. The two of the break cover did not change. `project`,
+`rail-groups-code`, `reviews` and `glance` show the result best.
+
+**Not checked.** The demo tours were edited to press the new places
+(`hero`, `plugins`, `usage`, `alerts`, `projects`) and were not recorded
+again, so the gallery and the pictures in `docs/images` show the old
+window. No picture shows an agent with two limits or one that is used up:
+the tests do. The bar reads the real clock in most scenes, so it says "No
+agent time today" beside a made-up worklog that has some. Cmd+1 to Cmd+9
+in a wide window is a call for Pete: places as now, or the tabs in the bar.
+
+## 2026-12-20: the keys stay, and each side's place meets the new bar
+
+Pete chose to keep Cmd+1 to Cmd+9 on Home and the projects, and to refine
+later. Two changes had landed meanwhile: each side of the switch keeps its
+own place, and Settings has five pages.
+
+- **A wide window has no project tabs to split by side.** Its bar has the
+  open place's tabs. What stays of the other change there: a switch goes
+  back to where that side was left, and the keys count that side's projects.
+- **A narrow window is as that change left it**: every project in its bar.
+
+Evidence: the pictures were redrawn from one full run after the merge.
+
 ## 2026-12-19: chart maths in its own crate, and a 7-day mean on the usage pane
 
 Pete wants the charts Foundry has on the web in the Rust apps too: usage

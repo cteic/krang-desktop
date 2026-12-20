@@ -189,24 +189,3 @@ impl PluginsPane {
         self.gate.asking().map(|(number, _)| number)
     }
 }
-
-impl super::App {
-    /// The quiet row under Home's tabs in the rail that opens this page.
-    pub(super) fn plugins_row(&self) -> iced::Element<'_, Message> {
-        use crate::style::{self, Icon, size, space};
-        use iced::widget::{button, row, text};
-        let shown = self.pinned_of(self.tab()) == Some(super::Pinned::Plugins);
-        let words = text("Plugins").size(size::META).style(style::muted);
-        let icon = style::icon(Icon::Tasks).style(style::muted);
-        button(
-            row![icon, words]
-                .spacing(space::L)
-                .align_y(iced::Alignment::Center),
-        )
-        .width(iced::Length::Fill)
-        .padding(iced::Padding::from([space::XS, space::L]))
-        .style(style::outline_item(shown))
-        .on_press(Message::Pinned(super::Pinned::Plugins))
-        .into()
-    }
-}

@@ -1,8 +1,8 @@
 # The calendar
 
 The Calendar tab shows a week or a day: the events of your calendars, the
-hours you worked and the blocks you planned. It sits in the rail right
-before Worklog. "Go to the calendar" in the command palette opens it, and
+hours you worked and the blocks you planned. Its icon is second in the strip
+at the far left. "Go to the calendar" in the command palette opens it, and
 `type = "calendar"` in a layout adds one as a pane.
 
 It is a viewer. Nothing is ever written to a calendar.

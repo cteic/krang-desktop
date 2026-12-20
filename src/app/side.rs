@@ -1,8 +1,8 @@
 //! The Chat and Code switch at the top of the rail. Each side has its own
-//! tabs in the top bar and its own place: a switch goes back to where that
-//! side was left. Nothing is closed, and the tab on show is always listed.
-//! A project's rail is the side its group is on, and lists everything in
-//! the project.
+//! place: a switch goes back to where that side was left. It filters what
+//! the rail and the top bar list at Home. Nothing is closed, and the tab on
+//! show is always listed. A project's rail is the side its group is on, and
+//! its top bar lists every tab in the project.
 
 use std::path::Path;
 

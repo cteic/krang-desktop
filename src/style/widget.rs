@@ -336,6 +336,19 @@ pub fn tab_surface(selected: bool, held: Held) -> impl Fn(&Theme) -> container::
     }
 }
 
+/// What holds one of a place's tabs in the top bar. The tab on show is
+/// filled, as the open project's tab is in a narrow window.
+pub fn place_tab(shown: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let tokens = tokens(theme);
+        container::Style {
+            background: shown.then_some(Background::Color(tokens.line)),
+            border: border::rounded(radius::M),
+            ..container::Style::default()
+        }
+    }
+}
+
 /// A pane listed under its tab. The current one sits on paper.
 pub fn outline_item(current: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
@@ -1206,6 +1219,42 @@ pub fn hint<'a, Message: 'a>(
     says: &'a str,
     shortcut: Option<&'a str>,
 ) -> Element<'a, Message> {
+    hint_at(
+        control,
+        says,
+        shortcut,
+        iced::widget::tooltip::Position::Bottom,
+    )
+}
+
+/// The same for a control at the window's left edge.
+pub fn hint_beside<'a, Message: 'a>(
+    control: impl Into<Element<'a, Message>>,
+    says: &'a str,
+    shortcut: Option<&'a str>,
+) -> Element<'a, Message> {
+    hint_at(
+        control,
+        says,
+        shortcut,
+        iced::widget::tooltip::Position::Right,
+    )
+}
+
+/// The same for a control at the bottom of the window.
+pub fn hint_above<'a, Message: 'a>(
+    control: impl Into<Element<'a, Message>>,
+    says: &'a str,
+) -> Element<'a, Message> {
+    hint_at(control, says, None, iced::widget::tooltip::Position::Top)
+}
+
+fn hint_at<'a, Message: 'a>(
+    control: impl Into<Element<'a, Message>>,
+    says: &'a str,
+    shortcut: Option<&'a str>,
+    position: iced::widget::tooltip::Position,
+) -> Element<'a, Message> {
     let mut words = row![text(says).size(size::META)].spacing(space::M);
     if let Some(shortcut) = shortcut {
         words = words.push(
@@ -1219,7 +1268,7 @@ pub fn hint<'a, Message: 'a>(
         container(words)
             .padding(Padding::from([space::XS, space::M]))
             .style(tip),
-        iced::widget::tooltip::Position::Bottom,
+        position,
     )
     .gap(space::XS)
     .delay(HINT_DELAY)
@@ -1337,6 +1386,7 @@ pub fn gauge<'a, Message: 'a>(used: f32, tone: Tone) -> Element<'a, Message> {
                 let color = match tone {
                     Some(Tone::Bad) => tokens.bad,
                     Some(Tone::Wait) => tokens.wait,
+                    Some(Tone::Muted) => tokens.muted,
                     Some(_) => tokens.accent,
                     None => tokens.line,
                 };
@@ -1350,6 +1400,23 @@ pub fn gauge<'a, Message: 'a>(used: f32, tone: Tone) -> Element<'a, Message> {
         line = line.push(part(1000 - filled, None));
     }
     line.into()
+}
+
+/// An agent's mark: its letter in a box edged in the agent's chart colour.
+pub fn agent_mark<'a, Message: 'a>(letter: &'a str, slot: usize) -> Element<'a, Message> {
+    container(
+        text(letter)
+            .size(size::TAG)
+            .font(super::ui_strong())
+            .line_height(text::LineHeight::Relative(1.0)),
+    )
+    .center_x(measure::TICK)
+    .center_y(measure::TICK)
+    .style(move |theme: &Theme| {
+        let edge = super::chart::colour(theme, super::chart::Series::Agent(slot));
+        container::Style::default().border(outline(edge, radius::XS))
+    })
+    .into()
 }
 
 /// What stands in front of a name in the files pane.

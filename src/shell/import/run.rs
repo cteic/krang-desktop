@@ -7,7 +7,7 @@ use std::path::Path;
 use super::archive::{self, Chat};
 use super::place::{Placement, Rules};
 use super::{ARCHIVE, Origin};
-use crate::chat::transcript::Transcript;
+use crate::chat::transcript::{Item, Transcript};
 use crate::chat::{Agent, Mode};
 use crate::shell::history::{self, Put, Saved};
 
@@ -88,7 +88,7 @@ pub fn import(state: &Path, archive: &Path, rules: &Rules) -> Result<Report, Str
         ..Report::default()
     };
     for chat in read.chats {
-        let placement = rules.place(&chat.row);
+        let placement = rules.place(&chat.row, first_message(&chat));
         let saved = saved(&chat, &placement);
         let put = history::put_imported(state, &saved)
             .map_err(|error| format!("The history could not be written: {error}"))?;
@@ -108,6 +108,16 @@ pub fn import(state: &Path, archive: &Path, rules: &Rules) -> Result<Report, Str
     }
     history::reindex(state);
     Ok(report)
+}
+
+/// What a chat opens with. A message whose speaker was lost counts.
+fn first_message(chat: &Chat) -> &str {
+    let said = chat.items.iter().find_map(|item| match item {
+        Item::User { text } => Some(text.as_str()),
+        Item::Note { text } => Some(text.strip_prefix(SPEAKER_UNKNOWN).unwrap_or(text)),
+        _ => None,
+    });
+    said.unwrap_or_default()
 }
 
 /// The history's id for a chat: its source and its id in the archive, so

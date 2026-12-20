@@ -1,11 +1,11 @@
-# The allowance at the top right, then every figure.
+# The allowance at the bottom left, then every figure.
 cut
 await "Briefing"
 point @800,620
 wait 500
 roll
 wait 700
-click "of Antigravity"
+click @60,786
 wait 1800
 click "All usage and costs"
 wait 1800
