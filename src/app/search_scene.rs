@@ -184,6 +184,7 @@ fn import_fixture(app: &mut App) -> Option<std::path::PathBuf> {
         aliases: [(String::from("Tide Times"), String::from("tide-times"))].into(),
         sources: home.join("made-up-sources"),
         held: Default::default(),
+        subjects: Vec::new(),
     };
     let archive =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat-archive");
