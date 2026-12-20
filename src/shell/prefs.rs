@@ -33,7 +33,7 @@ pub enum Paint {
 
 /// Which half of the work the rail lists at Home: chats with no folder, or
 /// chats and terminals tied to a folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     #[default]
@@ -52,6 +52,9 @@ pub struct Prefs {
     pub scale: f32,
     /// Show the titles of sensitive issues on the dashboard.
     pub show_sensitive: bool,
+    /// Show the titles of chats held to this Mac in the rail, the sessions
+    /// list and search. An agent that asks `kd` is never given them.
+    pub show_held: bool,
     /// Count what the other apps' own records say, on the usage page.
     pub outside_usage: bool,
     /// Keep an icon in the menu bar.
@@ -83,6 +86,7 @@ impl Default for Prefs {
             rail: RAIL,
             scale: 1.0,
             show_sensitive: false,
+            show_held: false,
             outside_usage: true,
             menu_bar: true,
             billing: BTreeMap::new(),

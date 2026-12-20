@@ -38,13 +38,13 @@ while running. Dark is used when the system does not say.
 | **+** | Opens a project |
 | The usage figure | The share used of the plan nearest its limit, or today's tokens when no agent gives a share. A press shows every agent. |
 | The magnifier | Commands and panes, as Cmd+K |
-| The cog | Themes, light or dark, size, privacy and the menu bar mark, as Cmd+comma |
+| The cog | Settings, as Cmd+comma, in five pages: Look, Privacy, Alerts, Agents and Chats |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
 
 The **Chat** and **Code** switch at the top of the rail shows one half of
-Home: chats with no folder, or chats and terminals in a folder. It only
-filters the rail. See [chat-code.md](chat-code.md).
+Home: chats with no folder, or chats and terminals in a folder. Each side
+has its own project tabs. See [chat-code.md](chat-code.md).
 
 Home's rail lists your projects under headings you name in `settings.toml`.
 The app's own pages are under **App**, which starts closed. See
@@ -432,8 +432,8 @@ bar.
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- The top bar shows every project with something open in it, and every
-  favourite.
+- The top bar shows every project of the side on show, Chat or Code, with
+  something open in it, and every favourite of that side.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.

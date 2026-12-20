@@ -2576,3 +2576,24 @@ Going to a page still moves the switch. A start does not.
 
 Evidence: `rail-groups-code` matches again, and the made-up Reviews scenes
 keep Code in their preferences, as a person who went to Reviews would have.
+
+## 2026-12-19, evening: the first use on real projects
+
+Harness and model: Claude Code, Claude Opus 5.5. Issue CTE-327. Pete imported
+1,258 past chats and opened a personal folder. Four things were wrong.
+
+- **Panes drew past their edge.** With Settings open, the notes pane's
+  buttons ran under the panel. The made-up pictures never had a personal
+  folder and Settings open together. A notes pane under 440 wide now shows
+  its list or its note, one at a time. The calendar puts its date on a line
+  of its own, and a short one puts its notes behind a press. A scene and two
+  tests hold it.
+- **Settings was one long list.** It has five pages now: Look, Privacy,
+  Alerts, Agents and Chats. An agent with nothing to choose is only named.
+- **Code projects had tabs on the Chat side.** Each side now has its own
+  tabs, and a switch goes back to where that side was left.
+- **Every earlier chat read `Title hidden`.** Hiding suits a shared screen,
+  not a whole list. One press shows them, and the choice is kept. An agent
+  that asks `kd` is still never given them.
+
+Pictures: `rail-personal-settings` and `settings-privacy` are new.

@@ -308,6 +308,10 @@ pub struct App {
     bar: topbar::Bar,
     /// The pane last shown at each place of the top bar.
     last_shown: HashMap<topbar::Place, u64>,
+    /// The place each side of the switch was left at, and the pane each
+    /// side last showed at Home.
+    side_places: HashMap<side::Side, topbar::Place>,
+    side_homes: HashMap<side::Side, u64>,
     /// The window's width, which decides where the tabs go.
     width: f32,
     /// The tab whose name is being typed, and the name so far.
@@ -538,6 +542,8 @@ impl App {
             rail_state: rail::Rail::default(),
             bar: topbar::Bar::default(),
             last_shown: HashMap::new(),
+            side_places: HashMap::new(),
+            side_homes: HashMap::new(),
             width: window_size().0,
             renaming: None,
             tab_drag: None,
@@ -1194,11 +1200,7 @@ impl App {
     fn settings_facts(&self) -> settings::Facts {
         settings::Facts {
             look_fixed: Mode::from_env().is_some(),
-            agents: crate::chat::Agent::ALL
-                .iter()
-                .map(|agent| (agent.label(), self.available.contains(agent)))
-                .collect(),
-            billing: self.billing.facts(&self.prefs),
+            billing: self.billing.facts(&self.prefs, &self.available),
             rail: self.listed.said(),
             import: settings::ImportFacts {
                 said: self.import_said.clone(),
@@ -1295,6 +1297,8 @@ impl App {
                 let tell = |id| Message::Dashboard(id, DashboardMessage::Sensitive(show));
                 return Task::batch(open.into_iter().map(|id| Task::done(tell(id))));
             }
+            Set::Held(show) => self.choose(|prefs| prefs.show_held = show),
+            Set::Page(page) => self.bar.settings = page,
             Set::Outside(count) => {
                 self.choose(|prefs| prefs.outside_usage = count);
                 return self.read_glance();
@@ -2411,7 +2415,7 @@ impl App {
                 let Some(Body::Chat(chat)) = self.panes.get(id).map(|pane| &pane.body) else {
                     continue;
                 };
-                let hidden = chat.local_only && focused != Some(*id);
+                let hidden = chat.local_only && !self.prefs.show_held && focused != Some(*id);
                 let title = match self.pane_title(*id).filter(|_| !hidden) {
                     Some(title) => title,
                     None => String::from(sessions::HIDDEN_TITLE),
@@ -2914,7 +2918,11 @@ impl App {
             Action::NextTab | Action::PreviousTab => {
                 // Within the place that is open: the tabs the rail lists.
                 let here: Vec<usize> = (0..self.tabs.len())
-                    .filter(|index| self.tabs[*index].project == self.tab().project)
+                    .filter(|index| {
+                        let tab = &self.tabs[*index];
+                        *index == self.active
+                            || tab.project == self.tab().project && self.on_side(self.tab_side(tab))
+                    })
                     .collect();
                 let by = if action == Action::NextTab { 1 } else { -1 };
                 let at = here.iter().position(|index| *index == self.active);

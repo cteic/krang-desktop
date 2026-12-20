@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use iced::widget::text_editor::{self, Action, Binding, Cursor, Edit, Position};
 use iced::widget::{
-    Space, button, column, container, image, markdown, row, scrollable, stack, text, text_input,
+    Space, button, column, container, image, markdown, responsive, row, scrollable, stack, text,
+    text_input,
 };
 use iced::{Element, Length, Padding, Task};
 
@@ -54,6 +55,8 @@ pub enum EditorMessage {
     ToggleFolder(String),
     TreeScrolled(f32, f32),
     Sidebar(Sidebar),
+    /// In a narrow pane: show the list in place of the note, or go back.
+    Browse(bool),
     FindQuery(String),
     FindNext,
     Complete(Option<usize>),
@@ -117,6 +120,8 @@ pub struct EditorPane {
     completion: Option<Completion>,
     switcher: Option<Switcher>,
     sidebar: Sidebar,
+    /// In a narrow pane the list and the note take turns. True is the list.
+    browsing: bool,
     search_query: String,
     hits: Vec<SearchHit>,
     pub search_time: Option<Duration>,
@@ -162,6 +167,7 @@ impl EditorPane {
             completion: None,
             switcher: None,
             sidebar: Sidebar::Files,
+            browsing: false,
             search_query: String::new(),
             hits: Vec::new(),
             search_time: None,
@@ -258,6 +264,7 @@ impl EditorPane {
                 self.drafts.clear();
                 self.content = text_editor::Content::with_text(&text);
                 self.path = Some(path.to_string());
+                self.browsing = false;
                 self.error = None;
                 self.dirty = false;
                 self.conflict = None;
@@ -592,6 +599,10 @@ impl EditorPane {
                 self.set_mode(mode);
                 Task::none()
             }
+            EditorMessage::Browse(browsing) => {
+                self.browsing = browsing;
+                Task::none()
+            }
             EditorMessage::ToggleFolder(path) => {
                 if !self.expanded.remove(&path) {
                     self.expanded.insert(path);
@@ -722,7 +733,8 @@ impl EditorPane {
         )
     }
 
-    fn sidebar_view(&self, id: u64, index: Option<&Index>) -> Element<'_, Message> {
+    /// The list of notes, beside the note or in place of it.
+    fn sidebar_view(&self, id: u64, index: Option<&Index>, alone: bool) -> Element<'_, Message> {
         let message = move |message: EditorMessage| Message::Editor(id, message);
         let tab = |label: &'static str, which: Sidebar| {
             button(text(label).size(size::LABEL).style(style::inherit))
@@ -735,7 +747,20 @@ impl EditorPane {
             tab("Search", Sidebar::Search),
             tab("Tags", Sidebar::Tags)
         ]
+        // Back to the note that is open under the list.
+        .extend((alone && self.path.is_some()).then(|| {
+            button(text("Back").size(size::LABEL).style(style::inherit))
+                .padding(Padding::from([space::XS, space::M]))
+                .style(style::toggle(false))
+                .on_press(message(EditorMessage::Browse(false)))
+                .into()
+        }))
         .spacing(space::XXS);
+        let wide = match (alone, self.project) {
+            (true, _) => Length::Fill,
+            (false, true) => Length::Fixed(measure::DOCUMENTS),
+            (false, false) => Length::Fixed(measure::SIDEBAR),
+        };
         let Some(index) = index else {
             return column![
                 tabs,
@@ -745,7 +770,7 @@ impl EditorPane {
             ]
             .spacing(space::M)
             .padding(Padding::from([space::L, space::L]))
-            .width(measure::SIDEBAR)
+            .width(wide)
             .into();
         };
         let body: Element<'_, Message> = match self.sidebar {
@@ -935,11 +960,7 @@ impl EditorPane {
         ]
         .spacing(space::S)
         .padding(Padding::from([space::XS, space::L]).bottom(space::L))
-        .width(if self.project {
-            measure::DOCUMENTS
-        } else {
-            measure::SIDEBAR
-        })
+        .width(wide)
         .into()
     }
 
@@ -1032,13 +1053,27 @@ impl EditorPane {
         .into()
     }
 
-    pub fn view(
-        &self,
+    pub fn view<'a>(
+        &'a self,
         id: u64,
-        index: Option<&Index>,
+        index: Option<&'a Index>,
         mode: Mode,
         focused: bool,
-    ) -> Element<'_, Message> {
+    ) -> Element<'a, Message> {
+        responsive(move |size| self.at_width(id, index, mode, focused, size.width)).into()
+    }
+
+    /// The pane at a width. One too narrow for the list beside the note
+    /// shows one of them at a time.
+    fn at_width<'a>(
+        &'a self,
+        id: u64,
+        index: Option<&'a Index>,
+        mode: Mode,
+        focused: bool,
+        width: f32,
+    ) -> Element<'a, Message> {
+        let narrow = width < measure::NOTES_BESIDE;
         let message = move |message: EditorMessage| Message::Editor(id, message);
         let completion_open = self
             .completion
@@ -1190,6 +1225,14 @@ impl EditorPane {
             .height(Length::Fill);
 
         let mut modes = row![];
+        if narrow {
+            modes = modes.push(
+                button(text("Files").size(size::LABEL).style(style::inherit))
+                    .padding(Padding::from([space::XS, space::M]))
+                    .style(style::toggle(false))
+                    .on_press(message(EditorMessage::Browse(true))),
+            );
+        }
         if self.syntax == "md" {
             modes = modes
                 .push(mode_button("Edit", EditorMode::Edit, self.mode, id))
@@ -1226,11 +1269,16 @@ impl EditorPane {
             content = content.push(properties);
         }
         content = content.push(main).push(self.backlinks_view(id, index));
-        let body = row![
-            self.sidebar_view(id, index),
-            style::vline(),
-            content.width(Length::Fill)
-        ];
+        let body: Element<'_, Message> = match (narrow, self.browsing || self.path.is_none()) {
+            (true, true) => self.sidebar_view(id, index, true),
+            (true, false) => content.width(Length::Fill).into(),
+            (false, _) => row![
+                self.sidebar_view(id, index, false),
+                style::vline(),
+                content.width(Length::Fill)
+            ]
+            .into(),
+        };
 
         let mut layers = stack![body];
         if let Some(switcher) = &self.switcher {

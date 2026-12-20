@@ -129,7 +129,7 @@ printf '# Boiler\n\nServiced in March. The next one is due in a year.\n' \
   > "$HOME/made-up-sources/household/boiler.md"
 printf '# Windows\n\nThe back bedroom one lets in a draught.\n' \
   > "$HOME/made-up-sources/household/windows.md"
-for scene in rail-groups rail-groups-code rail-personal; do
+for scene in rail-groups rail-groups-code rail-personal rail-personal-settings; do
   case $scene in rail-groups-code) side=code ;; *) side=chat ;; esac
   for theme in dark light; do
     state="$work/state-$scene-$theme"

@@ -786,8 +786,12 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
             super::search_scene::scene(app, show)
         }
         Ok(
-            show @ ("search-source" | "imported-chat" | "imported-continue" | "rail-groups"
-            | "rail-personal"),
+            show @ ("search-source"
+            | "imported-chat"
+            | "imported-continue"
+            | "rail-groups"
+            | "rail-personal"
+            | "rail-personal-settings"),
         ) => super::search_scene::imported(app, show),
         // Presses "Refresh allowance" in the first usage pane.
         // `usage-plans` scrolls the pane down to its subscriptions,
@@ -864,7 +868,12 @@ fn showcase(app: &mut App, number: u32) -> Task<Message> {
         Ok("glance") => Task::done(Message::Bar(super::topbar::BarMessage::Toggle(
             super::topbar::Drawer::Usage,
         ))),
-        Ok("settings") => Task::done(Message::Shortcut(super::shortcuts::Action::Settings)),
+        Ok(show @ ("settings" | "settings-privacy")) => {
+            if show == "settings-privacy" {
+                app.bar.settings = super::settings::Page::Privacy;
+            }
+            Task::done(Message::Shortcut(super::shortcuts::Action::Settings))
+        }
         // The Billing section of Settings, `billing-key` with a key saved.
         Ok(show @ ("billing" | "billing-key")) => super::billing::scene(app, show),
         // Shows the plan of the first work pane, once its issues are read.

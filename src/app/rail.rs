@@ -278,9 +278,16 @@ impl App {
         }
         let recent = self.recent_chats();
         if !recent.is_empty() {
-            list = list.push(self.rail_heading("Earlier"));
+            let reveal = self.reveal_held(recent.iter().copied());
+            let heading = row![container(self.rail_heading("Earlier")).width(Length::Fill)];
+            list = list.push(heading.extend(reveal).align_y(Alignment::End));
         }
-        list = list.extend(recent.into_iter().map(super::groups::kept_row));
+        let show = self.prefs.show_held;
+        list = list.extend(
+            recent
+                .into_iter()
+                .map(|entry| super::groups::kept_row(entry, show)),
+        );
         let new = column![
             self.rail_row(
                 Icon::Add,
@@ -349,9 +356,10 @@ impl App {
 
 /// What the rail's list of earlier chats calls a chat. A chat held to
 /// models on this Mac is listed without its title, as the sessions list
-/// does: the rail is on screen whatever pane is open.
-pub(super) fn shown_title(entry: &crate::shell::history::Entry) -> &str {
-    if entry.local_only {
+/// does: the rail is on screen whatever pane is open. `show` is the
+/// person's choice to see them.
+pub(super) fn shown_title(entry: &crate::shell::history::Entry, show: bool) -> &str {
+    if entry.local_only && !show {
         super::sessions::HIDDEN_TITLE
     } else {
         &entry.title

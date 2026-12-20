@@ -213,7 +213,10 @@ scene rail-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_WINDOW_SIZE=1280x720
 scene rail-groups - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-groups KRANG_NOW=$dashboard_now TZ=UTC
 scene rail-groups-code - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-groups KRANG_NOW=$dashboard_now TZ=UTC
 scene rail-personal - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-personal KRANG_NOW=$dashboard_now TZ=UTC
+# The same tab with Settings open on Chats, so each pane is at its narrowest.
+scene rail-personal-settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=rail-personal-settings KRANG_NOW=$dashboard_now TZ=UTC
 scene settings - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings
+scene settings-privacy - 3 KRANG_SELFTEST_PROMPTS=' ' KRANG_SELFTEST_SHOW=settings-privacy
 # Billing in Settings: the login for every agent, then a key saved, then a
 # made-up key exported before the app started. The other scenes empty every
 # paid switch, so a key exported on this Mac never shows in a picture.

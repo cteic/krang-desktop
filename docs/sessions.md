@@ -47,7 +47,9 @@ It is sorted by priority, then by what happened last.
 | Click a row | Go to that chat |
 
 A chat held to local models shows `Title hidden` and no last line. Its
-title is shown only in its own pane.
+title is shown only in its own pane, unless **Show chats held to this Mac**
+is on in Settings, Privacy. `kd` never gives an agent its title, whatever
+that says.
 
 ## Notes between chats
 
