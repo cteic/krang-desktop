@@ -1,6 +1,9 @@
-//! The bar across the top: Home, a tab for each project, and at the right
-//! end the allowance in use, search and the settings. The window's own
+//! The bar across the top. In a wide window it has the name of the place
+//! that is open, that place's own tabs, and at the right end the list of
+//! projects and search. In a narrow window, which has no rail, it has Home,
+//! a tab for each project, search and the settings. The window's own
 //! buttons sit at its start, so it is also what the window is moved by.
+//! The allowance in use is in the bar along the bottom: see `usage_bar.rs`.
 
 use std::path::PathBuf;
 
@@ -53,26 +56,36 @@ pub struct Bar {
     /// A project asked to close while it has several tabs. The second press
     /// closes it.
     closing: Option<String>,
-    glance: Glance,
+    pub(super) glance: Glance,
 }
 
 /// One agent in the usage panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
-    agent: Agent,
+    pub(super) agent: Agent,
     /// Tokens today in this app, and in the other apps on this Mac.
-    tokens: u64,
-    elsewhere: u64,
-    share: Option<standing::Share>,
-    says: String,
+    pub(super) tokens: u64,
+    pub(super) elsewhere: u64,
+    pub(super) share: Option<standing::Share>,
+    /// Every limit that came with a share, as the CLI ordered them.
+    pub(super) shares: Vec<standing::Share>,
+    pub(super) level: standing::Level,
+    /// How long until an agent that is out may work again, when its CLI
+    /// printed that.
+    pub(super) back_in: Option<u64>,
+    /// Its model runs on this Mac.
+    pub(super) local: bool,
+    pub(super) says: String,
 }
 
 /// Usage at a glance. It holds only what the CLIs reported.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Glance {
-    today: u64,
-    elsewhere: u64,
-    lines: Vec<Line>,
+    pub(super) today: u64,
+    pub(super) elsewhere: u64,
+    /// How long agents ran today in this app, when a turn's length was kept.
+    pub(super) seconds: Option<u64>,
+    pub(super) lines: Vec<Line>,
 }
 
 impl Glance {
@@ -113,57 +126,42 @@ impl Glance {
         }
         let mut lines: Vec<Line> = agents
             .iter()
-            .map(|agent| Line {
-                agent: *agent,
-                tokens: used
-                    .rows
-                    .iter()
-                    .find(|row| row.agent == *agent)
-                    .map_or(0, ledger::Row::tokens),
-                elsewhere: elsewhere(*agent),
-                share: standing::share(*agent, &readings, now),
-                says: standing::of(
-                    *agent,
-                    &readings,
-                    &hits,
-                    now,
-                    matches!(agent, Agent::Qwen | Agent::Local),
-                )
-                .text,
+            .map(|agent| {
+                let local = matches!(agent, Agent::Qwen | Agent::Local);
+                let standing = standing::of(*agent, &readings, &hits, now, local);
+                let back = standing::out_until(*agent, &readings, &hits, now);
+                Line {
+                    agent: *agent,
+                    tokens: used
+                        .rows
+                        .iter()
+                        .find(|row| row.agent == *agent)
+                        .map_or(0, ledger::Row::tokens),
+                    elsewhere: elsewhere(*agent),
+                    share: standing::share(*agent, &readings, now),
+                    shares: standing::shares(*agent, &readings, now),
+                    level: standing.level,
+                    back_in: back.map(|back| back.saturating_sub(now)),
+                    local,
+                    says: standing.text,
+                }
             })
             .collect();
         // Those with a figure first, the tightest at the top.
         let tight = |line: &Line| line.share.as_ref().map_or(-1.0, |share| share.used);
         lines.sort_by(|a, b| tight(b).total_cmp(&tight(a)));
+        let lengths: Vec<u64> = today.iter().filter_map(|entry| entry.seconds).collect();
         Self {
             today: used.tokens(),
             elsewhere: others.iter().map(outside::Used::fresh).sum(),
+            seconds: (!lengths.is_empty()).then(|| lengths.iter().sum()),
             lines,
-        }
-    }
-
-    /// What the bar says: the plan nearest its limit, or with none known
-    /// the tokens of today.
-    fn chip(&self) -> (String, String) {
-        let tightest = self
-            .lines
-            .iter()
-            .find_map(|line| Some((line.agent, line.share.as_ref()?)));
-        match tightest {
-            Some((agent, share)) => (
-                format!("{:.0}%", share.used * 100.0),
-                format!("of {}", agent.label()),
-            ),
-            None => (
-                short(self.today + self.elsewhere),
-                String::from("tokens today"),
-            ),
         }
     }
 }
 
 /// A count in a few characters: 940, 12.6k, 3.1M.
-fn short(count: u64) -> String {
+pub(super) fn short(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
         1_000..1_000_000 => format!("{:.1}k", count as f64 / 1e3),
@@ -171,7 +169,7 @@ fn short(count: u64) -> String {
     }
 }
 
-fn tone(level: standing::Level) -> style::Tone {
+pub(super) fn tone(level: standing::Level) -> style::Tone {
     match level {
         standing::Level::Out => style::Tone::Bad,
         standing::Level::Near => style::Tone::Wait,
@@ -405,9 +403,142 @@ impl App {
             .into()
     }
 
+    /// The tabs of the place that is open, by their place in the window.
+    /// At Home the switch filters them, and the tab on show is always
+    /// listed. The app's own pages are in the strip and are left out.
+    pub(super) fn place_tabs(&self) -> Vec<usize> {
+        let place = self.place();
+        (0..self.tabs.len())
+            .filter(|index| {
+                let tab = &self.tabs[*index];
+                tab.project.as_deref() == place
+                    && self.pinned_of(tab).is_none()
+                    && (*index == self.active || self.on_side(self.tab_side(tab)))
+            })
+            .collect()
+    }
+
+    /// The name of the place that is open. A project has the star that
+    /// keeps it listed, and the mark that closes it with all its tabs.
+    fn place_head(&self) -> Element<'_, Message> {
+        let name = |name: String| {
+            text(name)
+                .size(size::BODY)
+                .font(style::ui_strong())
+                .wrapping(text::Wrapping::None)
+        };
+        let Some(path) = self.place() else {
+            return container(name(String::from("Home"))).clip(true).into();
+        };
+        let small = |content: iced::widget::Text<'static>| {
+            button(
+                container(content)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(measure::CONTROL)
+            .height(measure::CONTROL)
+            .padding(space::NONE)
+        };
+        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
+        let star = small(style::icon(Icon::Star))
+            .style(style::star(favourite))
+            .on_press(Message::Project(ProjectMessage::Favourite(
+                path.to_string(),
+            )));
+        let says = match favourite {
+            true => "Stop keeping this project listed",
+            false => "Keep this project listed",
+        };
+        let close = small(style::close_mark())
+            .style(style::quiet)
+            .on_press(Message::Bar(BarMessage::Close(path.to_string())));
+        row![
+            container(name(registry::name_of(path)))
+                .width(Length::Fill)
+                .clip(true),
+            style::hint(star, says, None),
+            style::hint(close, "Close this project and its tabs", None),
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The bar of a wide window: the place's name over the rail, then the
+    /// place's own tabs. The rail is where another place is chosen.
+    fn place_bar(&self) -> Element<'_, Message> {
+        let control = |icon: Icon, message: Message| {
+            button(
+                container(style::icon(icon))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(measure::BAR_CONTROL)
+            .height(measure::BAR_CONTROL)
+            .padding(space::NONE)
+            .style(style::project_tab(false))
+            .on_press(message)
+        };
+        let lights = match cfg!(target_os = "macos") {
+            true => measure::TRAFFIC_LIGHTS,
+            false => space::L,
+        };
+        // The tabs start where the panes do.
+        let over_rail = measure::STRIP + self.prefs.rail + measure::RAIL_GRIP - lights - space::L;
+        let mut tabs = row![].spacing(space::XS).align_y(Alignment::Center);
+        for index in self.place_tabs() {
+            let tab = container(self.tab_button(index, &self.tabs[index]))
+                .padding(Padding::default().right(space::XS))
+                .style(style::place_tab(index == self.active));
+            tabs = tabs.push(tab);
+        }
+        let tabs = iced::widget::scrollable(tabs)
+            .direction(style::scroll_direction_across())
+            .style(style::scrollbar);
+        let end = row![
+            style::hint(
+                control(Icon::Folder, Message::Shortcut(Action::Projects)),
+                "Open a project",
+                Some("Cmd+Shift+O"),
+            ),
+            style::hint(
+                control(Icon::Search, Message::Shortcut(Action::Palette)),
+                "Search and commands",
+                Some("Cmd+K"),
+            ),
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center);
+        let bar = row![
+            container(self.place_head())
+                .width(over_rail.max(measure::BAR_CONTROL * 3.0))
+                .padding(Padding::default().right(space::M)),
+            tabs,
+            style::hint(
+                control(Icon::Add, Message::Shortcut(Action::NewChat)),
+                "New chat",
+                Some("Cmd+N"),
+            ),
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(Message::Bar(BarMessage::Move))
+                .on_double_click(Message::Bar(BarMessage::Zoom)),
+            end,
+        ]
+        .spacing(space::XS)
+        .align_y(Alignment::Center);
+        container(bar)
+            .height(measure::BAR)
+            .padding(Padding::from([space::NONE, space::L]).left(lights))
+            .into()
+    }
+
     /// The bar. Its empty part moves the window, and a double click on it
     /// zooms the window, as on any Mac title bar.
     pub(super) fn top_bar(&self) -> Element<'_, Message> {
+        if self.width >= measure::NARROW {
+            return self.place_bar();
+        }
         let shown = self.bar_projects();
         let width = tab_width(self.width, shown.len() + 1);
         let home = bar_button(
@@ -450,24 +581,8 @@ impl App {
                     .on_press(Message::Bar(BarMessage::Move))
                     .on_double_click(Message::Bar(BarMessage::Zoom)),
             );
-        let (figure, unit) = self.bar.glance.chip();
         let open = |drawer| Message::Bar(BarMessage::Toggle(drawer));
-        let usage = bar_button(
-            row![
-                style::icon(Icon::Gauge),
-                text(figure)
-                    .size(size::BODY)
-                    .font(style::ui_medium())
-                    .style(style::inherit),
-                text(unit).size(size::BODY).style(style::muted),
-            ]
-            .spacing(space::S)
-            .align_y(Alignment::Center),
-        )
-        .style(style::project_tab(self.bar.drawer == Some(Drawer::Usage)))
-        .on_press(open(Drawer::Usage));
         let end = row![
-            style::hint(usage, "Usage today and what is left", None),
             style::hint(
                 control(Icon::Search, false, Message::Shortcut(Action::Palette)),
                 "Search and commands",
@@ -538,7 +653,7 @@ impl App {
             .style(style::well(true));
         Some(
             container(panel)
-                .padding(Padding::default().right(space::L).bottom(space::L))
+                .padding(Padding::default().right(space::L).bottom(space::XS))
                 .into(),
         )
     }
@@ -638,38 +753,6 @@ fn usage_panel(glance: &Glance) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_chip_names_the_plan_nearest_its_limit() {
-        let share = |used| standing::Share {
-            used,
-            level: standing::Level::Clear,
-            window: String::from("seven day"),
-            resets_in: None,
-            age: 0,
-        };
-        let line = |agent, share| Line {
-            agent,
-            tokens: 0,
-            elsewhere: 0,
-            share,
-            says: String::new(),
-        };
-        let mut glance = Glance {
-            today: 12_640,
-            elsewhere: 0,
-            lines: vec![line(Agent::Codex, None)],
-        };
-        // No figure from any CLI: the bar does not make one up.
-        assert_eq!(glance.chip().0, "12.6k");
-        glance
-            .lines
-            .insert(0, line(Agent::Claude, Some(share(0.42))));
-        assert_eq!(
-            glance.chip(),
-            (String::from("42%"), String::from("of Claude Code"))
-        );
-    }
 
     #[test]
     fn tabs_narrow_to_fit_and_stop_at_a_size_that_can_be_pressed() {

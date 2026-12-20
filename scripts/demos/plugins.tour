@@ -1,17 +1,12 @@
 # The plugins each agent has, one opened, and one switched off after a yes.
 cut
-# Plugins is on the Code side of the rail.
+# Plugins is the last page in the strip of icons.
 await "Code"
-click "Code"
-# It is under the App heading, which starts closed.
-await "App"
-click "App"
-await "Plugins"
 point @700,560
 wait 500
 roll
 wait 700
-click "Plugins"
+click @20,280
 await "Read at"
 wait 2200
 click "release-notes"

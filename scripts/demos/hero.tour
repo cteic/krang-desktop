@@ -12,10 +12,8 @@ type Why are blank dates dropped?
 key enter
 await "This chat:"
 wait 700
-click "Home"
-click "Code"
-click "App"
-click "Reviews"
+# The Reviews icon in the strip. It takes the switch to Code.
+click @20,152
 cut
 await "Keep rows with a blank date on import"
 roll

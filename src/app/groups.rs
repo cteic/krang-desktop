@@ -13,12 +13,12 @@ use crate::shell::import::ARCHIVE;
 use crate::shell::layout::{Axis, EditorMode, PaneKind, PaneSpec, Tree};
 use crate::shell::projects as registry;
 use crate::shell::rail::Rail;
-use crate::style::{self, Icon, size, space};
+use crate::style::{self, Icon, measure, size, space};
 
 use super::projects::{ProjectMessage, RECENT};
 use super::settings::SettingsMessage;
-use super::side::{self, Side};
-use super::{App, Body, Message, Pinned};
+use super::side::Side;
+use super::{App, Body, Message};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GroupMessage {
@@ -28,24 +28,13 @@ pub enum GroupMessage {
     SearchArchive,
 }
 
-/// The keys of the two headings that are not groups.
-const APP: &str = "app";
+/// The key of the heading that is not a group.
 const ARCHIVED: &str = "archive";
 /// How many of the Archive's chats the rail lists. Search finds the rest.
 const ARCHIVE_SHOWN: usize = 20;
 
 fn key_of(group: &str) -> String {
     format!("group:{group}")
-}
-
-/// What a closed App heading says it holds.
-fn summary(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_string(),
-        [one, two] => format!("{one} and {two}"),
-        [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
-    }
 }
 
 impl App {
@@ -141,10 +130,10 @@ impl App {
         }
     }
 
-    /// Groups start open. App and the Archive start closed.
+    /// Groups start open. The Archive starts closed.
     fn heading_open(&self, key: &str) -> bool {
         let kept = self.prefs.headings.get(key).copied();
-        kept.unwrap_or(key != APP && key != ARCHIVED)
+        kept.unwrap_or(key != ARCHIVED)
     }
 
     /// The most urgent state of the chats open in a project.
@@ -244,7 +233,8 @@ impl App {
             .font(style::ui_medium())
             .style(style::inherit)
             .wrapping(text::Wrapping::None);
-        button(
+        let here = self.place() == Some(path);
+        let project = button(
             row![
                 style::icon(icon),
                 container(name).width(Length::Fill).clip(true)
@@ -260,9 +250,31 @@ impl App {
         )
         .width(Length::Fill)
         .padding(Padding::from([space::S, space::L]))
-        .style(style::outline_item(false))
-        .on_press(Message::Project(ProjectMessage::Open(path.to_string())))
+        .style(style::outline_item(here))
+        .on_press(Message::Project(ProjectMessage::Open(path.to_string())));
+        if !here {
+            return project.into();
+        }
+        // The project that is open has its documents under its name.
+        let documents = self.rail_row(Icon::Document, "Documents", None, false, Message::Documents);
+        column![
+            project,
+            container(documents).padding(Padding::default().left(measure::INDENT)),
+        ]
+        .spacing(space::XXS)
         .into()
+    }
+
+    /// Whether a list of this side has a row for the project that is open.
+    fn lists_place(&self, side: Side) -> bool {
+        let Some(place) = self.place() else {
+            return true;
+        };
+        let pinned = side == Side::Chat && self.listed.pinned.iter().any(|path| path == place);
+        let mut groups = self.listed.groups.iter();
+        pinned
+            || groups.any(|group| group.side == side && group.projects.iter().any(|p| p == place))
+            || self.ungrouped(side).contains(&place)
     }
 
     fn group<'a>(
@@ -284,7 +296,9 @@ impl App {
             };
             self.fold_end(says, state::most_urgent(states))
         });
-        let rows = projects.iter().filter(|_| open);
+        // The project that is open is listed under a closed heading too.
+        let place = self.place();
+        let rows = projects.iter().filter(|path| open || place == Some(**path));
         let rows = rows.map(|path| self.project_row(Icon::Folder, path, counts));
         Some(
             column![self.fold(key, name, end)]
@@ -292,35 +306,6 @@ impl App {
                 .spacing(space::XXS)
                 .into(),
         )
-    }
-
-    /// Dashboard, then the app's other pages under one heading. The page
-    /// on show is listed even when the heading is closed.
-    pub(super) fn app_rows(&self) -> Element<'_, Message> {
-        let shown = self.pinned_of(self.tab());
-        let listed =
-            |pinned: &Pinned| shown == Some(*pinned) || self.on_side(side::pinned_side(*pinned));
-        let pages = Pinned::ALL.into_iter().chain([Pinned::Plugins]);
-        let (dashboard, pages): (Vec<Pinned>, Vec<Pinned>) = pages
-            .filter(listed)
-            .partition(|pinned| *pinned == Pinned::Dashboard);
-        let open = self.heading_open(APP);
-        let end = (!open).then(|| {
-            let names: Vec<&str> = pages.iter().map(|pinned| pinned.label()).collect();
-            self.fold_end(summary(&names), state::State::Idle)
-        });
-        let rows = pages
-            .into_iter()
-            .filter(|pinned| open || shown == Some(*pinned))
-            .map(|pinned| match pinned {
-                Pinned::Plugins => self.plugins_row(),
-                pinned => self.pinned_row(pinned),
-            });
-        column(dashboard.into_iter().map(|pinned| self.pinned_row(pinned)))
-            .push(self.fold(String::from(APP), "App", end))
-            .extend(rows)
-            .spacing(space::XXS)
-            .into()
     }
 
     /// The pinned projects, the groups of this side and the Archive.
@@ -333,6 +318,10 @@ impl App {
             }
         }
         let mut list = column![].spacing(space::S);
+        // A project open from the list of projects may be in no list here.
+        if let Some(place) = self.place().filter(|_| !self.lists_place(side)) {
+            list = list.push(self.project_row(Icon::Folder, place, &counts));
+        }
         if side == Side::Chat && !self.listed.pinned.is_empty() {
             let rows = self.listed.pinned.iter();
             let rows = rows.map(|path| self.project_row(Icon::Pin, path, &counts));

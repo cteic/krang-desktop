@@ -148,7 +148,10 @@ pub struct Share {
 
 pub fn share(agent: Agent, readings: &[Reading], now: u64) -> Option<Share> {
     let reading = latest(readings, agent)?;
-    let meter = tightest(reading, now)?;
+    share_of(tightest(reading, now)?, reading, now)
+}
+
+fn share_of(meter: &Meter, reading: &Reading, now: u64) -> Option<Share> {
     // Claude Code's `utilization` has no stated unit, so it is not a share.
     let used = 1.0 - left_of(meter)?;
     (0.0..=1.0).contains(&used).then(|| Share {
@@ -158,6 +161,20 @@ pub fn share(agent: Agent, readings: &[Reading], now: u64) -> Option<Share> {
         resets_in: reset_of(meter).map(|reset| reset.saturating_sub(now)),
         age: now.saturating_sub(reading.at),
     })
+}
+
+/// Every limit of an agent's newest reading that came with a share and
+/// has not reset since, in the order the CLI printed them.
+pub fn shares(agent: Agent, readings: &[Reading], now: u64) -> Vec<Share> {
+    let Some(reading) = latest(readings, agent) else {
+        return Vec::new();
+    };
+    let live = reading
+        .meters
+        .iter()
+        .filter(|meter| reset_of(meter).is_none_or(|reset| reset > now));
+    live.filter_map(|meter| share_of(meter, reading, now))
+        .collect()
 }
 
 /// When the limits a refused turn ran into end, if the CLI printed that.
@@ -310,6 +327,36 @@ mod tests {
         assert_eq!((shown.resets_in, shown.age), (Some(7200), 60));
         assert_eq!(share(Agent::Codex, &readings, NOW), None);
         assert_eq!(share(Agent::Qwen, &readings, NOW), None);
+    }
+
+    #[test]
+    fn every_live_limit_with_a_share_is_listed_in_the_order_printed() {
+        let gone = Meter {
+            resets_at: Some(NOW as i64 - 60),
+            ..meter("one_hour", Some(0.1), None, None)
+        };
+        let readings = [read(
+            Agent::Claude,
+            60,
+            vec![
+                meter("five_hour", Some(0.75), None, Some("allowed")),
+                gone,
+                meter("seven_day", Some(0.5), None, Some("allowed")),
+                meter("opus", None, Some(0.4), Some("allowed")),
+            ],
+        )];
+        let listed: Vec<(f64, String)> = shares(Agent::Claude, &readings, NOW)
+            .into_iter()
+            .map(|share| (share.used, share.window))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (0.25, String::from("five hour")),
+                (0.5, String::from("seven day"))
+            ]
+        );
+        assert!(shares(Agent::Codex, &readings, NOW).is_empty());
     }
 
     #[test]

@@ -1,7 +1,9 @@
-//! The rail down the left of a wide window: what belongs to the place that
-//! is open in the top bar. Home has the app's pages, the projects in their
-//! groups (see `groups.rs`) and the chats with no project. A project has its documents, chats, editors and terminals.
-//! The Chat and Code switch at its top filters Home's list: see `side.rs`.
+//! The rail down the left of a wide window: the projects in their groups
+//! (see `groups.rs`), the panes of the tab on show and the earlier chats of
+//! the place that is open. It is where a place is chosen. The place's own
+//! tabs are in the top bar: see `topbar.rs`.
+//! The app's own pages are in the strip of icons beside it: see `strip.rs`.
+//! The Chat and Code switch at its top filters the list: see `side.rs`.
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -9,13 +11,11 @@ use iced::{Alignment, Element, Length, Padding, Task};
 use crate::chat::harness;
 use crate::shell::layout::{PaneKind, Tree};
 use crate::shell::prefs;
-use crate::shell::projects as registry;
 use crate::style::{self, Icon, measure, size, space};
 
-use super::projects::ProjectMessage;
 use super::shortcuts::Action;
 use super::side::Side;
-use super::{App, Body, Message, NewPane, Pinned, Tab};
+use super::{App, Message, NewPane};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RailMessage {
@@ -70,7 +70,7 @@ impl App {
             RailMessage::Near(near) => self.rail_state.near = near,
             RailMessage::Grab => self.rail_state.held = true,
             RailMessage::To(x) => {
-                let width = x - measure::RAIL_GRIP / 2.0;
+                let width = x - measure::STRIP - measure::RAIL_GRIP / 2.0;
                 self.prefs.rail = width.clamp(prefs::RAIL_LEAST, prefs::RAIL_MOST);
             }
             RailMessage::Drop => {
@@ -134,16 +134,6 @@ impl App {
             .into()
     }
 
-    /// Whether a tab has a chat in it, alone or beside other panes.
-    fn has_chat(&self, tab: &Tab) -> bool {
-        tab.grid.iter().any(|(_, id)| {
-            matches!(
-                self.panes.get(id).map(|pane| &pane.body),
-                Some(Body::Chat(_))
-            )
-        })
-    }
-
     /// The rail's edge. It is dragged to size the rail, and a double click
     /// puts the width back.
     pub(super) fn rail_grip(&self) -> Element<'_, Message> {
@@ -162,119 +152,14 @@ impl App {
         .into()
     }
 
-    /// The project's name at the head of its rail, and the star that keeps
-    /// its tab in the top bar.
-    fn project_heading(&self, path: &str) -> Element<'_, Message> {
-        let favourite = self.projects.get(path).is_some_and(|known| known.favourite);
-        let name = text(registry::name_of(path))
-            .size(size::HEADING)
-            .font(style::ui_strong())
-            .wrapping(text::Wrapping::None);
-        let star = button(
-            container(style::icon(Icon::Star))
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-        )
-        .width(measure::CONTROL)
-        .height(measure::CONTROL)
-        .padding(space::NONE)
-        .style(style::star(favourite))
-        .on_press(Message::Project(ProjectMessage::Favourite(
-            path.to_string(),
-        )));
-        let says = match favourite {
-            true => "Stop keeping this tab",
-            false => "Keep this tab in the bar",
-        };
-        row![
-            container(name).width(Length::Fill).clip(true),
-            style::hint(star, says, None),
-        ]
-        .spacing(space::S)
-        .padding(Padding::from([space::S, space::L]))
-        .align_y(Alignment::Center)
-        .into()
-    }
-
-    /// An always-on tab. The dashboard's row says when a chat has something
-    /// to report: the most urgent state, and how many are in it.
-    pub(super) fn pinned_row(&self, pinned: Pinned) -> Element<'_, Message> {
-        let urgent = self
-            .live
-            .headline()
-            .filter(|_| pinned == Pinned::Dashboard)
-            .and_then(|(state, count)| Some((super::chat::marker(state)?, count)));
-        let end = urgent.map(|(marker, count)| {
-            let count = text(count.to_string())
-                .size(size::META)
-                .style(style::inherit);
-            row![style::dot(marker), count]
-                .spacing(space::S)
-                .align_y(Alignment::Center)
-                .into()
-        });
-        self.rail_row(
-            pinned.icon(),
-            pinned.label(),
-            end,
-            self.pinned_of(self.tab()) == Some(pinned),
-            Message::Pinned(pinned),
-        )
-    }
-
-    /// Tabs by their place in the window, the shown one with its panes
-    /// under it when it has more than one.
-    fn tab_rows(&self, tabs: Vec<usize>) -> Element<'_, Message> {
-        let mut list = column![].spacing(space::XXS);
-        for index in tabs {
-            list = list.push(self.tab_button(index, &self.tabs[index], true));
-            if index == self.active && self.tabs[index].grid.len() > 1 {
-                list = list.push(self.outline());
-            }
-        }
-        list.into()
-    }
-
     pub(super) fn rail(&self) -> Element<'_, Message> {
-        let place = self.place();
         let keys = |keys| Some(style::keys(keys));
         let act = Message::Shortcut;
-        // The tab on show is always listed, whatever the switch says.
-        let here: Vec<usize> = (0..self.tabs.len())
-            .filter(|index| {
-                let tab = &self.tabs[*index];
-                tab.project.as_deref() == place
-                    && self.pinned_of(tab).is_none()
-                    && (*index == self.active || self.on_side(self.tab_side(tab)))
-            })
-            .collect();
-        let (chats, others): (Vec<usize>, Vec<usize>) = here
-            .into_iter()
-            .partition(|index| self.has_chat(&self.tabs[*index]));
-        let mut list = column![].spacing(space::XXS);
-        match place {
-            None => {
-                list = list.push(self.app_rows()).push(self.group_rows());
-            }
-            Some(_) => {
-                list = list.push(self.rail_row(
-                    Icon::Document,
-                    "Documents",
-                    None,
-                    false,
-                    Message::Documents,
-                ));
-            }
-        }
-        if !chats.is_empty() {
+        let mut list = column![self.group_rows()].spacing(space::XXS);
+        if self.tab().grid.len() > 1 {
             list = list
-                .push(self.rail_heading("Chats"))
-                .push(self.tab_rows(chats));
-        }
-        if !others.is_empty() {
-            list = list
-                .push(self.rail_heading("Files and terminals"))
-                .push(self.tab_rows(others));
+                .push(self.rail_heading("This tab"))
+                .push(self.outline());
         }
         let recent = self.recent_chats();
         if !recent.is_empty() {
@@ -333,7 +218,6 @@ impl App {
         }))
         .spacing(space::XXS);
         column![self.side_switch()]
-            .extend(place.map(|path| self.project_heading(path)))
             .push(new)
             .push(
                 scrollable(list)
@@ -345,8 +229,8 @@ impl App {
             .push(container(self.add_pane_button(true)).width(Length::Fill))
             .spacing(space::L)
             .padding(
-                Padding::from([space::S, space::L])
-                    .bottom(space::L)
+                Padding::from([space::S, space::XS])
+                    .bottom(space::XS)
                     .right(space::XXS),
             )
             .width(self.prefs.rail)

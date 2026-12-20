@@ -143,6 +143,11 @@ pub mod measure {
     pub const BAR: f32 = 36.0;
     pub const TRAFFIC_LIGHTS: f32 = 76.0;
     pub const BAR_CONTROL: f32 = 28.0;
+    /// The strip of icons at the far left of a wide window.
+    pub const STRIP: f32 = 40.0;
+    /// The bar along the bottom, and the meter of one agent in it.
+    pub const FOOT: f32 = 28.0;
+    pub const METER: f32 = 44.0;
     /// What the top bar keeps for its right end, and the most a tab takes.
     pub const BAR_END: f32 = 330.0;
     pub const PROJECT_TAB: f32 = 180.0;

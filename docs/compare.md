@@ -11,7 +11,7 @@ is `src/app/compare.rs`.
 
 | Where | What to press |
 | --- | --- |
-| The rail, at Home | **Compare**, under **App** on the Code side |
+| The strip of icons at the far left | The two columns, named Compare when the pointer rests on it |
 | The command palette | "Compare agents: one prompt, answers side by side" |
 
 ## One prompt

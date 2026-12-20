@@ -13,8 +13,9 @@ in `ie.cteic.krang-desktop`. Every command here runs from the repo root.
 
 ## How it looks
 
-The bar across the top has **Home** and a tab for each open project. The rail
-on the left lists what belongs to the one you are in. Each pane
+The bar across the top names the place you are in, Home or a project, and
+has that place's own tabs. The rail on the left lists your projects, and is
+where you go to another one. Each pane
 is a rounded surface. The focused pane is brighter. Beside other panes its
 status line is also filled with the accent colour. A pane that is alone has a
 plain line.
@@ -33,22 +34,89 @@ while running. Dark is used when the system does not say.
 
 | Part | What it does |
 | ---- | ------------ |
-| **Home** | Your dashboard, usage, worklog and reviews, and the chats that belong to no project |
-| A project's tab | Its documents, chats, files and terminals. A dot says a chat there has something to report. |
-| **+** | Opens a project |
-| The usage figure | The share used of the plan nearest its limit, or today's tokens when no agent gives a share. A press shows every agent. |
+| The name at the left | The place that is open: **Home**, or a project's name |
+| The star beside a project's name | Keeps the project in the rail's list, and in the order of the Cmd+number keys |
+| The × beside a project's name | Closes the project and all its tabs |
+| The tabs | The chats, files and terminals open in this place. The one on show is filled. A dot says a chat in another tab has something to report |
+| **+** after the tabs | A new chat here, as Cmd+N |
+| The folder | Opens a project, as Cmd+Shift+O |
 | The magnifier | Commands and panes, as Cmd+K |
-| The cog | Settings, as Cmd+comma, in five pages: Look, Privacy, Alerts, Agents and Chats |
+| The cog, in a narrow window | Settings, as Cmd+comma, in five pages: Look, Privacy, Alerts, Agents and Chats. A wide window has it at the foot of the strip |
 
 Drag an empty part of the bar to move the window. Double-click it to zoom.
 
+- Press a tab to show it. Double-click its name to rename it. Drag it along
+  the bar to reorder it. Its × closes it.
+- At Home the tabs are the chats and terminals that belong to no project,
+  filtered by the Chat and Code switch. The app's own pages are not tabs:
+  they are in the strip of icons.
+- To go to another place, press a project in the rail. To go Home, press
+  the dashboard's icon in the strip, or Cmd+1.
+- A window under 900 points wide has no rail. Its top bar keeps **Home**
+  and a tab for each open project, with the place's tabs on a row below.
+
+### The bar along the bottom
+
+A thin bar under everything says what is left to spend and what wants you.
+
+| Part | What it shows |
+| ---- | ------------- |
+| An agent's mark, at the left | One for each agent whose CLI printed a share: a meter of its tightest limit, then each limit's share used and the time until it resets |
+| **84%** in amber | A fifth or less is left |
+| **Used up** in red | A limit is reached, or a turn ended at one. "back in 40 min" follows when the CLI printed a reset time |
+| "read 2 h ago" | The reading is an hour old or more. Its meter is grey |
+| "On this Mac" | The agent's model runs here and has no allowance |
+| "12.6k tokens today, no allowance read yet" | No CLI has printed a share. Nothing is estimated |
+| The counts, at the right | The chats that need you, are blocked, are ready or are working |
+| The clock | How long agents ran today in this app, from the turn lengths in `ledger.jsonl` |
+
+- An agent with no share printed has no mark in the bar. The usage panel
+  names it and says why.
+- A press on the left opens the usage panel, with every agent and the
+  tokens of today. A count goes to the dashboard, and the clock to the
+  worklog.
+- A window under 900 points wide keeps the marks, the shares and the
+  counts, and drops the words.
+- The figures are read at start and once a minute. The rules are in
+  `src/app/usage_bar.rs` and `src/shell/spend/standing.rs`.
+
+The top bar no longer has a usage figure. It showed the same share, or the
+same tokens of today.
+
 The **Chat** and **Code** switch at the top of the rail shows one half of
 Home: chats with no folder, or chats and terminals in a folder. Each side
-has its own project tabs. See [chat-code.md](chat-code.md).
+keeps its own place. See [chat-code.md](chat-code.md).
 
-Home's rail lists your projects under headings you name in `settings.toml`.
-The app's own pages are under **App**, which starts closed. See
-[rail-projects.md](rail-projects.md).
+The rail lists your projects under headings you name in `settings.toml`,
+at Home and in a project alike. The project that is open is marked, with
+**Documents** under its name. A tab with several panes has them listed
+under **This tab**. See [rail-projects.md](rail-projects.md).
+
+### The strip of icons
+
+A narrow column at the far left of a wide window has one icon for each of
+the app's own pages, and the settings at its foot.
+
+| Icon, top to bottom | Page |
+| ---- | ---- |
+| Four squares | Dashboard. A mark at its corner is the most urgent state of any chat |
+| A calendar | Calendar |
+| A clock | Worklog |
+| Two joined dots | Reviews. A number at its corner counts the pull requests that need you |
+| A chart | Usage |
+| A branch | Graph |
+| Two columns | Compare |
+| A list of ticks | Plugins |
+| A cog, at the foot | Settings, as Cmd+comma |
+
+- Rest the pointer on an icon to read its name.
+- The page on show has a filled icon.
+- Every page is there on both sides of the Chat and Code switch. Going to a
+  page of one side still moves the switch: see [chat-code.md](chat-code.md).
+- Reviews shows its number once a Reviews page is open and has read the pull
+  requests. Before that it shows none.
+- A window under 900 points wide has no strip. Use the command palette
+  there, such as "Go to the calendar".
 
 Drag the rail's right edge to make the rail wider or narrower. Double-click
 the edge to put it back. What you choose in the settings panel, and the
@@ -418,22 +486,24 @@ app was started in.
 
 ## Projects
 
-A project is a folder you work in. Each open project has a tab in the top
-bar.
+A project is a folder you work in. The rail lists your projects, and the
+top bar has the tabs of the one that is open.
 
 | To | Do this |
 | -- | ------- |
-| Open a project | Press Cmd+Shift+O, or **+** in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
-| Go to a project | Click its tab, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
-| Keep a project's tab | Click the star beside its name in the rail. Favourites come first, by name. |
-| Close a project | Click the × on its tab. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
+| Open a project | Press Cmd+Shift+O, or the folder in the top bar. Type part of its name, or a folder such as `~/src/api`, then Enter. |
+| Go to a project | Click it in the rail, or press Cmd+2 to Cmd+9. You get the tab you last had open in it. |
+| Keep a project listed | Click the star beside its name in the top bar. Favourites come first, by name. |
+| Close a project | Click the × beside its name in the top bar. With several tabs inside, it asks for a second press. A project with a chat at work stays open. |
 
 - The list offers the projects you have opened, then every git repository
   directly inside `~/src`. `KRANG_PROJECT_ROOTS=/work:/clients` names other
   folders to look in.
 - A new tab or pane in a project starts in the project's folder.
-- The top bar shows every project of the side on show, Chat or Code, with
-  something open in it, and every favourite of that side.
+- Cmd+2 to Cmd+9 count the projects of the side on show, Chat or Code,
+  with something open in them, and that side's favourites, favourites
+  first. A narrow window has no switch: its top bar shows every project in
+  that order. A wide window does not show the order.
 - Opening a project closes nothing. The projects are kept in
   `projects.json` beside the saved workspace, and each tab keeps its
   project across a restart.
@@ -555,7 +625,7 @@ Cmd is the Super key on Linux.
 | Cmd+K or Cmd+Shift+P     | Command palette: add a pane of any kind        |
 | Cmd+Shift+Enter          | Magnify the pane, or restore it                |
 | Cmd+] and Cmd+[          | Next and previous pane                         |
-| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the project        |
+| Cmd+Shift+] and Cmd+Shift+[ | Next and previous tab of the place, as the top bar lists them |
 | Cmd+1, Cmd+2 to Cmd+9    | Go to Home, go to a project                    |
 | Cmd+,                    | Themes and settings                            |
 | Cmd+W, Cmd+Shift+W       | Close the pane, close the tab                  |
@@ -650,7 +720,7 @@ palette (**Add a work pane**) or with `type = "work"` in a layout.
 
 ## The graph
 
-**Graph** in the rail lists Krang's questions, claims, evidence and
+**Graph** in the strip of icons lists Krang's questions, claims, evidence and
 decisions, and how they link your projects. Chat and Code are two views of
 one store, so a link may cross between them. `docs/graph.md` has the rules.
 
@@ -700,7 +770,7 @@ An emulator takes presses, drags and typing. A simulator is to look at.
 
 What each agent's CLI has installed, what it adds, what it costs in tokens
 each turn by that CLI's own figure, and buttons that ask before they switch
-one off. It is the quiet **Plugins** row under **App** in Home's rail.
+one off. It is the last page icon in the strip at the far left.
 `docs/plugins.md` has every rule.
 
 ## The reviews pane
@@ -831,7 +901,8 @@ Every chat is in one of five states, and each has its own marker in the
 rail: needs you (a ring), blocked (a square), ready (a bar), running (a
 dot) and idle (none). Ready means a turn ended and you have not looked at
 that chat since. The dashboard lists every open chat by
-urgency, and its row in the rail shows the most urgent state and a count.
+urgency, and its icon in the strip shows the most urgent state. The bar
+along the bottom counts each state.
 Cmd+J goes to the most urgent chat.
 
 ![The sessions list with a chat in every state](../tests/visual/sessions-dark.png)
@@ -1083,7 +1154,7 @@ a chat runs. `spend::history::record` and `record_hit` are there for it.
 
 ## The calendar
 
-The Calendar tab is right before Worklog in the rail. It shows a week or a
+The Calendar icon is right before Worklog in the strip. It shows a week or a
 day of your calendars, your hours and your plan, and it is where you add a
 calendar. `type = "calendar"` in a layout adds one as a pane, and
 `KRANG_SELFTEST_SHOW=calendar` goes to the tab.
@@ -1091,7 +1162,7 @@ calendar. `type = "calendar"` in a layout adds one as a pane, and
 
 ## The worklog
 
-The fourth always-on tab, under Dashboard, Usage and Calendar in the rail.
+The third icon in the strip, after Dashboard and Calendar.
 It tracks your hours by project, shows the day's calendar and lets you
 plan around it. `type = "worklog"` in a layout adds one as a pane.
 [docs/worklog.md](worklog.md) has the detail.
