@@ -17,6 +17,12 @@ Search chats, and carried on in a new chat. They are never sent to again.
    [import.folders]
    # A folder the archive writes, to the project it means.
    "Tide Times" = "tide-times"
+
+   # Optional. A folder inside a personal domain's folder, and the words
+   # that say a chat is about it.
+   [[subjects]]
+   folder = "wellness/fitness"
+   words = ["gym", "half marathon"]
    ```
 
 2. Open Settings, Chats, and press **Import past chats**.
@@ -53,14 +59,21 @@ The first rule that fits wins.
 | `scope = noise` | Archive, hidden | a chat that says only "test" |
 | `scope = client` | Archive | a customer's report, even when its `folder` names a project |
 | `folder` names a project, by `[import.folders]` or by folder name | that project | a Codex chat in `ledger-app` |
+| `scope = personal`, and a `[[subjects]]` entry has a word in the title or the first message | that subject's folder | a wellness chat called "Gym plan" |
 | `scope = personal` in career, education, household, legal or wellness | that domain's folder under `sources` | a household chat |
 | anything else | Archive | a business note with no folder |
+
+A subject takes chats from its own domain and from `other`, so a legal chat
+called "Gym contract" stays with legal. It looks for whole words in any
+case, and at the first 400 characters of the first message. The first entry
+that fits wins. After a change to the words, press **Import past chats**
+again: the chats that now fit move, and those that no longer fit go back.
 
 ## Privacy
 
 | Rule | Example |
 | --- | --- |
-| A chat in a personal domain's folder is held to models on this Mac | a wellness chat |
+| A chat in a personal domain's folder, or in a subject's folder inside it, is held to models on this Mac | a wellness chat |
 | A chat in a project of a `local_only` group is held: see [rail-projects.md](rail-projects.md) | a chat in a folder you listed there |
 | A `scope = personal` chat in career, household, legal or wellness is held wherever it lands | a career chat in a repo's project |
 | A client chat may use hosted models | owner's decision, 16 December 2026 |

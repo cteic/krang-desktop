@@ -2622,6 +2622,25 @@ archive, and one real turn each on Claude Code, Codex and Antigravity.
 
 **Not checked.** Gemini CLI and OpenCode. A real project that needs `ps`.
 
+## 2026-12-20: past chats sorted by subject
+
+Harness and model: Claude Code, Claude Opus 5.5. Asked for by Pete after
+pinning two folders that sit inside personal domains.
+
+**What.** `[[subjects]]` in `settings.toml` names a folder inside a domain
+and the words that mean it. The importer puts a matching chat there. A
+second import moves the ones already imported.
+
+- **Words, not a model.** The rule can be read and changed, and no chat is
+  sent anywhere to be sorted. It will miss some chats and take a few wrongly.
+- **A table of its own.** `[import]` refuses a key it does not know, so a
+  key in it would have stopped the import in every older build.
+- **Held as before.** A folder inside a held domain was not itself held by
+  the importer's rule. It is now, so a sorted chat stays on this Mac.
+
+Evidence: tests on the made-up archive. The real one was not read, so how
+well the words fit it is not known.
+
 ## 2026-12-19, night: a usage bar, a strip of icons, and tabs that belong to the open place
 
 Pete looked at a mock of the whole window and said to build it. Three
