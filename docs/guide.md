@@ -1056,7 +1056,8 @@ What is on the pane, top to bottom:
 | Window switch | Today, 7 days or 30 days. Each is whole local days ending today |
 | Tiles | Turns, tokens in, tokens out, the cost the CLIs printed, the share that ran on this Mac, the busiest hours |
 | What the numbers show | Observations with the figures they rest on |
-| Tokens per day | 30 days of stacked columns, one colour per agent, with a legend and a table of the chosen days |
+| Tokens per day | 30 days of stacked columns, one colour per agent, and a line for the mean of each day and the six before it. The line is dashed over the first six days of a new ledger, where the mean covers fewer days. Point at a column to read its day. A legend and a table of the chosen days are under it |
+| Where the tokens went | A flow diagram of the chosen window: agents on the left, the models they ran on in the middle, projects on the right. A band is as thick as its tokens. Point at a node or a band to light its routes and read its count. Click to keep it lit. "Show the flows" lists every band in a table |
 | Subscriptions and allowance | A card per hosted agent: the typed plan, the period's turns, the last turn, the plan price per turn, the printed cost, and each limit the CLI printed |
 | By agent, model, project | A bar and a table row each: tokens, turns, in, out, printed cost |
 | Local and hosted | Two split bars, turns and tokens, with the counts in words |

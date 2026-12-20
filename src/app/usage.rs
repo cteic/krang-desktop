@@ -6,7 +6,10 @@
 
 mod allowance;
 mod chart;
+mod flow;
 mod outside;
+mod plot;
+mod ribbons;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,6 +40,8 @@ pub enum UsageMessage {
     Span(Span),
     /// Show or hide the numbers under the daily chart.
     DailyNumbers(bool),
+    /// Show or hide the table under the flow diagram.
+    Flows(bool),
     /// Ask each CLI that has a command for it what allowance is left.
     RefreshAllowance,
     /// The CLIs were asked. Each line is one that could not answer.
@@ -53,6 +58,8 @@ pub struct UsagePane {
     /// None shows the daily numbers for a week or less and hides them for
     /// 30 days, until the person chooses.
     daily_numbers: Option<bool>,
+    /// Whether the table under the flow diagram is shown.
+    flow_numbers: bool,
     plans: Vec<(Agent, Plan)>,
     /// Why `settings.toml` was not used for subscriptions, when it was not.
     refused: Option<String>,
@@ -80,6 +87,9 @@ struct Figures {
     share: Share,
     hours: Vec<(usize, u64)>,
     days: Vec<Day>,
+    /// The day of the first turn ever counted.
+    since: Option<i64>,
+    flows: flow::Flows,
     reports: Vec<Report>,
     advice: Vec<Advice>,
 }
@@ -92,6 +102,7 @@ impl Default for UsagePane {
             clock: clock(),
             span: Span::default(),
             daily_numbers: None,
+            flow_numbers: false,
             plans: Vec::new(),
             refused: None,
             readings: Vec::new(),
@@ -208,7 +219,13 @@ impl UsagePane {
             projects: spend::by_project(&chosen, &self.projects),
             share: spend::local_share(&chosen),
             hours: spend::busiest_hours(&chosen, self.clock),
-            days: spend::by_day(&self.entries, self.clock, Span::Month.days()),
+            days: spend::by_day(
+                &self.entries,
+                self.clock,
+                Span::Month.days() + plot::LEAD_DAYS,
+            ),
+            flows: flow::flows(&chosen, &self.projects),
+            since: (self.entries.iter().map(|entry| entry.at).min()).map(|at| self.clock.day(at)),
         };
     }
 
@@ -227,6 +244,7 @@ impl UsagePane {
                 return task;
             }
             UsageMessage::DailyNumbers(shown) => self.daily_numbers = Some(shown),
+            UsageMessage::Flows(shown) => self.flow_numbers = shown,
             UsageMessage::RefreshAllowance if !self.asking => {
                 self.asking = true;
                 return ask(id, clock().now);
@@ -425,11 +443,20 @@ impl UsagePane {
                 .push(self.tiles())
                 .push(self.outside.pointer(id, self.span, self.clock))
                 .push(allowance::observations(&figures.advice))
-                .push(chart::daily(id, &figures.days, self.span, shown));
+                .push(chart::daily(
+                    id,
+                    &figures.days,
+                    figures.since,
+                    self.span,
+                    shown,
+                ));
             if figures.total.turns == 0 {
                 let window = self.span.label();
                 body = body.push(meta(format!("No turns in this window: {window}.")));
             } else {
+                if !figures.flows.is_empty() {
+                    rest = rest.push(flow::view(id, &figures.flows, self.flow_numbers));
+                }
                 rest = rest
                     .push(Self::breakdown("By agent", "Agent", &figures.agents))
                     .push(Self::breakdown(

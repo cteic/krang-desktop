@@ -227,7 +227,7 @@ TOML
 # scene sees them.
 usage="KRANG_USAGE_NOW=1797336000 TZ=UTC HOME=$work/home-usage"
 scripts/fake-records "$work/home-usage"
-for state in usage usage-plans usage-share usage-end; do
+for state in usage usage-daily usage-plans usage-flow usage-share usage-end; do
   for theme in dark light; do
     scripts/fake-ledger "$work/state-$state-$theme"
   done

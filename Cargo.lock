@@ -970,6 +970,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cteic-charts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ctor"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2613,6 +2620,7 @@ dependencies = [
  "alacritty_terminal",
  "block2 0.6.2",
  "core-foundation 0.10.1",
+ "cteic-charts",
  "dirs 6.0.0",
  "gtk",
  "iced",

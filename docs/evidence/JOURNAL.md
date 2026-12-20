@@ -2702,3 +2702,84 @@ own place, and Settings has five pages.
 - **A narrow window is as that change left it**: every project in its bar.
 
 Evidence: the pictures were redrawn from one full run after the merge.
+
+## 2026-12-19: chart maths in its own crate, and a 7-day mean on the usage pane
+
+Pete wants the charts Foundry has on the web in the Rust apps too: usage
+first, then finances, fitness and crypto.
+
+**What.** `crates/charts` holds the maths behind two Foundry charts, ported
+from TypeScript: a linear scale, round ticks, daily counts, bars with a mean
+line, and Sankey layout with its marks. It draws nothing and depends on
+nothing. The usage pane's daily chart is now painted on a canvas from that
+geometry, with a line for the mean of each day and the six before it.
+
+- **The two agree.** A script in Foundry writes what the TypeScript returns
+  for fixed inputs: 10 daily series, 10 bar and line charts, 6 Sankey
+  diagrams. Rust gets the same inputs. Coordinates match within 0.01. Path
+  text and sentences match to the character, on the first run.
+- **The test can fail.** With the bar gap changed from 0.15 to 0.2, the bar
+  test failed: `a quarter by day: Rust 45.48, TypeScript 45.11`.
+- **Two roundings needed care.** JavaScript rounds a half up, and Rust away
+  from zero. JavaScript writes 0.25 to one place as "0.3", and Rust as
+  "0.2". Both have their own function and a test.
+- **The repo is a Cargo workspace now.** `default-members` names both
+  crates, so the three check commands cover the new one unchanged.
+- **Numbers stay as text.** The mean is in the note over the chart and in a
+  new column of the table. Pointing at a column writes its day over the plot.
+
+Evidence: 64 unit tests and 4 parity tests in the crate, 7 new tests in the
+app, and pictures `usage-daily`, dark and light. The four other usage
+pictures were redrawn, because the chart's height changed.
+
+**Not checked.** The pointer readout has no test of its drawing, only of
+which column the pointer is over. No Sankey is drawn yet. A grapheme of
+several characters can be cut by a Sankey label, where the TypeScript
+keeps it whole.
+
+**One thing a reader may misread.** The made-up ledger starts on 16
+November, so the line starts low: six days of nothing are in its first mean.
+That is the mean per calendar day, as designed, and it is not flagged as
+partial.
+
+### Later the same day: a dashed start and a flow diagram
+
+Pete answered both open questions with yes.
+
+- **The line is dashed where the ledger is young.** The mean now starts on
+  the day of the first turn ever counted. The first six days are means over
+  the days since, drawn dashed, and days before the ledger have no line.
+  With a ledger three days old, the note reads "The mean over the 3 days
+  counted so far is 3,033 tokens a day", and the table reads "3,033 over 3
+  days". This is `mean_from` in the crate. The TypeScript has no such
+  option, and with it unset the two still agree on every fixture.
+- **The usage pane has a flow diagram.** "Where the tokens went" draws the
+  chosen window as agents, then models, then projects. A model takes its
+  agent's colour. Past eight models or projects, the smallest are added up
+  as "Other". Pointing at a mark lights every route through it and writes
+  its sentence, such as "Codex to gpt: 300 of 300 (100.0%)". A click keeps
+  it lit. Every band is a row in a table behind "Show the flows".
+- **A canvas has no elements, so the crate finds the mark.**
+  `sankey_mark_at` takes a point and returns the node or ribbon there. A
+  ribbon thinner than 4 pixels is treated as 4 pixels thick. Where two
+  ribbons cross, the one drawn last wins.
+
+**Pointer events are tested, drawing is not.** Tests send moves and clicks
+to both canvases and check what is pointed at and what is kept. Example: a
+click on Codex keeps it, a second click lets it go. No test looks at the
+pixels drawn while the pointer is over a mark.
+
+### Later again: the web charts had moved, and the port followed
+
+Pete deferred the open decisions and asked for the work to carry on.
+
+- **The web charts merged with eight changes the port lacked.** Examples: a
+  link id is now percent-encoded, so `a->b` to `c` and `a` to `b->c` differ.
+  A column with 30 nodes gets a smaller gap, so every ribbon keeps a
+  thickness. A drawing smaller than its margins gives no negative sizes.
+- **The old fixtures did not show it.** The regenerated file was identical,
+  byte for byte, because no case reached the new code. Eight cases were
+  added. Rust failed two of the four parity tests on them, then passed all
+  four once the changes were ported.
+- **`dev` was merged in.** The usage pictures were redrawn on the merged
+  build and repeat at 0.000%.

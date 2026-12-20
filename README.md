@@ -175,6 +175,7 @@ scripts             bundling, measuring and the stand-in agents
 tests               tests, and the pictures each screen is compared with
 bench               layouts the measuring scripts open
 vendor              two iced crates with small changes: see vendor/README.md
+crates/charts       chart maths with no drawing, usable by other apps: see docs/charts.md
 docs                the guide, evidence, pictures and an example layout
 .github/workflows   the checks every pull request runs
 ```
