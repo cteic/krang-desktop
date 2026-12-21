@@ -8,11 +8,11 @@ point @700,600
 wait 600
 key cmd+,
 await "Agents"
-point "Agents"
-scroll 700
+wait 400
+click "Agents"
 wait 400
 roll
-await "Billing"
+await "Who pays for each agent"
 wait 1400
 click "API key"
 wait 900
