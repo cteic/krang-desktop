@@ -113,7 +113,9 @@ pub fn nav(key: Named) -> Option<super::files::Nav> {
 }
 
 /// The same mapping for a shortcut pressed inside a web page, which reports
-/// the key's name as the page saw it.
+/// the key's name as the page saw it. A page's script can send a key that
+/// nobody pressed, so a page never closes a pane or a tab and never opens
+/// one.
 pub fn web_action(key: &str, shift: bool) -> Option<Action> {
     let key = match key {
         "Enter" => Key::Named(Named::Enter),
@@ -124,7 +126,17 @@ pub fn web_action(key: &str, shift: bool) -> Option<Action> {
     } else {
         Modifiers::LOGO
     };
-    action(&key, modifiers)
+    action(&key, modifiers).filter(|action| {
+        !matches!(
+            action,
+            Action::ClosePane
+                | Action::CloseTab
+                | Action::NewTab
+                | Action::NewChat
+                | Action::SplitRight
+                | Action::SplitDown
+        )
+    })
 }
 
 #[cfg(test)]
@@ -165,7 +177,29 @@ mod tests {
 
     #[test]
     fn a_shortcut_from_a_web_page() {
-        assert_eq!(web_action("D", true), Some(Action::SplitDown));
+        assert_eq!(web_action("k", false), Some(Action::Palette));
+        assert_eq!(web_action("]", false), Some(Action::NextPane));
         assert_eq!(web_action("Enter", true), Some(Action::Magnify));
+    }
+
+    #[test]
+    fn a_web_page_never_closes_or_opens_a_pane() {
+        for (key, shift) in [
+            ("w", false),
+            ("W", true),
+            ("t", false),
+            ("n", false),
+            ("d", false),
+            ("D", true),
+        ] {
+            assert_eq!(web_action(key, shift), None, "{key}");
+            // The same key from the keyboard still acts.
+            let modifiers = if shift {
+                Modifiers::LOGO | Modifiers::SHIFT
+            } else {
+                Modifiers::LOGO
+            };
+            assert!(press(key, modifiers).is_some(), "{key}");
+        }
     }
 }

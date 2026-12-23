@@ -7,6 +7,7 @@
 //! open, since nothing iced draws can appear above it.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use iced::Rectangle;
 use raw_window_handle::{
@@ -112,10 +113,21 @@ pub fn within(origin: &str, url: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
-fn bridge_event(pane: u64, body: &str) -> Option<WebEvent> {
+/// Whether a page may send the app a shortcut: a file from disk, a page
+/// served on this Mac, or the empty page of a new pane. A page from the web
+/// could send keys nobody pressed.
+fn sends_shortcuts(page: &str) -> bool {
+    page == "about:blank" || local::is_page(page) || crate::documents::link::is_local_app(page)
+}
+
+/// Reads a message from the bridge script of the page at `page`.
+fn bridge_event(pane: u64, page: &str, body: &str) -> Option<WebEvent> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     if value.get("focus").is_some() {
         return Some(WebEvent::Focused(pane));
+    }
+    if !sends_shortcuts(page) {
+        return None;
     }
     Some(WebEvent::Shortcut {
         pane,
@@ -133,6 +145,8 @@ fn bridge_event(pane: u64, body: &str) -> Option<WebEvent> {
 
 struct View {
     webview: WebView,
+    /// What the pane's pages may read from disk.
+    access: Arc<Mutex<local::Access>>,
     bounds: Option<Rectangle>,
     visible: bool,
 }
@@ -185,6 +199,8 @@ impl WebHost {
             self.sender.clone(),
             self.sender.clone(),
         );
+        let access = Arc::new(Mutex::new(local::Access::opened(url)));
+        let (asked, started) = (access.clone(), access.clone());
         let builder = WebViewBuilder::new()
             .with_visible(false)
             .with_bounds(rect(Rectangle::new(
@@ -192,10 +208,18 @@ impl WebHost {
                 iced::Size::new(1.0, 1.0),
             )))
             .with_initialization_script(BRIDGE)
-            .with_custom_protocol(local::SCHEME.into(), |_, request| local::serve(&request))
+            .with_custom_protocol(local::SCHEME.into(), move |_, request| {
+                let access = asked.lock().map(|access| access.clone());
+                local::serve(&request, &access.unwrap_or_default())
+            })
             .with_on_page_load_handler(move |event, url| {
                 let event = match event {
-                    PageLoadEvent::Started => WebEvent::Loading { pane, url },
+                    PageLoadEvent::Started => {
+                        if let Ok(mut access) = started.lock() {
+                            access.page_started(&url);
+                        }
+                        WebEvent::Loading { pane, url }
+                    }
                     PageLoadEvent::Finished => WebEvent::Loaded { pane, url },
                 };
                 let _ = load.send(event);
@@ -204,7 +228,8 @@ impl WebHost {
                 let _ = title.send(WebEvent::Title { pane, title: text });
             })
             .with_ipc_handler(move |request| {
-                if let Some(event) = bridge_event(pane, request.body()) {
+                let page = request.uri().to_string();
+                if let Some(event) = bridge_event(pane, &page, request.body()) {
                     let _ = ipc.send(event);
                 }
             });
@@ -220,6 +245,7 @@ impl WebHost {
             pane,
             View {
                 webview,
+                access,
                 bounds: None,
                 visible: false,
             },
@@ -247,7 +273,8 @@ impl WebHost {
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_ipc_handler(move |request| {
-                if let Some(event) = bridge_event(pane, request.body()) {
+                let page = request.uri().to_string();
+                if let Some(event) = bridge_event(pane, &page, request.body()) {
                     let _ = ipc.send(event);
                 }
             })
@@ -258,6 +285,7 @@ impl WebHost {
             pane,
             View {
                 webview,
+                access: Arc::default(),
                 bounds: None,
                 visible: false,
             },
@@ -289,8 +317,13 @@ impl WebHost {
         }
     }
 
+    /// Loads an address the person or the app chose, and gives the pane
+    /// that address's access to the disk.
     pub fn load(&self, pane: u64, url: &str) {
         if let Some(view) = self.views.get(&pane) {
+            if let Ok(mut access) = view.access.lock() {
+                *access = local::Access::opened(url);
+            }
             let _ = view.webview.load_url(url);
         }
     }
@@ -387,14 +420,43 @@ mod tests {
 
     #[test]
     fn reads_bridge_messages() {
+        let page = "http://localhost:3000/";
         assert!(matches!(
-            bridge_event(3, r#"{"focus":true}"#),
+            bridge_event(3, page, r#"{"focus":true}"#),
             Some(WebEvent::Focused(3))
         ));
         assert!(matches!(
-            bridge_event(3, r#"{"key":"d","shift":true,"alt":false}"#),
-            Some(WebEvent::Shortcut { pane: 3, ref key, shift: true, alt: false }) if key == "d"
+            bridge_event(3, page, r#"{"key":"k","shift":true,"alt":false}"#),
+            Some(WebEvent::Shortcut { pane: 3, ref key, shift: true, alt: false }) if key == "k"
         ));
-        assert!(bridge_event(3, "junk").is_none());
+        assert!(bridge_event(3, page, "junk").is_none());
+    }
+
+    #[test]
+    fn only_a_local_page_sends_a_shortcut() {
+        let shortcut = r#"{"key":"k","shift":false,"alt":false}"#;
+        for page in [
+            "about:blank",
+            "localfile://localhost/Users/demo/site/index.html",
+            "http://localhost:3000/tides",
+            "http://127.0.0.1:3611/?token=abc",
+        ] {
+            assert!(bridge_event(3, page, shortcut).is_some(), "{page}");
+        }
+        for page in [
+            "https://example.org/",
+            "http://localhost@example.org/",
+            "http://localhost.example.org/",
+            "localfile://localhost.example.org/a.html",
+            "data:text/html,hi",
+            "",
+        ] {
+            assert!(bridge_event(3, page, shortcut).is_none(), "{page}");
+            // A click into the page still gives its pane the keyboard.
+            assert!(matches!(
+                bridge_event(3, page, r#"{"focus":true}"#),
+                Some(WebEvent::Focused(3))
+            ));
+        }
     }
 }

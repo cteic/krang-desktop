@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use iced::widget::pane_grid;
 use iced::{Task, widget::operation};
 
-use crate::documents::{link, link::Link, shelf, shelf::Refusal};
+use crate::documents::{link, link::Leaving, link::Link, shelf, shelf::Refusal};
 use crate::shell::layout::{EditorMode, PaneKind, PaneSpec};
 use crate::shell::{paths, store};
 use crate::vault::index::{Index, relative};
@@ -160,13 +160,29 @@ impl App {
     }
 
     /// Opens an address: a page served on this Mac in a web pane of the
-    /// same tab, and any other in the system's browser.
+    /// same tab, and any other in the system's browser. Only a web or mail
+    /// address goes to the system. A `file://` address opens as a path
+    /// does, and any other scheme is refused.
     pub(super) fn open_address(&mut self, from: u64, url: &str) -> Task<Message> {
-        if link::is_local_app(url) {
-            return self.show_page(from, url.to_string());
+        match link::leaving(url) {
+            Leaving::LocalApp if self.locate(from).is_some() => {
+                self.show_page(from, url.trim().to_string())
+            }
+            Leaving::LocalApp | Leaving::Address => {
+                let _ = open::that_detached(url.trim());
+                Task::none()
+            }
+            Leaving::File(path) => {
+                let found = paths::Found {
+                    range: 0..0,
+                    text: path,
+                    line_no: None,
+                    column: None,
+                };
+                self.open_found(from, &found)
+            }
+            Leaving::Refused => self.say(format!("A link of this kind is not opened: {url}")),
         }
-        let _ = open::that_detached(url);
-        Task::none()
     }
 
     /// Shows a page in the web pane of the same tab, or in a new one

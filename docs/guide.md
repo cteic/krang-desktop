@@ -649,7 +649,10 @@ Cmd is the Super key on Linux.
 | Cmd+Shift+.              | Files: show or hide hidden files               |
 
 Drag a pane's status line onto another pane to move it. Drag a divider to
-resize. The same shortcuts work while a web page has the keyboard.
+resize. The same shortcuts work while a local page has the keyboard: a file
+from disk or a page served on this Mac. A page never closes or opens a pane
+or a tab, since its script could send a key nobody pressed. A page from the
+web sends no shortcut at all: give another pane the keyboard first.
 
 ## The files pane
 
@@ -1026,6 +1029,12 @@ plain click.
 - A path that names no file opens nothing and says so.
 - A path that wraps onto a second terminal row is not joined.
 - The editor does not jump to the line number yet.
+- A link to a web or mail address opens in the system's browser or mail
+  program. A `file://` link opens as a path does. A link of any other kind,
+  such as `smb://` or `vnc://`, is not opened, and the window says so.
+- A web pane that shows a file reads only under that file's folder. A page
+  that loads a style sheet or a picture from a folder above its own does
+  not get it: open the folder's top page, or serve the folder.
 
 ## The usage pane
 

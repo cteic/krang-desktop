@@ -52,6 +52,48 @@ fn scheme(url: &str) -> Option<&str> {
         .filter(|scheme| scheme.chars().all(known))
 }
 
+/// Where an address that a terminal, a chat reply or a briefing showed may
+/// go. A program's output or a model's reply chose the address, so only
+/// these leave the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leaving {
+    /// A page served on this Mac, for a web pane.
+    LocalApp,
+    /// A web or mail address, for the system's browser or mail program.
+    Address,
+    /// A `file://` address, as the path it names. It opens where a path
+    /// from a terminal opens, which shows a file it cannot read in the
+    /// Finder and runs nothing.
+    File(String),
+    /// Any other scheme, or no scheme. The system could start a program
+    /// for it, so it is not opened.
+    Refused,
+}
+
+/// Sorts an address by its scheme: `http`, `https` and `mailto` leave the
+/// app, `file` becomes a path, and nothing else is opened.
+pub fn leaving(url: &str) -> Leaving {
+    let url = url.trim();
+    match scheme(url).map(str::to_ascii_lowercase).as_deref() {
+        Some("http" | "https") if is_local_app(url) => Leaving::LocalApp,
+        Some("http" | "https" | "mailto") => Leaving::Address,
+        Some("file") => file_path(url).map_or(Leaving::Refused, Leaving::File),
+        _ => Leaving::Refused,
+    }
+}
+
+/// The path a `file://` address names. A host before the path is left out:
+/// a terminal program writes its own host there.
+fn file_path(url: &str) -> Option<String> {
+    let (start, rest) = url.split_at_checked("file://".len())?;
+    if !start.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let path = &rest[rest.find('/')?..];
+    let path = decode(path.split(['#', '?']).next().unwrap_or(path));
+    (!path.contains('\0')).then_some(path)
+}
+
 /// Reads a link written in `document`, a path under `root`. A path that
 /// starts with `/` is read from the root folder, as a code host reads it,
 /// unless it already names a place inside that folder.
@@ -131,6 +173,63 @@ mod tests {
         }
         for url in ["javascript:alert(1)", "demo-app://run?x=1", "file:a.md"] {
             assert_eq!(of(url), Link::Unknown, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_web_or_mail_address_leaves_the_app() {
+        for url in [
+            "http://example.org/a",
+            "https://example.org/a?b=1#c",
+            "HTTPS://EXAMPLE.ORG",
+            "mailto:demo@example.org",
+            " https://example.org ",
+        ] {
+            assert_eq!(leaving(url), Leaving::Address, "{url}");
+        }
+        for url in ["http://localhost:3000/tides", "https://[::1]:8443/"] {
+            assert_eq!(leaving(url), Leaving::LocalApp, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_file_address_becomes_a_path_and_is_not_run() {
+        let path = |path: &str| Leaving::File(path.to_string());
+        assert_eq!(leaving("file:///tmp/run.command"), path("/tmp/run.command"));
+        assert_eq!(
+            leaving("file://demo.local/Users/demo/My%20App.app"),
+            path("/Users/demo/My App.app")
+        );
+        assert_eq!(leaving("FILE:///tmp/a.txt#L3"), path("/tmp/a.txt"));
+        for url in [
+            "file:a.md",
+            "file:/tmp/a/b.md",
+            "file://",
+            "file://host",
+            "file:///tmp/a%00b",
+        ] {
+            assert_eq!(leaving(url), Leaving::Refused, "{url}");
+        }
+    }
+
+    #[test]
+    fn no_other_scheme_leaves_the_app() {
+        for url in [
+            "ftp://example.org/a",
+            "smb://example.org/share",
+            "vnc://example.org",
+            "ssh://example.org",
+            "afp://example.org/share",
+            "telnet://example.org",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "x-apple.systempreferences:com.apple.preference",
+            "demo-app://run?x=1",
+            "/tmp/run.command",
+            "example.org",
+            "",
+        ] {
+            assert_eq!(leaving(url), Leaving::Refused, "{url}");
         }
     }
 

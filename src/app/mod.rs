@@ -1536,10 +1536,7 @@ impl App {
     /// the dashboard is not wired yet: those two messages do nothing here.
     fn dashboard(&mut self, id: u64, message: DashboardMessage) -> Task<Message> {
         match message {
-            DashboardMessage::Link(url) => {
-                let _ = open::that_detached(url);
-                Task::none()
-            }
+            DashboardMessage::Link(url) => self.open_address(id, &url),
             DashboardMessage::Copy(copied) => Task::batch([
                 iced::clipboard::write(copied),
                 self.say(String::from("Copied")),
