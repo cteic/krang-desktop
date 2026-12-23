@@ -1029,6 +1029,12 @@ plain click.
 - A path that names no file opens nothing and says so.
 - A path that wraps onto a second terminal row is not joined.
 - The editor does not jump to the line number yet.
+- A link to a web or mail address opens in the system's browser or mail
+  program. A `file://` link opens as a path does. A link of any other kind,
+  such as `smb://` or `vnc://`, is not opened, and the window says so.
+- A web pane that shows a file reads only under that file's folder. A page
+  that loads a style sheet or a picture from a folder above its own does
+  not get it: open the folder's top page, or serve the folder.
 
 ## The usage pane
 
