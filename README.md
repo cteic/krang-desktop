@@ -14,7 +14,7 @@ yes. The native version is the app now. The prototype is in the git history.
 ## See it
 
 Every picture here is made-up data, and the agents are stand-ins: scripts
-that stream a fixed reply. [All fourteen recordings](docs/gallery.md) are in
+that stream a fixed reply. [All 19 recordings](docs/gallery.md) are in
 the gallery.
 
 The list for the day, a question to an agent, and a change to read:
@@ -51,7 +51,7 @@ Four themes, dark and light:
 
 | Part      | What you get                                                              |
 | --------- | ------------------------------------------------------------------------- |
-| Chat      | A chat window over seven coding agents, with their permission requests    |
+| Chat      | A chat window over eight coding agents, with their permission requests    |
 | Terminal  | A real shell, built on `alacritty_terminal`. It runs vim, htop and tmux   |
 | Files     | A folder as a tree, with git's letter beside each changed path            |
 | Documents | A project's plans and decisions, to read, search and edit as Markdown     |
@@ -72,11 +72,13 @@ tracker. Without it they say that its command was not found.
 
 ## Why native
 
-Measured on a MacBook Pro (M2 Max) on 18 November 2026. Each figure is from
-one run with other apps open, so treat them as indicative. The method and the
-full table are in [spike-results.md](docs/spike-results.md).
+These figures are from the spike that tested the move, measured on a MacBook
+Pro (M2 Max) on 18 November 2026. They predate the current build: the app has
+grown since, and nothing here was measured again. Each figure is from one run
+with other apps open, so treat them as indicative. The method and the full
+table are in [spike-results.md](docs/spike-results.md).
 
-| Measure                                      | Native app   |
+| Measure                                      | 18 Nov spike |
 | -------------------------------------------- | ------------ |
 | Warm start to first frame, median of 5       | 132 ms       |
 | Idle memory, one pane of each kind           | 164 MB       |
@@ -111,22 +113,25 @@ open "target/release/Krang Desktop.app"
 
 ## Chat agents
 
-A chat pane talks to one of seven agents. Each uses the command-line tool and
+A chat pane talks to one of eight agents. Each uses the command-line tool and
 the login you already have.
 
-| Agent       | Runs                                           |
-| ----------- | ---------------------------------------------- |
-| Claude Code | the `claude` command                           |
-| Codex       | the `codex` command                            |
-| Gemini      | the `gemini` command                           |
-| Antigravity | the `agy` command                              |
-| Qwen Code   | the `qwen` command, on a model in your Ollama  |
-| OpenCode    | the `opencode` command                         |
-| Local       | a model in your Ollama, as text only, no tools |
+| Agent                | Runs                                                    |
+| -------------------- | ------------------------------------------------------- |
+| Claude Code          | the `claude` command                                    |
+| Codex                | the `codex` command                                     |
+| Gemini               | the `gemini` command                                    |
+| Antigravity          | the `agy` command                                       |
+| Qwen Code            | the `qwen` command, on a model in your Ollama           |
+| OpenCode             | the `opencode` command                                  |
+| OpenCode on DeepSeek | the `opencode` command, on DeepSeek's hosted models     |
+| Local                | a model in your Ollama, as text only, no tools          |
 
 A chat starts read only. No mode turns off an agent's own permission checks.
 Qwen Code and Local run on your machine and cost nothing, and the usage pane
-counts their tokens as free.
+counts their tokens as free. OpenCode on DeepSeek sends the chat to a hosted
+service in China and needs your own DeepSeek API key: see
+[docs/billing.md](docs/billing.md).
 
 ## Drive the app from a pane
 
