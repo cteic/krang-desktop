@@ -50,7 +50,7 @@ save. When the last window closes by itself the loop is already exiting, so
 the message is not sent.
 
 Seen to work on 15 December 2026, by asking macOS to quit a window with
-agents running (`docs/evidence/JOURNAL.md`).
+agents running.
 
 ## iced_graphics 0.14.0 (MIT): open a large note without shaping it all
 
