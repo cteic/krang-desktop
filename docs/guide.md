@@ -649,7 +649,10 @@ Cmd is the Super key on Linux.
 | Cmd+Shift+.              | Files: show or hide hidden files               |
 
 Drag a pane's status line onto another pane to move it. Drag a divider to
-resize. The same shortcuts work while a web page has the keyboard.
+resize. The same shortcuts work while a local page has the keyboard: a file
+from disk or a page served on this Mac. A page never closes or opens a pane
+or a tab, since its script could send a key nobody pressed. A page from the
+web sends no shortcut at all: give another pane the keyboard first.
 
 ## The files pane
 
