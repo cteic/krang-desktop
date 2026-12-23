@@ -1,0 +1,7 @@
+# The Rust version every build and every check uses. A new stable release
+# brings new lints, and the checks refuse warnings, so the version moves in
+# a pull request of its own.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
