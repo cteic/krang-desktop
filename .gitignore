@@ -5,6 +5,9 @@ target
 coverage
 *.tsbuildinfo
 .DS_Store
+__pycache__/
+*.pyc
+.cargo-ok
 .claude/*
 !.claude/settings.json
 test-results
