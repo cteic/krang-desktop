@@ -1,0 +1,26 @@
+name: Build bench
+
+# Times a cold and a cached Rust build with hyperfine, compares with the base
+# commit and comments the difference. This is a report, not a budget: times
+# on shared runners vary too much to fail a PR on.
+
+on:
+  pull_request:
+
+concurrency:
+  group: build-bench-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  build-bench:
+    permissions:
+      contents: read
+    uses: cteic/foundry/.github/workflows/build-bench.yml@72d4f11f4db972fed91b2de2e6251547fd6c6794
+    with:
+      build-command: cargo build --release
+      clean-paths: target/release target/debug
+      runs: 3
+      node-version: '24'
+      timeout-minutes: 30
