@@ -258,7 +258,7 @@ the file is not used. The file is read once, at start.
 
 ### Chat agents
 
-A chat pane talks to one of seven agents. The palette has an "Add a ... chat
+A chat pane talks to one of eight agents. The palette has an "Add a ... chat
 pane" command for each one that is installed, `kd chat --agent` and layouts take the lowercase
 name, and the agent's name in the pane's footer switches an empty chat to
 the next one.
@@ -271,6 +271,7 @@ the next one.
 | Antigravity | `antigravity` | `agy --output-format stream-json ... -p=<message>` | `--mode plan` / `accept-edits` |
 | Qwen Code   | `qwen`   | `qwen --output-format stream-json ...` on Ollama | `--approval-mode plan` / `auto-edit` |
 | OpenCode    | `opencode` | `opencode run --format json ...`              | `--agent plan` / `build`          |
+| OpenCode on DeepSeek | `deepseek` | `opencode run --format json ...` on DeepSeek's hosted models | `--agent plan` / `build` |
 | Local       | `local`  | this app's own binary as `krang-desktop --local-agent` | text only, no tools          |
 
 Each one keeps its session between messages: Claude, Gemini and Qwen Code

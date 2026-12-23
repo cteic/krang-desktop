@@ -4,6 +4,15 @@ Two iced crates are copied from crates.io and patched through
 `[patch.crates-io]` in `Cargo.toml`. Each change is in marked blocks. Remove
 a crate and its patch entry once iced offers the same thing.
 
+Both crates are MIT. The crates as published carry no licence file, so each
+folder here has the `LICENSE` of iced 0.14.0, the release they belong to,
+copied from that crate as published.
+
+`iced_graphics/fonts/FiraSans-Regular.ttf` is Fira Sans 4.203. The font's own
+name table gives its terms: "Digitized data copyright 2012-2016, The Mozilla
+Foundation and Telefonica S.A.", "Licensed under the Open Font License,
+version 1.1 or later", <http://scripts.sil.org/OFL>.
+
 ## iced_winit 0.14.1 (MIT): quiet launch on macOS
 
 In `src/lib.rs`, in `run`, where the event loop is built:
@@ -22,8 +31,9 @@ launching, and iced builds the event loop with no way to change that. With
 `false`, macOS activates the app only if no other app is active, so a window
 opened from a terminal leaves the keyboard where it was. This is the
 smallest change that does it: iced exposes no hook for the event loop
-builder, and winit offers the setting only on the builder. Not tested on a
-Mac yet.
+builder, and winit offers the setting only on the builder. Seen to work on a
+Mac on 18 November 2026: the app in front stayed in front through a launch
+(`docs/spike-results.md`).
 
 ## iced_winit 0.14.1 (MIT): a last message when macOS quits the app
 
@@ -40,7 +50,7 @@ save. When the last window closes by itself the loop is already exiting, so
 the message is not sent.
 
 Seen to work on 15 December 2026, by asking macOS to quit a window with
-agents running (`docs/evidence/JOURNAL.md`).
+agents running.
 
 ## iced_graphics 0.14.0 (MIT): open a large note without shaping it all
 
